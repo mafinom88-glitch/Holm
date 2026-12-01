@@ -36,6 +36,18 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
         f"Direction: {result.direction}\nScore: {result.score}/100 ({result.quality})\n"
         f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}"
     )
+    if result.plan:
+        plan = result.plan
+        report += (
+            "\n\nConditional setup plan (not an order):\n"
+            f"Entry zone: {plan['entry_low']:g} – {plan['entry_high']:g}\n"
+            f"Stop loss: {plan['stop_loss']:g}\n"
+            f"Take profit: {plan['take_profit']:g}\n"
+            f"Risk/reward: {plan['risk_reward']}:1\n"
+            f"Target basis: {plan['target_source']}\n"
+            f"Entry condition: {plan['entry_condition']}\n"
+            f"Invalidation: {plan['invalidation']}"
+        )
     if news_items:
         headlines = "\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
