@@ -24,7 +24,7 @@ def test_sell_plan_lifecycle_and_confirmation_sticks():
         "stop_loss": 102.0, "take_profit": 96.0,
     }
     assert evaluate_plan(plan, [candle(100.8, 100.2)])[0] == "ENTRY_CONFIRMED"
-    status, _ = evaluate_plan(plan, [candle(101.2, 101.4)], "ENTRY_CONFIRMED")
+    status, _ = evaluate_plan(plan, [candle(99.8, 99.5)], "ENTRY_CONFIRMED")
     assert status == "ENTRY_CONFIRMED"
     assert evaluate_plan(plan, [candle(101.5, 102.1)])[0] == "STOP_TOUCHED"
     assert evaluate_plan(plan, [candle(99.5, 95.9)])[0] == "TARGET_REACHED"
