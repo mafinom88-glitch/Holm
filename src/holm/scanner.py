@@ -14,7 +14,9 @@ from holm.plans import build_trade_plan
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 DEFAULT_FX_WATCHLIST = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD")
+# Binance and Twelve Data use different interval identifiers for 15-minute candles.
 TIMEFRAMES = (("15m", "15m", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
+FX_TIMEFRAMES = (("15m", "15min", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
 
 
 def _combine_timeframes(
@@ -100,11 +102,12 @@ async def analyze_fx(
     client: TwelveDataClient, symbol: str, min_score: int = 75
 ) -> Analysis:
     rows_by_tf = await asyncio.gather(*(
-        client.time_series(symbol, interval, 200) for _, interval, _ in TIMEFRAMES
+        client.time_series(symbol, provider_interval, 200)
+        for _, provider_interval, _ in FX_TIMEFRAMES
     ))
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
-    for (timeframe, _, seconds), candles in zip(TIMEFRAMES, rows_by_tf, strict=True):
+    for (timeframe, _, seconds), candles in zip(FX_TIMEFRAMES, rows_by_tf, strict=True):
         if len(candles) < 30:
             return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
                             cautions=[f"Not enough {timeframe} FX candles"])
