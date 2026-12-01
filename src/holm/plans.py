@@ -60,7 +60,7 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
     if selected is None:
         return None
 
-    entry_low, entry_high, entry_mid = selected
+    entry_low, entry_high, _entry_mid = selected
     window = candles[-80:]
     swing_highs, swing_lows = _swing_points(window)
     high_levels = [float(window[i]["high"]) for i in swing_highs]
@@ -69,30 +69,34 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
     if direction == "BUY":
         structural_stops = [level for level in low_levels if level < entry_low]
         stop = max(structural_stops) if structural_stops else entry_low - atr * 0.5
-        if entry_mid <= stop:
+        # Calculate risk/reward from the least favorable edge of the entry zone.
+        entry_reference = entry_high
+        if entry_reference <= stop:
             return None
-        risk = entry_mid - stop
+        risk = entry_reference - stop
         targets = sorted(level for level in high_levels if level > current)
-        target = next((level for level in targets if (level - entry_mid) / risk >= 1.5), None)
+        target = next((level for level in targets if (level - entry_reference) / risk >= 1.5), None)
         target_source = "next confirmed swing-high liquidity"
         if target is None:
-            target = entry_mid + risk * 2.0
+            target = entry_reference + risk * 2.0
             target_source = "2R measured projection; no confirmed external swing target"
         condition = "Wait for a retest of the bullish FVG and a bullish close from the zone"
         invalidation = f"1h close below {entry_low:g} invalidates this setup"
     else:
         structural_stops = [level for level in high_levels if level > entry_high]
         stop = min(structural_stops) if structural_stops else entry_high + atr * 0.5
-        if stop <= entry_mid:
+        # Calculate risk/reward from the least favorable edge of the entry zone.
+        entry_reference = entry_low
+        if stop <= entry_reference:
             return None
-        risk = stop - entry_mid
+        risk = stop - entry_reference
         targets = sorted(
             (level for level in low_levels if level < current), reverse=True
         )
-        target = next((level for level in targets if (entry_mid - level) / risk >= 1.5), None)
+        target = next((level for level in targets if (entry_reference - level) / risk >= 1.5), None)
         target_source = "next confirmed swing-low liquidity"
         if target is None:
-            target = entry_mid - risk * 2.0
+            target = entry_reference - risk * 2.0
             target_source = "2R measured projection; no confirmed external swing target"
         condition = "Wait for a retest of the bearish FVG and a bearish close from the zone"
         invalidation = f"1h close above {entry_high:g} invalidates this setup"
