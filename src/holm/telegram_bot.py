@@ -144,7 +144,8 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    evidence = "\n".join(f"• {_translate_line(item)}" for item in result.evidence) or "• لا توجد أدلة مؤكدة"
+    evidence_lines = [f"• {_translate_line(item)}" for item in result.evidence]
+    evidence = "\n".join(evidence_lines) or "• لا توجد أدلة مؤكدة"
     cautions = "\n".join(f"• {_translate_line(item)}" for item in result.cautions) or "• لا توجد"
     direction = _DIRECTION_AR.get(result.direction, result.direction)
     quality = _QUALITY_AR.get(result.quality, result.quality)
