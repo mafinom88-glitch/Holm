@@ -35,6 +35,10 @@ def _authorized(update: Update, settings: Settings) -> bool:
 
 
 def _translate_line(line: str) -> str:
+    timeframe_prefix = re.match(r"^(15m|1h|4h|1d):\\s*(.*)$", line)
+    if timeframe_prefix:
+        timeframe = _TIMEFRAME_AR[timeframe_prefix.group(1)]
+        return f"{timeframe}: {_translate_line(timeframe_prefix.group(2))}"
     replacements = (
         ("15m, 1h, 4h and 1d timeframes align on", "الأطر الزمنية 15 دقيقة وساعة و4 ساعات ويومي متوافقة على"),
         ("Short-term mean alignment supports BUY", "توافق المتوسطات قصيرة الأجل يدعم الصعود"),
@@ -56,6 +60,12 @@ def _translate_line(line: str) -> str:
         ("Multi-timeframe quality threshold not met", "شروط جودة توافق الأطر الزمنية غير مستوفاة"),
         ("Quality threshold not met; no trade signal", "لم يتم بلوغ حد الجودة المطلوب؛ لا توجد إشارة"),
         ("Probabilistic analysis, not a guarantee or execution instruction", "هذا تحليل احتمالي وليس ضماناً للربح أو تعليمات تنفيذ"),
+        ("Wait for a retest of the bullish FVG and a bullish close from the zone", "انتظر إعادة اختبار فجوة القيمة العادلة الصاعدة ثم إغلاقاً صاعداً من المنطقة"),
+        ("Wait for a retest of the bearish FVG and a bearish close from the zone", "انتظر إعادة اختبار فجوة القيمة العادلة الهابطة ثم إغلاقاً هابطاً من المنطقة"),
+        ("next confirmed swing-high liquidity", "منطقة السيولة عند القمة الهيكلية المؤكدة التالية"),
+        ("next confirmed swing-low liquidity", "منطقة السيولة عند القاع الهيكلي المؤكد التالي"),
+        ("2R measured projection; no confirmed external swing target", "هدف إسقاط محسوب عند 2R؛ لا توجد قمة أو قاع خارجي مؤكد"),
+
         ("No valid unfilled FVG retest plan with structural risk and at least 1.5R", "لا توجد خطة إعادة اختبار FVG صالحة بمخاطرة هيكلية وعائد/مخاطرة لا يقل عن 1.5"),
     )
     for source, translated in replacements:
