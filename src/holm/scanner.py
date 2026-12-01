@@ -78,7 +78,9 @@ async def analyze_crypto(
                             cautions=[f"Latest {timeframe} candle has a future timestamp"])
         if age > seconds * 2:
             return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
-                            cautions=[f"Latest {timeframe} candle is stale ({int(age)} seconds old)"])
+                            cautions=[
+                                f"Latest {timeframe} candle is stale ({int(age)} seconds old)"
+                            ])
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
     market = "Futures" if futures else "Spot"
@@ -104,7 +106,9 @@ async def analyze_fx(
                             cautions=[f"Latest {timeframe} FX candle has a future timestamp"])
         if age > seconds * 2:
             return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
-                            cautions=[f"Latest {timeframe} FX candle is stale ({int(age)} seconds old)"])
+                            cautions=[
+                                f"Latest {timeframe} FX candle is stale ({int(age)} seconds old)"
+                            ])
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(
             symbol, candles, min_score, volume_is_real=False
