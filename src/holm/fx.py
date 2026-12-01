@@ -8,7 +8,7 @@ from typing import Protocol
 FX_CURRENCIES = frozenset({
     "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "CNY", "CNH",
     "HKD", "SGD", "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "ZAR",
-    "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD", "XAU",
+    "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD",
 })
 
 
