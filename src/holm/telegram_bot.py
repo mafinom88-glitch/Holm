@@ -7,6 +7,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
 from holm.config import Settings
+from holm.fx import is_fx_symbol
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
@@ -88,7 +89,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("Invalid symbol.")
         return
     try:
-        if symbol in DEFAULT_FX_WATCHLIST or (len(symbol) == 6 and symbol.isalpha()):
+        if symbol in DEFAULT_FX_WATCHLIST or is_fx_symbol(symbol):
             fx_client: TwelveDataClient | None = context.application.bot_data["fx_client"]
             if fx_client is None:
                 await update.effective_message.reply_text(
