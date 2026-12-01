@@ -80,6 +80,10 @@ def _translate_line(line: str) -> str:
     if "direction conflicts with the 1h view" in line:
         prefix = line.split(" direction", 1)[0]
         return f"اتجاه فريم { _TIMEFRAME_AR.get(prefix, prefix) } يخالف قراءة فريم الساعة"
+    if line.startswith("1h close below "):
+        return "إغلاق فريم الساعة أسفل " + line.removeprefix("1h close below ") + " يبطل السيناريو"
+    if line.startswith("1h close above "):
+        return "إغلاق فريم الساعة أعلى " + line.removeprefix("1h close above ") + " يبطل السيناريو"
     if line.startswith("Latest ") and " candle is stale" in line:
         return "بيانات الشموع قديمة: " + line
     if line.startswith("Not enough "):
@@ -109,7 +113,7 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             f"وقف الخسارة التحليلي: {plan['stop_loss']:g}\n"
             f"الهدف التحليلي: {plan['take_profit']:g}\n"
             f"العائد إلى المخاطرة: {plan['risk_reward']}:1\n"
-            f"أساس تحديد الهدف: {plan['target_source']}\n"
+            f"أساس تحديد الهدف: {_translate_line(plan['target_source'])}\n"
             f"شرط التفعيل: {_translate_line(plan['entry_condition'])}\n"
             f"إبطال السيناريو: {_translate_line(plan['invalidation'])}"
         )
