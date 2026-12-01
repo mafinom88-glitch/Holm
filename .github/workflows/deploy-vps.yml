@@ -77,9 +77,15 @@ jobs:
           fi
           docker compose -p holm build
           docker compose -p holm up -d --force-recreate
-          sleep 12
-          if [ "$(docker inspect -f '{{.State.Running}}' holm-market-analyst 2>/dev/null || true)" != "true" ]; then
-            echo "New Holm container failed; attempting rollback."
+          for attempt in $(seq 1 8); do
+            HEALTH="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+            [ "$HEALTH" = "healthy" ] && break
+            sleep 5
+          done
+          RUNNING="$(docker inspect -f '{{.State.Running}}' holm-market-analyst 2>/dev/null || true)"
+          HEALTH="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+          if [ "$RUNNING" != "true" ] || [ "$HEALTH" != "healthy" ]; then
+            echo "New Holm container failed health verification; attempting rollback."
             if docker image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
               docker tag holm-market-analyst:rollback holm-market-analyst:latest
               docker compose -p holm up -d --force-recreate
