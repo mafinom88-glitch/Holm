@@ -14,7 +14,7 @@ from holm.plans import build_trade_plan
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 DEFAULT_FX_WATCHLIST = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD")
-TIMEFRAMES = (("15m", "15min", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
+TIMEFRAMES = (("15m", "15m", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
 
 
 def _combine_timeframes(
