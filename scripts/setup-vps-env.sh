@@ -36,6 +36,7 @@ TEMP_FILE="$ENV_FILE.tmp"
   printf 'HOLM_SCAN_INTERVAL_SECONDS=60\n'
   printf 'HOLM_FX_SCAN_INTERVAL_SECONDS=3600\n'
   printf 'HOLM_NEWS_SCAN_INTERVAL_SECONDS=900\n'
+  printf 'HOLM_STATE_DB_PATH=/data/holm-state.sqlite3\n'
   printf 'HOLM_MIN_SIGNAL_SCORE=75\n'
   printf 'HOLM_FX_API_KEY=%s\n' "$FX_KEY"
   printf 'HOLM_NEWS_API_KEY=%s\n' "$NEWS_KEY"
