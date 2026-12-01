@@ -29,3 +29,10 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
+      - name: Validate Docker Compose
+        run: |
+          cp .env.example .env
+          docker compose -p holm config --quiet
+          rm -f .env
+      - name: Build container image
+        run: docker build -t holm-ci:validation .
