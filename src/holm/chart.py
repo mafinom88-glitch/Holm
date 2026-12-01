@@ -54,8 +54,16 @@ def render_chart(analysis) -> BytesIO | None:
         ):
             axis.axhline(low, linestyle=":", linewidth=0.7, alpha=0.5)
 
+    if analysis.plan:
+        plan = analysis.plan
+        axis.axhspan(
+            plan["entry_low"], plan["entry_high"], alpha=0.18, label="Conditional entry zone"
+        )
+        axis.axhline(plan["stop_loss"], linestyle="--", linewidth=1, label="Stop loss")
+        axis.axhline(plan["take_profit"], linestyle="--", linewidth=1, label="Target")
+
     last_close = float(visible[-1]["close"])
-    axis.axhline(last_close, linestyle="--", linewidth=0.8, label="Latest close")
+    axis.axhline(last_close, linestyle="-.", linewidth=0.8, label="Latest close")
     axis.set_title(f"{analysis.symbol} | {analysis.direction} | score {analysis.score}/100")
     axis.set_ylabel("Price")
     axis.set_xlabel("Recent hourly candles (oldest → newest)")
