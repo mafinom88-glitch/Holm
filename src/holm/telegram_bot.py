@@ -80,7 +80,8 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if symbol in {"XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"}:
         await update.effective_message.reply_text(
-            f"{symbol}: no configured read-only FX/gold data provider. No price or signal will be invented."
+            f"{symbol}: no read-only FX/gold provider is configured. "
+            "No price or signal will be invented."
         )
         return
     market = context.args[1].lower() if len(context.args) > 1 else "spot"
@@ -94,7 +95,9 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)
-        await update.effective_message.reply_text("Market data is temporarily unavailable; no signal issued.")
+        await update.effective_message.reply_text(
+            "Market data is temporarily unavailable; no signal issued."
+        )
         return
     await _send_result(context.bot, update.effective_chat.id, result)
 
@@ -131,7 +134,9 @@ async def _post_init(app: Application) -> None:
 
 def build_application(settings: Settings) -> Application:
     if not settings.telegram_token or not settings.allowed_chat_ids:
-        raise RuntimeError("HOLM_TELEGRAM_TOKEN and allowlisted HOLM_TELEGRAM_CHAT_IDS are required")
+        raise RuntimeError(
+            "HOLM_TELEGRAM_TOKEN and allowlisted HOLM_TELEGRAM_CHAT_IDS are required"
+        )
     app = Application.builder().token(settings.telegram_token).post_init(_post_init).build()
     app.bot_data["settings"] = settings
     app.bot_data["market_client"] = BinancePublicClient(
