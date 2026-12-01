@@ -8,6 +8,7 @@ Holm deployment is deliberately gated and isolated from all other projects.
 - Docker Compose project: `holm`
 - Container: `holm-market-analyst`
 - No host ports are published.
+- Persistent alert lifecycle state is stored in the dedicated Docker volume `holm-data` mounted at `/data`; it is not shared with other projects.
 - No Atlas containers, directories, networks or volumes are referenced.
 - The archive excludes `.env`; the server's secrets file is never overwritten by deployment.
 - The container runs non-root, read-only filesystem, dropped Linux capabilities and a temporary filesystem for runtime cache.
