@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     binance_futures_base_url: str = "https://fapi.binance.com"
     fx_provider: str = ""
     fx_api_key: str = ""
+    news_api_key: str = ""
+    news_scan_interval_seconds: int = Field(default=900, ge=300, le=3600)
     log_level: str = "INFO"
     timezone: str = "UTC"
 
