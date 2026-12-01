@@ -107,6 +107,17 @@ async def analyze_crypto(
     return _combine_timeframes(symbol, market, analyses, candles_by_tf, min_score)
 
 
+def _exclude_future_daily_candles(
+    candles: list[dict], now_ms: int | None = None
+) -> list[dict]:
+    """Ignore an unfinished/provider-misdated daily bar; never analyze future data."""
+    cutoff_ms = (
+        int(datetime.now(UTC).timestamp() * 1000) + 60_000
+        if now_ms is None else now_ms + 60_000
+    )
+    return [candle for candle in candles if int(candle["timestamp"]) <= cutoff_ms]
+
+
 async def analyze_fx(
     client: TwelveDataClient, symbol: str, min_score: int = 75
 ) -> Analysis:
@@ -117,6 +128,11 @@ async def analyze_fx(
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
     for (timeframe, _, seconds), candles in zip(FX_TIMEFRAMES, rows_by_tf, strict=True):
+        if timeframe == "1d":
+            candles = _exclude_future_daily_candles(candles)
+            if not candles:
+                return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
+                                cautions=["No valid completed daily FX candle; future data excluded"])
         if len(candles) < 30:
             return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
                             cautions=[f"Not enough {timeframe} FX candles"])
