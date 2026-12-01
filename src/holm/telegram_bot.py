@@ -144,45 +144,75 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    evidence_lines = [f"• {_translate_line(item)}" for item in result.evidence]
-    evidence = "\n".join(evidence_lines) or "• لا توجد أدلة مؤكدة"
-    cautions = "\n".join(f"• {_translate_line(item)}" for item in result.cautions) or "• لا توجد"
-    direction = _DIRECTION_AR.get(result.direction, result.direction)
-    quality = _QUALITY_AR.get(result.quality, result.quality)
-    status = _STATUS_AR.get(result.status, result.status)
-    report = (
-        f"تحليل Holm للسوق — {result.symbol}\n"
-        f"الاتجاه: {direction}\n"
-        f"قوة الإشارة: {result.score}/100 ({quality})\n"
-        f"الحالة: {status}\n\n"
-        f"الأدلة الفنية:\n{evidence}\n\n"
-        f"ملاحظات ومخاطر:\n{cautions}"
-    )
-    if result.plan:
-        plan = result.plan
-        report += (
-            "\n\nخطة تحليلية مشروطة (ليست أمراً):\n"
-            f"منطقة الدخول المحتملة: {plan['entry_low']:g} – {plan['entry_high']:g}\n"
-            f"وقف الخسارة التحليلي: {plan['stop_loss']:g}\n"
-            f"الهدف التحليلي: {plan['take_profit']:g}\n"
-            f"العائد إلى المخاطرة: {plan['risk_reward']}:1\n"
-            f"أساس تحديد الهدف: {_translate_line(plan['target_source'])}\n"
-            f"شرط التفعيل: {_translate_line(plan['entry_condition'])}\n"
-            f"إبطال السيناريو: {_translate_line(plan['invalidation'])}"
-        )
-    report += (
-        "\n\nنسبة النجاح التاريخية: غير متاحة حالياً "
-        "(لا توجد عينة كافية من نتائج إشارات مغلقة وموثقة)."
-    )
+    report = [f"تحليل Holm متعدد الأطر — {result.symbol}"]
+    if result.timeframe_analyses:
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            item = result.timeframe_analyses[timeframe]
+            label = _TIMEFRAME_AR[timeframe]
+            direction = _DIRECTION_AR.get(item.direction, item.direction)
+            status = (
+                "فرصة مشروطة مكتملة التحليل"
+                if item.status == "ALERT_CANDIDATE" and item.plan
+                else "لا توجد فرصة مكتملة"
+            )
+            report.extend([
+                "",
+                f"━━ {label} ━━",
+                f"الاتجاه: {direction}",
+                f"قوة التحليل: {item.score}/100 ({_QUALITY_AR.get(item.quality, item.quality)})",
+                f"الحالة: {status}",
+            ])
+            if item.evidence:
+                report.append("الأدلة:")
+                report.extend(f"• {_translate_line(note)}" for note in item.evidence[:5])
+            if item.plan:
+                plan = item.plan
+                report.extend([
+                    "الخطة التحليلية المشروطة (ليست أمراً):",
+                    f"منطقة الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
+                    f"وقف الخسارة: {plan['stop_loss']:g}",
+                    f"الهدف: {plan['take_profit']:g}",
+                    f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
+                    f"شرط التفعيل: {_translate_line(plan['entry_condition'])}",
+                    f"إبطال السيناريو: {_translate_line(plan['invalidation'])}",
+                ])
+            if item.cautions:
+                report.append("ملاحظات: " + "؛ ".join(
+                    _translate_line(note) for note in item.cautions[:2]
+                ))
+    else:
+        evidence = "\\n".join(
+            f"• {_translate_line(item)}" for item in result.evidence
+        ) or "• لا توجد أدلة مؤكدة"
+        cautions = "\\n".join(
+            f"• {_translate_line(item)}" for item in result.cautions
+        ) or "• لا توجد"
+        report.extend([
+            f"الاتجاه: {_DIRECTION_AR.get(result.direction, result.direction)}",
+            f"قوة الإشارة: {result.score}/100 ({_QUALITY_AR.get(result.quality, result.quality)})",
+            f"الحالة: {_STATUS_AR.get(result.status, result.status)}",
+            "",
+            f"الأدلة الفنية:\\n{evidence}",
+            "",
+            f"ملاحظات ومخاطر:\\n{cautions}",
+        ])
+    report.extend([
+        "",
+        "نسبة النجاح التاريخية: غير متاحة حالياً (لا توجد عينة كافية من نتائج إشارات مغلقة وموثقة).",
+    ])
     if news_items:
-        headlines = "\n".join(
+        headlines = "\\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
         )
-        report += f"\n\nأخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\n{headlines}"
+        report.append(
+            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\\n" + headlines
+        )
     else:
-        report += "\n\nالأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة"
-    return report + "\n\nHolm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
-
+        report.append("الأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة")
+    report.append(
+        "Holm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
+    )
+    return "\\n".join(report)
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
