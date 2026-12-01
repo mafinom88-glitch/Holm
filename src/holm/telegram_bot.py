@@ -245,4 +245,7 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["active_fx_alerts"] = {}
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("analyze", analyze))
     return app
