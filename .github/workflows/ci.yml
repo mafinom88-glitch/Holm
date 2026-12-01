@@ -29,8 +29,10 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
-      - name: Validate deployment script syntax
+      - name: Validate deployment scripts
         run: |
+          test -s scripts/setup-vps-env.sh
+          test -s scripts/configure-github-deploy-termux.sh
           bash -n scripts/setup-vps-env.sh
           bash -n scripts/configure-github-deploy-termux.sh
       - name: Validate Docker Compose
