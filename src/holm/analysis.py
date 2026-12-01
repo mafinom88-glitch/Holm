@@ -14,6 +14,7 @@ class Analysis:
     evidence: list[str] = field(default_factory=list)
     cautions: list[str] = field(default_factory=list)
     status: str = "NO_SIGNAL"
+    chart_data: list[dict] = field(default_factory=list, repr=False)
 
 
 def _swing_points(candles: list[dict], left: int = 2, right: int = 2) -> tuple[list[int], list[int]]:
@@ -31,15 +32,69 @@ def _swing_points(candles: list[dict], left: int = 2, right: int = 2) -> tuple[l
     return highs, lows
 
 
+def _fvg_evidence(candles: list[dict]) -> list[str]:
+    notes = []
+    start = max(0, len(candles) - 12)
+    for i in range(start, len(candles) - 2):
+        first, third = candles[i], candles[i + 2]
+        if first["high"] < third["low"]:
+            lower, upper = first["high"], third["low"]
+            notes.append(
+                f"Candidate bullish FVG {lower:g}-{upper:g}; "
+                f"{'price is inside zone' if lower <= candles[-1]['close'] <= upper else 'zone not currently tested'}"
+            )
+        elif first["low"] > third["high"]:
+            lower, upper = third["high"], first["low"]
+            notes.append(
+                f"Candidate bearish FVG {lower:g}-{upper:g}; "
+                f"{'price is inside zone' if lower <= candles[-1]['close'] <= upper else 'zone not currently tested'}"
+            )
+    return notes[-2:]
+
+
+def _order_block_candidate(candles: list[dict]) -> str | None:
+    if len(candles) < 25:
+        return None
+    bodies = [abs(c["close"] - c["open"]) for c in candles]
+    baseline = mean(bodies[-21:-1])
+    if baseline <= 0:
+        return None
+    last = candles[-1]
+    if bodies[-1] < baseline * 1.5:
+        return None
+    prior_high = max(c["high"] for c in candles[-21:-1])
+    prior_low = min(c["low"] for c in candles[-21:-1])
+    if last["close"] > last["open"] and last["close"] > prior_high:
+        for candle in reversed(candles[-21:-1]):
+            if candle["close"] < candle["open"]:
+                return f"Candidate bullish OB at {candle['low']:g}-{candle['high']:g} before bullish displacement"
+    if last["close"] < last["open"] and last["close"] < prior_low:
+        for candle in reversed(candles[-21:-1]):
+            if candle["close"] > candle["open"]:
+                return f"Candidate bearish OB at {candle['low']:g}-{candle['high']:g} before bearish displacement"
+    return None
+
+
 def analyze_candles(symbol: str, candles: list[dict], min_score: int = 75) -> Analysis:
-    """Conservative educational scoring; never invents entry, stop or target prices."""
+    """Conservative scoring; no fabricated entry, stop or target prices."""
     if len(candles) < 30:
         return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
                         cautions=["At least 30 candles are required"])
     fields = ("open", "high", "low", "close", "volume")
-    if any(any(k not in c or not isfinite(float(c[k])) for k in fields) for c in candles):
+    try:
+        invalid = any(
+            any(k not in c or not isfinite(float(c[k])) for k in fields)
+            or float(c["high"]) < max(float(c["open"]), float(c["close"]))
+            or float(c["low"]) > min(float(c["open"]), float(c["close"]))
+            or float(c["high"]) < float(c["low"])
+            or float(c["volume"]) < 0
+            for c in candles
+        )
+    except (TypeError, ValueError):
+        invalid = True
+    if invalid:
         return Analysis(symbol, "NEUTRAL", 0, "INVALID_DATA",
-                        cautions=["Missing or non-finite candle values"])
+                        cautions=["Malformed OHLCV candle values"])
     closes = [float(c["close"]) for c in candles]
     highs = [float(c["high"]) for c in candles]
     lows = [float(c["low"]) for c in candles]
@@ -91,10 +146,14 @@ def analyze_candles(symbol: str, candles: list[dict], min_score: int = 75) -> An
         evidence.append("Possible buy-side liquidity sweep and rejection")
         if direction == "SELL":
             score += 10
+    evidence.extend(_fvg_evidence(candles))
+    ob = _order_block_candidate(candles)
+    if ob:
+        evidence.append(ob)
     score = min(score, 100)
     status = "ALERT_CANDIDATE" if direction != "NEUTRAL" and score >= min_score else "NO_SIGNAL"
     quality = "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW"
     if status == "NO_SIGNAL":
         cautions.append("Quality threshold not met; no trade signal")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
-    return Analysis(symbol, direction, score, quality, evidence, cautions, status)
+    return Analysis(symbol, direction, score, quality, evidence, cautions, status, candles.copy())
