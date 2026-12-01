@@ -44,7 +44,18 @@ A Telegram alert is allowed only when 15m, 1h and 4h directions agree, the evide
 - Show the exact retest/confirmation condition and invalidation close.
 - If a valid zone, structural stop or minimum reward/risk cannot be established, return NO SIGNAL.
 
-These levels are conditional analytical references, not executable instructions or broker-specific fills. Spread, slippage, fees, funding and market gaps are not included yet.
+These levels are conditional analytical references, not executable instructions or broker-specific fills. Reward/risk is calculated from the least favorable edge of the entry zone. Spread, slippage, fees, funding and market gaps are not included yet.
+
+## Alert lifecycle
+
+Active setup tracking is persisted in the dedicated SQLite database under `/data`. Holm can send follow-ups when price:
+- enters the conditional FVG zone,
+- confirms the specified candle-close condition,
+- reaches the analytical target,
+- touches the stop/invalidation reference, or
+- invalidates the setup or causes its quality conditions to disappear.
+
+A confirmed entry condition is only a notification. Holm never opens a position. Terminal setups are recorded to suppress duplicate alerts after restart. Tracking uses the latest completed hourly candle, so updates are candle-based rather than tick-by-tick.
 
 ## Signal quality
 - Scores must be decomposable into named evidence and cautions.
