@@ -1,0 +1,13 @@
+from holm.market_data import BinancePublicClient
+
+
+def test_normalize_klines():
+    rows = [[1700000000000, "1", "3", "0.5", "2", "10"]]
+    assert BinancePublicClient.normalize_klines(rows) == [{
+        "timestamp": 1700000000000, "open": 1.0, "high": 3.0,
+        "low": 0.5, "close": 2.0, "volume": 10.0,
+    }]
+
+
+def test_malformed_kline_is_skipped():
+    assert BinancePublicClient.normalize_klines([["short"]]) == []
