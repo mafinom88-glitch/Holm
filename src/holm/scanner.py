@@ -14,7 +14,6 @@ from holm.plans import build_trade_plan
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 DEFAULT_FX_WATCHLIST = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD")
-# Binance and Twelve Data use different interval identifiers for 15-minute and daily candles.
 TIMEFRAMES = (
     ("15m", "15m", 900),
     ("1h", "1h", 3600),
@@ -27,46 +26,89 @@ FX_TIMEFRAMES = (
     ("4h", "4h", 14400),
     ("1d", "1day", 86400),
 )
+TIMEFRAME_ORDER = ("15m", "1h", "4h", "1d")
 
 
 def _combine_timeframes(
     symbol: str, market: str, analyses: dict[str, Analysis],
     candles_by_tf: dict[str, list[dict]], min_score: int
 ) -> Analysis:
-    primary = analyses["1h"]
-    timeframe_order = ("1d", "4h", "1h", "15m")
-    directions = [analyses[tf].direction for tf in timeframe_order]
-    aligned = primary.direction != "NEUTRAL" and all(
-        direction == primary.direction for direction in directions
-    )
-    average_score = mean(result.score for result in analyses.values())
-    score = min(100, int(average_score + (10 if aligned else 0)))
-    evidence = []
-    for timeframe in timeframe_order:
-        evidence.extend(f"{timeframe}: {item}" for item in analyses[timeframe].evidence[:3])
-    cautions = []
-    if aligned:
-        evidence.insert(0, "15m, 1h, 4h and 1d timeframes align on " + primary.direction)
-    else:
-        cautions.append("Daily and intraday timeframes are not fully aligned; no signal")
-    for timeframe in timeframe_order:
-        if analyses[timeframe].direction != primary.direction:
-            cautions.append(f"{timeframe} direction conflicts with the 1h view")
-    plan = (
-        build_trade_plan(primary.direction, candles_by_tf["1h"])
-        if aligned and score >= min_score else None
-    )
-    status = "ALERT_CANDIDATE" if plan is not None else "NO_SIGNAL"
-    if not aligned or score < min_score:
-        cautions.append("Multi-timeframe quality threshold not met")
-    elif plan is None:
-        cautions.append("No valid unfilled FVG retest plan with structural risk and at least 1.5R")
+    """Keep every timeframe independent; other frames are context, never a veto."""
+    per_timeframe: dict[str, Analysis] = {}
+    for timeframe in TIMEFRAME_ORDER:
+        result = analyses.get(timeframe)
+        candles = candles_by_tf.get(timeframe, [])
+        if result is None:
+            per_timeframe[timeframe] = Analysis(
+                f"{symbol} {timeframe}", "NEUTRAL", 0, "LOW",
+                cautions=["بيانات هذا الفريم غير متاحة؛ بقية الفريمات حُللت بشكل مستقل"],
+                status="NO_DATA",
+            )
+            continue
+
+        plan = None
+        status = result.status
+        cautions = list(result.cautions)
+        if result.direction in {"BUY", "SELL"} and result.score >= min_score:
+            plan = build_trade_plan(result.direction, candles, timeframe)
+            if plan is None:
+                status = "NO_SIGNAL"
+                cautions.append(
+                    "No valid timeframe-specific FVG retest plan with structural risk and at least 1.5R"
+                )
+            else:
+                status = "ALERT_CANDIDATE"
+        else:
+            status = "NO_SIGNAL"
+        per_timeframe[timeframe] = Analysis(
+            f"{symbol} {timeframe}", result.direction, result.score, result.quality,
+            list(result.evidence), cautions, status, candles.copy(), plan
+        )
+
+    primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
+    active = [
+        item for item in per_timeframe.values()
+        if item.status == "ALERT_CANDIDATE" and item.plan is not None
+    ]
+    average_score = mean(item.score for item in per_timeframe.values())
+    score = min(100, int(max(average_score, max(
+        (item.score for item in active), default=0
+    ))))
+    evidence = [
+        f"{timeframe}: {note}"
+        for timeframe in TIMEFRAME_ORDER
+        for note in per_timeframe[timeframe].evidence[:3]
+    ]
+    cautions = [
+        f"{timeframe}: {note}"
+        for timeframe in TIMEFRAME_ORDER
+        for note in per_timeframe[timeframe].cautions[:2]
+    ]
+    directions = {item.direction for item in per_timeframe.values()
+                  if item.direction in {"BUY", "SELL"}}
+    if len(directions) > 1:
+        cautions.append(
+            "Different timeframes show opposing opportunities; each setup is evaluated independently"
+        )
+    if not active:
+        cautions.append("No timeframe currently has a complete valid setup")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
-    quality = "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW"
+    chart_source = per_timeframe.get("1h") or per_timeframe.get("15m")
     display_symbol = "XAU/USD" if symbol == "XAUUSD" else symbol
     return Analysis(
-        f"{display_symbol} {market}", primary.direction, score, quality,
-        evidence, cautions, status, candles_by_tf["1h"].copy(), plan
+        f"{display_symbol} {market}", primary.direction, score,
+        "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW",
+        evidence, cautions, "ALERT_CANDIDATE" if active else "NO_SIGNAL",
+        chart_source.chart_data if chart_source else [],
+        primary.plan or (active[0].plan if active else None),
+        per_timeframe,
+    )
+
+
+def _invalid_frame(symbol: str, timeframe: str, quality: str, reason: str) -> Analysis:
+    return Analysis(
+        f"{symbol} {timeframe}", "NEUTRAL", 0, quality,
+        cautions=[reason], status=quality,
     )
 
 
@@ -80,27 +122,44 @@ async def analyze_crypto(
             else client.spot_klines(symbol, interval, 200)
         )
 
-    try:
-        rows_by_tf = await asyncio.gather(*(fetch(interval) for _, interval, _ in TIMEFRAMES))
-    except Exception as exc:
-        raise RuntimeError(f"Unable to retrieve all required timeframes for {symbol}") from exc
+    rows_by_tf = await asyncio.gather(
+        *(fetch(interval) for _, interval, _ in TIMEFRAMES), return_exceptions=True
+    )
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
     for (timeframe, _, seconds), rows in zip(TIMEFRAMES, rows_by_tf, strict=True):
-        candles = client.normalize_klines(rows)
+        if isinstance(rows, BaseException):
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "DATA_ERROR", "Market data request failed for this timeframe"
+            )
+            log.warning("Unable to fetch %s %s candles: %s", symbol, timeframe, rows)
+            continue
+        try:
+            candles = client.normalize_klines(rows)
+        except Exception:
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "INVALID_DATA", "Candle normalization failed"
+            )
+            continue
         if len(candles) < 30:
-            return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
-                            cautions=[f"Not enough {timeframe} candles"])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "INSUFFICIENT_DATA", f"Not enough {timeframe} candles"
+            )
+            continue
         candle_time = datetime.fromtimestamp(int(candles[-1]["timestamp"]) / 1000, UTC)
         age = (datetime.now(UTC) - candle_time).total_seconds()
         if age < -60:
-            return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
-                            cautions=[f"Latest {timeframe} candle has a future timestamp"])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "FUTURE_DATA",
+                f"Latest {timeframe} candle has a future timestamp"
+            )
+            continue
         if age > seconds * 2:
-            return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
-                            cautions=[
-                                f"Latest {timeframe} candle is stale ({int(age)} seconds old)"
-                            ])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "STALE_DATA",
+                f"Latest {timeframe} candle is stale ({int(age)} seconds old)"
+            )
+            continue
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
     market = "Futures" if futures else "Spot"
@@ -124,32 +183,45 @@ async def analyze_fx(
     rows_by_tf = await asyncio.gather(*(
         client.time_series(symbol, provider_interval, 200)
         for _, provider_interval, _ in FX_TIMEFRAMES
-    ))
+    ), return_exceptions=True)
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
-    for (timeframe, _, seconds), candles in zip(FX_TIMEFRAMES, rows_by_tf, strict=True):
+    for (timeframe, _, seconds), rows in zip(FX_TIMEFRAMES, rows_by_tf, strict=True):
+        if isinstance(rows, BaseException):
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "DATA_ERROR", "FX provider request failed for this timeframe"
+            )
+            log.warning("Unable to fetch FX %s %s candles: %s", symbol, timeframe, rows)
+            continue
+        candles = rows
         if timeframe == "1d":
             candles = _exclude_future_daily_candles(candles)
             if not candles:
-                return Analysis(
-                    symbol, "NEUTRAL", 0, "FUTURE_DATA",
-                    cautions=[
-                        "No valid completed daily FX candle; future data excluded"
-                    ],
+                analyses[timeframe] = _invalid_frame(
+                    symbol, timeframe, "FUTURE_DATA",
+                    "No valid completed daily FX candle; future data excluded"
                 )
+                continue
         if len(candles) < 30:
-            return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
-                            cautions=[f"Not enough {timeframe} FX candles"])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "INSUFFICIENT_DATA",
+                f"Not enough {timeframe} FX candles"
+            )
+            continue
         candle_time = datetime.fromtimestamp(int(candles[-1]["timestamp"]) / 1000, UTC)
         age = (datetime.now(UTC) - candle_time).total_seconds()
         if age < -60:
-            return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
-                            cautions=[f"Latest {timeframe} FX candle has a future timestamp"])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "FUTURE_DATA",
+                f"Latest {timeframe} FX candle has a future timestamp"
+            )
+            continue
         if age > seconds * 2:
-            return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
-                            cautions=[
-                                f"Latest {timeframe} FX candle is stale ({int(age)} seconds old)"
-                            ])
+            analyses[timeframe] = _invalid_frame(
+                symbol, timeframe, "STALE_DATA",
+                f"Latest {timeframe} FX candle is stale ({int(age)} seconds old)"
+            )
+            continue
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(
             symbol, candles, min_score, volume_is_real=False
