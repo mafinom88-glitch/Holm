@@ -26,14 +26,23 @@ async def analyze_crypto(
     if age > 7200:
         return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
                         cautions=[f"Latest hourly candle is stale ({int(age)} seconds old)"])
-    return analyze_candles(symbol, candles, min_score)
+    result = analyze_candles(symbol, candles, min_score)
+    if futures:
+        result.symbol = f"{symbol} Futures"
+    else:
+        result.symbol = f"{symbol} Spot"
+    return result
 
 
 async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> list[Analysis]:
     results: list[Analysis] = []
     for symbol in DEFAULT_CRYPTO_WATCHLIST:
-        try:
-            results.append(await analyze_crypto(client, symbol, settings.min_signal_score, settings))
-        except Exception:
-            log.exception("Market scan failed for %s", symbol)
+        for futures in (False, True):
+            try:
+                results.append(await analyze_crypto(
+                    client, symbol, settings.min_signal_score, settings, futures
+                ))
+            except Exception:
+                log.exception("Market scan failed for %s (%s)", symbol,
+                              "Futures" if futures else "Spot")
     return results
