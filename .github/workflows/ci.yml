@@ -30,7 +30,9 @@ jobs:
       - name: Tests
         run: pytest -q
       - name: Validate deployment script syntax
-        run: bash -n scripts/setup-vps-env.sh
+        run: |
+          bash -n scripts/setup-vps-env.sh
+          bash -n scripts/configure-github-deploy-termux.sh
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
