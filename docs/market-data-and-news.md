@@ -12,7 +12,11 @@
 - FX pairs and XAU/USD require a documented read-only quote/candle provider.
 - A provider must expose timestamps, bid/ask and historical candles where possible.
 - Never assume the MetaTrader5 Python package can connect to a native MT5 terminal on Ubuntu. Confirm provider architecture and operational limits before enabling a provider.
-- No provider is currently configured; commands must clearly report unavailable data instead of inventing prices.
+- Twelve Data is the initial optional read-only FX/XAU candle adapter. Its time-series API supports intraday intervals and OHLC values; XAU spot is listed in its precious-metals coverage. It is a market-data provider, not a broker.
+- The API key is sent in the Authorization header and must be provisioned only on the VPS. It grants data access, not order execution.
+- The default FX watchlist contains six major pairs plus XAU/USD and scans hourly across 15m/1h/4h. Confirm account plan symbol coverage, API credits and licensing before production use.
+- Twelve Data is an aggregated feed and may differ from a user's MT5 broker quotes/spread. Signals must identify the provider and never imply broker-specific execution prices.
+- If no provider key is configured, commands must clearly report unavailable data instead of inventing prices.
 
 ## News and economic events
 - News items must carry source, publication timestamp, retrieval timestamp, affected instruments/currencies and source URL.
