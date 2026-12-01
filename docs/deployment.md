@@ -22,6 +22,16 @@ bash ~/Holm/scripts/setup-vps-env.sh
 
 The script prompts for the Telegram bot token and allowed chat IDs without echoing the token. Twelve Data and Finnhub keys are optional. It writes `~/Holm/.env` with mode 0600. Do not place Binance trading keys in this file.
 
+## One-command Termux setup
+
+After this deployment PR is merged, run the helper from Termux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mafinom88-glitch/Holm/main/scripts/configure-github-deploy-termux.sh | bash
+```
+
+It verifies that GitHub CLI is authenticated as the Holm repository owner, uses an already trusted VPS host key, prompts for the VPS host/user, creates the server-side `.env`, installs a dedicated SSH deploy key, checks non-interactive Docker access, stores the Holm-only GitHub secrets, enables the deployment gate and starts the first deployment. It never prints the private key or provider tokens. If no trusted host key is already stored in Termux, it stops and asks you to verify/connect to the VPS first.
+
 ## GitHub Actions gate
 
 Add these repository secrets to `mafinom88-glitch/Holm`:
