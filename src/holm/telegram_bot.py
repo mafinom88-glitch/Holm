@@ -239,7 +239,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         "Holm يعمل في وضع القراءة فقط. الأوامر: /status، /analyze BTCUSDT [spot|futures]، "
-        "/analyze EURUSD أو /analyze XAUUSD. التحليل يشمل 15 دقيقة وساعة و4 ساعات ويومي. "
+        "/analyze EURUSD أو /analyze XAUUSD. كل فريم يُحلّل بشكل مستقل؛ قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
 
@@ -315,15 +315,20 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         active: dict[str, str] = app.bot_data["active_alerts"]
         current: dict[str, str] = {}
         for result in results:
-            if result.status != "ALERT_CANDIDATE":
-                continue
-            key = result.symbol
-            current[key] = result.direction
-            if active.get(key) == result.direction:
-                continue
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result, news)
+            frame_results = result.timeframe_analyses or {}
+            for timeframe, frame in frame_results.items():
+                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
+                    continue
+                key = f"{result.symbol}:{timeframe}"
+                current[key] = frame.direction
+            changed = any(
+                active.get(key) != direction for key, direction in current.items()
+                if key.startswith(result.symbol + ":")
+            )
+            if changed:
+                news = _news_for_result(app, result)
+                for chat_id in settings.allowed_chat_ids:
+                    await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_alerts"] = current
     except Exception:
         log.exception("Scheduled crypto scan failed")
@@ -340,15 +345,20 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         active: dict[str, str] = app.bot_data["active_fx_alerts"]
         current: dict[str, str] = {}
         for result in results:
-            if result.status != "ALERT_CANDIDATE":
-                continue
-            key = result.symbol
-            current[key] = result.direction
-            if active.get(key) == result.direction:
-                continue
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result, news)
+            frame_results = result.timeframe_analyses or {}
+            for timeframe, frame in frame_results.items():
+                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
+                    continue
+                key = f"{result.symbol}:{timeframe}"
+                current[key] = frame.direction
+            changed = any(
+                active.get(key) != direction for key, direction in current.items()
+                if key.startswith(result.symbol + ":")
+            )
+            if changed:
+                news = _news_for_result(app, result)
+                for chat_id in settings.allowed_chat_ids:
+                    await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_fx_alerts"] = current
     except Exception:
         log.exception("Scheduled FX/XAU scan failed")
