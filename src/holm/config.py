@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     fx_api_key: str = ""
     news_api_key: str = ""
     news_scan_interval_seconds: int = Field(default=900, ge=300, le=3600)
+    state_db_path: str = "/data/holm-state.sqlite3"
     log_level: str = "INFO"
     timezone: str = "UTC"
 
