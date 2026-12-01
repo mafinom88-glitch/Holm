@@ -2,7 +2,7 @@ name: Holm CI
 
 on:
   push:
-    branches: ["main", "foundation/**"]
+    branches: ["main"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: holm-ci-${{ github.ref }}
+  group: holm-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
