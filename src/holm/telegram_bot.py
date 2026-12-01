@@ -5,6 +5,7 @@ import logging
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
+from holm.chart import render_chart
 from holm.config import Settings
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
@@ -27,6 +28,19 @@ def _render(result) -> str:
         f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}\n\n"
         "This is market analysis only, not an order or guaranteed outcome."
     )
+
+
+async def _send_result(bot, chat_id: int, result) -> None:
+    await bot.send_message(chat_id=chat_id, text=_render(result))
+    try:
+        chart = render_chart(result)
+        if chart is not None:
+            await bot.send_photo(
+                chat_id=chat_id, photo=chart,
+                caption=f"{result.symbol} — hourly price structure (illustrative analysis chart)"
+            )
+    except Exception:
+        log.exception("Chart rendering or delivery failed for %s", result.symbol)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -82,7 +96,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("On-demand analysis failed for %s", symbol)
         await update.effective_message.reply_text("Market data is temporarily unavailable; no signal issued.")
         return
-    await update.effective_message.reply_text(_render(result))
+    await _send_result(context.bot, update.effective_chat.id, result)
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -101,7 +115,7 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             if active.get(key) == result.direction:
                 continue
             for chat_id in settings.allowed_chat_ids:
-                await app.bot.send_message(chat_id=chat_id, text=_render(result))
+                await _send_result(app.bot, chat_id, result)
         # Clear a symbol after its setup disappears, allowing a genuinely new setup later.
         app.bot_data["active_alerts"] = current
     except Exception:
