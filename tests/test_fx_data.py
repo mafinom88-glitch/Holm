@@ -1,9 +1,16 @@
 from holm.fx_data import TwelveDataClient
+from holm.scanner import FX_TIMEFRAMES
 
 
 def test_provider_symbol_normalization():
     assert TwelveDataClient.provider_symbol("EURUSD") == "EUR/USD"
     assert TwelveDataClient.provider_symbol("XAU/USD") == "XAU/USD"
+
+
+def test_twelve_data_uses_its_supported_interval_names():
+    assert [provider_interval for _, provider_interval, _ in FX_TIMEFRAMES] == [
+        "15min", "1h", "4h"
+    ]
 
 
 def test_normalize_values_sets_utc_and_no_fake_volume():
