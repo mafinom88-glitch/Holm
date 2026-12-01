@@ -13,7 +13,11 @@ def plan_key(symbol: str, plan: dict) -> str:
     ))
 
 
-def evaluate_plan(plan: dict, candles: list[dict], previous_status: str | None = None) -> tuple[str, float]:
+def evaluate_plan(
+    plan: dict,
+    candles: list[dict],
+    previous_status: str | None = None,
+) -> tuple[str, float]:
     if not candles:
         return previous_status or "WAITING_FOR_ENTRY", 0.0
     last = candles[-1]
@@ -54,13 +58,33 @@ def evaluate_plan(plan: dict, candles: list[dict], previous_status: str | None =
 
 def followup_message(symbol: str, status: str, price: float) -> str:
     messages = {
-        "WAITING_FOR_ENTRY": "The setup remains conditional; price has not revisited the entry zone.",
-        "ENTRY_ZONE_TOUCHED": "Price entered the conditional entry zone. Wait for the specified candle-close confirmation.",
-        "ENTRY_CONFIRMED": "The analytical entry condition was confirmed. This is a signal only; no order was placed.",
-        "TARGET_REACHED": "The analytical target level was reached. Holm ended tracking this setup; no position was opened.",
-        "STOP_TOUCHED": "The invalidation/stop reference was reached. Holm cancelled tracking this setup; no position was opened.",
-        "INVALIDATED": "Price closed beyond the FVG invalidation boundary. The setup is no longer valid.",
-        "WITHDRAWN": "The setup no longer meets the multi-timeframe quality conditions and has been withdrawn.",
+        "WAITING_FOR_ENTRY": (
+            "The setup remains conditional; price has not revisited the entry zone."
+        ),
+        "ENTRY_ZONE_TOUCHED": (
+            "Price entered the conditional entry zone. "
+            "Wait for the specified candle-close confirmation."
+        ),
+        "ENTRY_CONFIRMED": (
+            "The analytical entry condition was confirmed. "
+            "This is a signal only; no order was placed."
+        ),
+        "TARGET_REACHED": (
+            "The analytical target level was reached. "
+            "Holm ended tracking this setup; no position was opened."
+        ),
+        "STOP_TOUCHED": (
+            "The invalidation/stop reference was reached. "
+            "Holm cancelled tracking this setup; no position was opened."
+        ),
+        "INVALIDATED": (
+            "Price closed beyond the FVG invalidation boundary. "
+            "The setup is no longer valid."
+        ),
+        "WITHDRAWN": (
+            "The setup no longer meets the multi-timeframe quality conditions "
+            "and has been withdrawn."
+        ),
     }
     message = messages.get(status, "Setup status updated.")
     return (
