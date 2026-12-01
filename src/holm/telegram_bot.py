@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import logging
+
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.config import Settings
+from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
+from holm.scanner import analyze_crypto, scan_watchlist
+
+log = logging.getLogger(__name__)
 
 
 def _authorized(update: Update, settings: Settings) -> bool:
@@ -12,12 +18,23 @@ def _authorized(update: Update, settings: Settings) -> bool:
     return bool(settings.allowed_chat_ids and chat and chat.id in settings.allowed_chat_ids)
 
 
+def _render(result) -> str:
+    evidence = "\n".join(f"• {item}" for item in result.evidence) or "• No confirming evidence"
+    cautions = "\n".join(f"• {item}" for item in result.cautions) or "• None"
+    return (
+        f"Holm analysis — {result.symbol}\n"
+        f"Direction: {result.direction}\nScore: {result.score}/100 ({result.quality})\n"
+        f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}\n\n"
+        "This is market analysis only, not an order or guaranteed outcome."
+    )
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     settings: Settings = context.application.bot_data["settings"]
     if not _authorized(update, settings):
         return
     await update.effective_message.reply_text(
-        "Holm is online in READ-ONLY mode. Commands: /status, /analyze SYMBOL. "
+        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT. "
         "No orders, withdrawals or transfers are possible."
     )
 
@@ -32,7 +49,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Order execution: {state['order_execution']}\n"
         f"Withdrawals: {state['withdrawals']}\n"
         f"Transfers: {state['transfers']}\n"
-        "FX/XAU feed requires a configured read-only provider."
+        "Binance: public market data only\nFX/XAU: provider not configured yet"
     )
 
 
@@ -47,17 +64,59 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not symbol.isalnum() or len(symbol) > 20:
         await update.effective_message.reply_text("Invalid symbol.")
         return
-    await update.effective_message.reply_text(
-        f"Analysis request received for {symbol}. Live data validation and analysis are not "
-        "yet connected to this command; no signal is being issued."
+    if symbol in {"XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"}:
+        await update.effective_message.reply_text(
+            f"{symbol}: no configured read-only FX/gold data provider. No price or signal will be invented."
+        )
+        return
+    client: BinancePublicClient = context.application.bot_data["market_client"]
+    try:
+        result = await analyze_crypto(client, symbol, settings.min_signal_score, settings)
+    except Exception:
+        log.exception("On-demand analysis failed for %s", symbol)
+        await update.effective_message.reply_text("Market data is temporarily unavailable; no signal issued.")
+        return
+    await update.effective_message.reply_text(_render(result))
+
+
+async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    settings: Settings = app.bot_data["settings"]
+    client: BinancePublicClient = app.bot_data["market_client"]
+    try:
+        results = await scan_watchlist(client, settings)
+        for result in results:
+            if result.status != "ALERT_CANDIDATE":
+                continue
+            key = (result.symbol, result.direction, result.score)
+            sent = app.bot_data["sent_alerts"]
+            if key in sent:
+                continue
+            for chat_id in settings.allowed_chat_ids:
+                await app.bot.send_message(chat_id=chat_id, text=_render(result))
+            sent.add(key)
+            if len(sent) > 500:
+                sent.clear()
+    except Exception:
+        log.exception("Scheduled market scan failed")
+
+
+async def _post_init(app: Application) -> None:
+    settings: Settings = app.bot_data["settings"]
+    app.job_queue.run_repeating(
+        scheduled_scan, interval=settings.scan_interval_seconds, first=5, name="market-watch"
     )
 
 
 def build_application(settings: Settings) -> Application:
     if not settings.telegram_token or not settings.allowed_chat_ids:
         raise RuntimeError("HOLM_TELEGRAM_TOKEN and allowlisted HOLM_TELEGRAM_CHAT_IDS are required")
-    app = Application.builder().token(settings.telegram_token).build()
+    app = Application.builder().token(settings.telegram_token).post_init(_post_init).build()
     app.bot_data["settings"] = settings
+    app.bot_data["market_client"] = BinancePublicClient(
+        settings.binance_base_url, settings.binance_futures_base_url
+    )
+    app.bot_data["sent_alerts"] = set()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
