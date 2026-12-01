@@ -29,6 +29,8 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
+      - name: Validate deployment script syntax
+        run: bash -n scripts/setup-vps-env.sh
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
