@@ -60,7 +60,7 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
     if selected is None:
         return None
 
-    entry_low, entry_high, _entry_mid = selected
+    entry_low, entry_high, _ = selected
     window = candles[-80:]
     swing_highs, swing_lows = _swing_points(window)
     high_levels = [float(window[i]["high"]) for i in swing_highs]
@@ -101,7 +101,7 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
         condition = "Wait for a retest of the bearish FVG and a bearish close from the zone"
         invalidation = f"1h close above {entry_high:g} invalidates this setup"
 
-    reward = abs(target - entry_mid)
+    reward = target - entry_reference if direction == "BUY" else entry_reference - target
     risk_reward = reward / risk if risk else 0.0
     if risk_reward < 1.5:
         return None
