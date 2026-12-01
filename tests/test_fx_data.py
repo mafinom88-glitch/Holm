@@ -1,5 +1,3 @@
-from datetime import UTC
-
 from holm.fx_data import TwelveDataClient
 
 
