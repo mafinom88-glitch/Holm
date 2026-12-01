@@ -1,31 +1,8 @@
-from __future__ import annotations
-
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Protocol
-
-
 FX_CURRENCIES = frozenset({
     "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "CNY", "CNH",
     "HKD", "SGD", "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "ZAR",
     "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD",
 })
-
-
-@dataclass(frozen=True)
-class Quote:
-    symbol: str
-    bid: float
-    ask: float
-    timestamp: datetime
-
-    @property
-    def mid(self) -> float:
-        return (self.bid + self.ask) / 2
-
-
-class ReadOnlyFXProvider(Protocol):
-    async def quote(self, symbol: str) -> Quote: ...
 
 
 def normalize_fx_symbol(symbol: str) -> str:
