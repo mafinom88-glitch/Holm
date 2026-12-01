@@ -77,3 +77,16 @@ async def test_rate_limit_response_enters_cooldown(monkeypatch):
         await client.time_series("GBPUSD", "1day")
 
     assert calls == 1
+
+
+def test_future_daily_candles_are_excluded_without_losing_last_valid_bar():
+    from holm.scanner import _exclude_future_daily_candles
+
+    now_ms = 1_800_000_000_000
+    candles = [
+        {"timestamp": now_ms - 86_400_000, "close": 1.0},
+        {"timestamp": now_ms + 86_400_000, "close": 2.0},
+    ]
+
+    assert _exclude_future_daily_candles(candles, now_ms) == candles[:1]
+    assert _exclude_future_daily_candles(candles[1:], now_ms) == []
