@@ -99,7 +99,9 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     if not context.args:
-        await update.effective_message.reply_text("Usage: /analyze BTCUSDT [spot|futures] or /analyze EURUSD")
+        await update.effective_message.reply_text(
+            "Usage: /analyze BTCUSDT [spot|futures] or /analyze EURUSD"
+        )
         return
     symbol = context.args[0].upper().replace("/", "")
     if not symbol.isalnum() or len(symbol) > 20:
