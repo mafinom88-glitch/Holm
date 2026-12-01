@@ -14,9 +14,19 @@ from holm.plans import build_trade_plan
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
 DEFAULT_FX_WATCHLIST = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD")
-# Binance and Twelve Data use different interval identifiers for 15-minute candles.
-TIMEFRAMES = (("15m", "15m", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
-FX_TIMEFRAMES = (("15m", "15min", 900), ("1h", "1h", 3600), ("4h", "4h", 14400))
+# Binance and Twelve Data use different interval identifiers for 15-minute and daily candles.
+TIMEFRAMES = (
+    ("15m", "15m", 900),
+    ("1h", "1h", 3600),
+    ("4h", "4h", 14400),
+    ("1d", "1d", 86400),
+)
+FX_TIMEFRAMES = (
+    ("15m", "15min", 900),
+    ("1h", "1h", 3600),
+    ("4h", "4h", 14400),
+    ("1d", "1day", 86400),
+)
 
 
 def _combine_timeframes(
@@ -24,21 +34,22 @@ def _combine_timeframes(
     candles_by_tf: dict[str, list[dict]], min_score: int
 ) -> Analysis:
     primary = analyses["1h"]
-    directions = [analyses[tf].direction for tf, _, _ in TIMEFRAMES]
+    timeframe_order = ("1d", "4h", "1h", "15m")
+    directions = [analyses[tf].direction for tf in timeframe_order]
     aligned = primary.direction != "NEUTRAL" and all(
         direction == primary.direction for direction in directions
     )
     average_score = mean(result.score for result in analyses.values())
     score = min(100, int(average_score + (10 if aligned else 0)))
     evidence = []
-    for timeframe in ("4h", "1h", "15m"):
+    for timeframe in timeframe_order:
         evidence.extend(f"{timeframe}: {item}" for item in analyses[timeframe].evidence[:3])
     cautions = []
     if aligned:
-        evidence.insert(0, f"15m, 1h and 4h timeframes align on {primary.direction}")
+        evidence.insert(0, "15m, 1h, 4h and 1d timeframes align on " + primary.direction)
     else:
-        cautions.append("Multi-timeframe directions are not fully aligned; no signal")
-    for timeframe in ("4h", "1h", "15m"):
+        cautions.append("Daily and intraday timeframes are not fully aligned; no signal")
+    for timeframe in timeframe_order:
         if analyses[timeframe].direction != primary.direction:
             cautions.append(f"{timeframe} direction conflicts with the 1h view")
     plan = (
@@ -46,9 +57,7 @@ def _combine_timeframes(
         if aligned and score >= min_score else None
     )
     status = "ALERT_CANDIDATE" if plan is not None else "NO_SIGNAL"
-    if not aligned:
-        cautions.append("Multi-timeframe quality threshold not met")
-    elif score < min_score:
+    if not aligned or score < min_score:
         cautions.append("Multi-timeframe quality threshold not met")
     elif plan is None:
         cautions.append("No valid unfilled FVG retest plan with structural risk and at least 1.5R")
