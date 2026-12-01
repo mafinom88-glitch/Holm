@@ -1,4 +1,8 @@
-from holm.fx_data import TwelveDataClient
+import asyncio
+
+import pytest
+
+from holm.fx_data import FXMarketDataError, TwelveDataClient
 from holm.scanner import FX_TIMEFRAMES
 
 
@@ -31,3 +35,45 @@ def test_normalize_values_sets_utc_and_no_fake_volume():
     result = TwelveDataClient.normalize_values(rows)
     assert result[0]["volume"] == 0.0
     assert result[0]["timestamp"] > 0
+
+
+@pytest.mark.asyncio
+async def test_identical_concurrent_requests_share_cached_result(monkeypatch):
+    client = TwelveDataClient("test-key")
+    calls = 0
+    candles = [{"timestamp": 1, "open": 1.0, "high": 2.0, "low": 1.0, "close": 2.0}]
+
+    async def fake_fetch(params):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        return candles
+
+    monkeypatch.setattr(client, "_fetch_time_series", fake_fetch)
+    first, second = await asyncio.gather(
+        client.time_series("EURUSD", "1day"),
+        client.time_series("EURUSD", "1day"),
+    )
+
+    assert calls == 1
+    assert first == second
+    assert first is not second
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_response_enters_cooldown(monkeypatch):
+    client = TwelveDataClient("test-key")
+    calls = 0
+
+    async def rate_limited_fetch(params):
+        nonlocal calls
+        calls += 1
+        raise FXMarketDataError("Twelve Data returned HTTP 429")
+
+    monkeypatch.setattr(client, "_fetch_time_series", rate_limited_fetch)
+    with pytest.raises(FXMarketDataError, match="HTTP 429"):
+        await client.time_series("EURUSD", "1day")
+    with pytest.raises(FXMarketDataError, match="cooldown"):
+        await client.time_series("GBPUSD", "1day")
+
+    assert calls == 1
