@@ -27,3 +27,16 @@ def test_flat_market_does_not_emit_directional_signal():
     result = analyze_candles("TEST", rows)
     assert result.direction == "NEUTRAL"
     assert result.status == "NO_SIGNAL"
+
+
+def test_candidate_fvg_is_reported_as_evidence():
+    result = analyze_candles("BTCUSDT", candles())
+    assert any("FVG" in note for note in result.evidence)
+
+
+def test_invalid_ohlc_is_rejected():
+    rows = candles()
+    rows[-1]["high"] = rows[-1]["close"] - 1
+    result = analyze_candles("BTCUSDT", rows)
+    assert result.quality == "INVALID_DATA"
+    assert result.status == "NO_SIGNAL"
