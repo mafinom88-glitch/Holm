@@ -10,6 +10,7 @@ from holm.config import Settings
 from holm.fx import is_fx_symbol
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
+from holm.news import FinnhubNewsClient, NewsItem
 from holm.safety import safety_status
 from holm.scanner import (
     DEFAULT_FX_WATCHLIST,
@@ -27,19 +28,32 @@ def _authorized(update: Update, settings: Settings) -> bool:
     return bool(settings.allowed_chat_ids and chat and chat.id in settings.allowed_chat_ids)
 
 
-def _render(result) -> str:
+def _render(result, news_items: list[NewsItem] | None = None) -> str:
     evidence = "\n".join(f"• {item}" for item in result.evidence) or "• No confirming evidence"
     cautions = "\n".join(f"• {item}" for item in result.cautions) or "• None"
-    return (
+    report = (
         f"Holm analysis — {result.symbol}\n"
         f"Direction: {result.direction}\nScore: {result.score}/100 ({result.quality})\n"
-        f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}\n\n"
-        "This is market analysis only, not an order or guaranteed outcome."
+        f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}"
     )
+    if news_items:
+        headlines = "\n".join(
+            f"• {item.title} ({item.source})" for item in news_items[:3]
+        )
+        report += f"\n\nFresh news (last 60 min):\n{headlines}"
+    else:
+        report += "\n\nFresh news (last 60 min): no verified matching headlines"
+    return report + "\n\nMarket analysis only. No trading or guaranteed outcome."
 
 
-async def _send_result(bot, chat_id: int, result) -> None:
-    await bot.send_message(chat_id=chat_id, text=_render(result))
+def _news_for_result(app: Application, result) -> list[NewsItem]:
+    items: list[NewsItem] = app.bot_data.get("news_items", [])
+    category = "forex" if "FX" in result.symbol or "XAU" in result.symbol else "crypto"
+    return [item for item in items if item.category == category]
+
+
+async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
+    await bot.send_message(chat_id=chat_id, text=_render(result, news_items))
     try:
         chart = render_chart(result)
         if chart is not None:
@@ -65,15 +79,18 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     settings: Settings = context.application.bot_data["settings"]
     if not _authorized(update, settings):
         return
+    app = context.application
     state = safety_status()
-    fx_state = "configured" if context.application.bot_data["fx_client"] else "not configured"
+    fx_state = "configured" if app.bot_data["fx_client"] else "not configured"
+    news_state = "configured" if app.bot_data["news_client"] else "not configured"
     await update.effective_message.reply_text(
         "Holm status: READ_ONLY\n"
         f"Order execution: {state['order_execution']}\n"
         f"Withdrawals: {state['withdrawals']}\n"
         f"Transfers: {state['transfers']}\n"
         "Binance: public Spot/Futures market data only\n"
-        f"FX/XAU read-only data provider: {fx_state}"
+        f"FX/XAU read-only data provider: {fx_state}\n"
+        f"Crypto/FX news feed: {news_state}"
     )
 
 
@@ -112,7 +129,9 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Market data is temporarily unavailable; no signal issued."
         )
         return
-    await _send_result(context.bot, update.effective_chat.id, result)
+    await _send_result(
+        context.bot, update.effective_chat.id, result, _news_for_result(context.application, result)
+    )
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -130,8 +149,9 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             current[key] = result.direction
             if active.get(key) == result.direction:
                 continue
+            news = _news_for_result(app, result)
             for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result)
+                await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_alerts"] = current
     except Exception:
         log.exception("Scheduled crypto scan failed")
@@ -154,11 +174,38 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             current[key] = result.direction
             if active.get(key) == result.direction:
                 continue
+            news = _news_for_result(app, result)
             for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result)
+                await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_fx_alerts"] = current
     except Exception:
         log.exception("Scheduled FX/XAU scan failed")
+
+
+async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    client: FinnhubNewsClient | None = app.bot_data["news_client"]
+    if client is None:
+        return
+    try:
+        items = await client.latest()
+        app.bot_data["news_items"] = items
+        sent_ids: set[str] = app.bot_data["news_sent_ids"]
+        new_items = [item for item in items if item.item_id and item.item_id not in sent_ids]
+        for item in new_items[:8]:
+            text = (
+                f"Holm fresh market news — {item.category.upper()}\n"
+                f"{item.title}\nSource: {item.source}\n"
+                f"Published: {item.published_at.isoformat()}\n"
+                f"{item.summary[:700]}\n{item.url}"
+            )
+            for chat_id in app.bot_data["settings"].allowed_chat_ids:
+                await app.bot.send_message(chat_id=chat_id, text=text)
+            sent_ids.add(item.item_id)
+        if len(sent_ids) > 1000:
+            app.bot_data["news_sent_ids"] = set(list(sent_ids)[-500:])
+    except Exception:
+        log.exception("Finnhub news refresh failed")
 
 
 async def _post_init(app: Application) -> None:
@@ -170,6 +217,11 @@ async def _post_init(app: Application) -> None:
         app.job_queue.run_repeating(
             scheduled_fx_scan, interval=settings.fx_scan_interval_seconds, first=30,
             name="fx-and-gold-market-watch"
+        )
+    if app.bot_data["news_client"] is not None:
+        app.job_queue.run_repeating(
+            scheduled_news_scan, interval=settings.news_scan_interval_seconds, first=15,
+            name="fresh-crypto-forex-news"
         )
 
 
@@ -186,9 +238,11 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["fx_client"] = (
         TwelveDataClient(settings.fx_api_key) if settings.fx_api_key else None
     )
+    app.bot_data["news_client"] = (
+        FinnhubNewsClient(settings.news_api_key) if settings.news_api_key else None
+    )
     app.bot_data["active_alerts"] = {}
     app.bot_data["active_fx_alerts"] = {}
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("status", status))
-    app.add_handler(CommandHandler("analyze", analyze))
+    app.bot_data["news_items"] = []
+    app.bot_data["news_sent_ids"] = set()
     return app
