@@ -41,7 +41,8 @@ def _fvg_evidence(candles: list[dict]) -> list[str]:
         first, third = candles[i], candles[i + 2]
         if first["high"] < third["low"]:
             lower, upper = first["high"], third["low"]
-            location = "price is inside zone" if lower <= candles[-1]["close"] <= upper else "zone not tested"
+            inside = lower <= candles[-1]["close"] <= upper
+            location = "price is inside zone" if inside else "zone not tested"
             notes.append(f"Candidate bullish FVG {lower:g}-{upper:g}; {location}")
         elif first["low"] > third["high"]:
             lower, upper = third["high"], first["low"]
@@ -134,7 +135,9 @@ def analyze_candles(
         avg_range = mean(ranges[-21:-1])
         if avg_range > 0 and ranges[-1] > avg_range * 1.5:
             score += 15
-            evidence.append("Candle range expands above recent average (FX range proxy, not volume)")
+            evidence.append(
+                "Candle range expands above average (FX range proxy, not volume)"
+            )
         else:
             cautions.append("No material candle-range expansion; FX tick volume unavailable")
     window_highs, window_lows = highs[-60:], lows[-60:]
