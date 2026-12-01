@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -22,40 +23,103 @@ from holm.scanner import (
 
 log = logging.getLogger(__name__)
 
+_DIRECTION_AR = {"BUY": "شراء", "SELL": "بيع", "NEUTRAL": "محايد"}
+_QUALITY_AR = {"HIGH": "مرتفعة", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
+_STATUS_AR = {"ALERT_CANDIDATE": "فرصة محتملة", "NO_SIGNAL": "لا توجد إشارة"}
+_TIMEFRAME_AR = {"15m": "15 دقيقة", "1h": "ساعة", "4h": "4 ساعات", "1d": "يومي"}
+
 
 def _authorized(update: Update, settings: Settings) -> bool:
     chat = update.effective_chat
     return bool(settings.allowed_chat_ids and chat and chat.id in settings.allowed_chat_ids)
 
 
+def _translate_line(line: str) -> str:
+    replacements = (
+        ("15m, 1h, 4h and 1d timeframes align on", "الأطر الزمنية 15 دقيقة وساعة و4 ساعات ويومي متوافقة على"),
+        ("Short-term mean alignment supports BUY", "توافق المتوسطات قصيرة الأجل يدعم الصعود"),
+        ("Short-term mean alignment supports SELL", "توافق المتوسطات قصيرة الأجل يدعم الهبوط"),
+        ("Swing structure shows higher highs and higher lows", "بنية القمم والقيعان تُظهر قمماً وقيعاناً أعلى"),
+        ("Swing structure shows lower highs and lower lows", "بنية القمم والقيعان تُظهر قمماً وقيعاناً أدنى"),
+        ("Close broke above prior 19-candle range", "الإغلاق اخترق أعلى نطاق الشموع الـ19 السابقة"),
+        ("Close broke below prior 19-candle range", "الإغلاق كسر أسفل نطاق الشموع الـ19 السابقة"),
+        ("Volume exceeds recent average by 50%", "الحجم تجاوز متوسطه الأخير بنسبة 50%"),
+        ("Candle range expands above average (FX range proxy, not volume)", "مدى الشمعة أعلى من المتوسط (بديل تقريبي، وليس حجماً متداولاً)"),
+        ("Possible sell-side liquidity sweep and reclaim", "احتمال سحب سيولة بيعية ثم استعادة المستوى"),
+        ("Possible buy-side liquidity sweep and rejection", "احتمال سحب سيولة شرائية ثم رفض المستوى"),
+        ("No confirmed close beyond the recent range", "لا يوجد إغلاق مؤكد خارج النطاق الأخير"),
+        ("No material volume expansion", "لا يوجد ارتفاع واضح في حجم التداول"),
+        ("No material candle-range expansion; FX tick volume unavailable", "لا يوجد اتساع واضح في مدى الشمعة؛ حجم تداول الفوركس غير متاح"),
+        ("Swing structure does not fully confirm direction", "بنية القمم والقيعان لا تؤكد الاتجاه بالكامل"),
+        ("Multi-timeframe directions are not fully aligned; no signal", "الأطر الزمنية غير متوافقة بالكامل؛ لا تصدر إشارة"),
+        ("Daily and intraday timeframes are not fully aligned; no signal", "الفريم اليومي والفريمات الأقصر غير متوافقة؛ لا تصدر إشارة"),
+        ("Multi-timeframe quality threshold not met", "شروط جودة توافق الأطر الزمنية غير مستوفاة"),
+        ("Quality threshold not met; no trade signal", "لم يتم بلوغ حد الجودة المطلوب؛ لا توجد إشارة"),
+        ("Probabilistic analysis, not a guarantee or execution instruction", "هذا تحليل احتمالي وليس ضماناً للربح أو تعليمات تنفيذ"),
+        ("No valid unfilled FVG retest plan with structural risk and at least 1.5R", "لا توجد خطة إعادة اختبار FVG صالحة بمخاطرة هيكلية وعائد/مخاطرة لا يقل عن 1.5"),
+    )
+    for source, translated in replacements:
+        if line.startswith(source):
+            line = line.replace(source, translated, 1)
+            break
+    line = re.sub(
+        r"^(15m|1h|4h|1d):\s*",
+        lambda match: _TIMEFRAME_AR[match.group(1)] + ": ",
+        line,
+    )
+    fvg = re.match(r"Candidate (bullish|bearish) FVG ([\d.eE+-]+)-([\d.eE+-]+); (.*)", line)
+    if fvg:
+        side = "صاعد" if fvg.group(1) == "bullish" else "هابط"
+        state = "السعر داخل المنطقة" if fvg.group(4) == "price is inside zone" else "المنطقة لم تُختبر بعد"
+        return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
+    if "direction conflicts with the 1h view" in line:
+        prefix = line.split(" direction", 1)[0]
+        return f"اتجاه فريم { _TIMEFRAME_AR.get(prefix, prefix) } يخالف قراءة فريم الساعة"
+    if line.startswith("Latest ") and " candle is stale" in line:
+        return "بيانات الشموع قديمة: " + line
+    if line.startswith("Not enough "):
+        return "بيانات غير كافية على " + line.removeprefix("Not enough ")
+    return line
+
+
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    evidence = "\n".join(f"• {item}" for item in result.evidence) or "• No confirming evidence"
-    cautions = "\n".join(f"• {item}" for item in result.cautions) or "• None"
+    evidence = "\n".join(f"• {_translate_line(item)}" for item in result.evidence) or "• لا توجد أدلة مؤكدة"
+    cautions = "\n".join(f"• {_translate_line(item)}" for item in result.cautions) or "• لا توجد"
+    direction = _DIRECTION_AR.get(result.direction, result.direction)
+    quality = _QUALITY_AR.get(result.quality, result.quality)
+    status = _STATUS_AR.get(result.status, result.status)
     report = (
-        f"Holm analysis — {result.symbol}\n"
-        f"Direction: {result.direction}\nScore: {result.score}/100 ({result.quality})\n"
-        f"Status: {result.status}\n\nEvidence:\n{evidence}\n\nCautions:\n{cautions}"
+        f"تحليل Holm للسوق — {result.symbol}\n"
+        f"الاتجاه: {direction}\n"
+        f"قوة الإشارة: {result.score}/100 ({quality})\n"
+        f"الحالة: {status}\n\n"
+        f"الأدلة الفنية:\n{evidence}\n\n"
+        f"ملاحظات ومخاطر:\n{cautions}"
     )
     if result.plan:
         plan = result.plan
         report += (
-            "\n\nConditional setup plan (not an order):\n"
-            f"Entry zone: {plan['entry_low']:g} – {plan['entry_high']:g}\n"
-            f"Stop loss: {plan['stop_loss']:g}\n"
-            f"Take profit: {plan['take_profit']:g}\n"
-            f"Risk/reward: {plan['risk_reward']}:1\n"
-            f"Target basis: {plan['target_source']}\n"
-            f"Entry condition: {plan['entry_condition']}\n"
-            f"Invalidation: {plan['invalidation']}"
+            "\n\nخطة تحليلية مشروطة (ليست أمراً):\n"
+            f"منطقة الدخول المحتملة: {plan['entry_low']:g} – {plan['entry_high']:g}\n"
+            f"وقف الخسارة التحليلي: {plan['stop_loss']:g}\n"
+            f"الهدف التحليلي: {plan['take_profit']:g}\n"
+            f"العائد إلى المخاطرة: {plan['risk_reward']}:1\n"
+            f"أساس تحديد الهدف: {plan['target_source']}\n"
+            f"شرط التفعيل: {_translate_line(plan['entry_condition'])}\n"
+            f"إبطال السيناريو: {_translate_line(plan['invalidation'])}"
         )
+    report += (
+        "\n\nنسبة النجاح التاريخية: غير متاحة حالياً "
+        "(لا توجد عينة كافية من نتائج إشارات مغلقة وموثقة)."
+    )
     if news_items:
         headlines = "\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
         )
-        report += f"\n\nFresh news (last 60 min):\n{headlines}"
+        report += f"\n\nأخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\n{headlines}"
     else:
-        report += "\n\nFresh news (last 60 min): no verified matching headlines"
-    return report + "\n\nMarket analysis only. No trading or guaranteed outcome."
+        report += "\n\nالأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة"
+    return report + "\n\nHolm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
 
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
@@ -71,7 +135,7 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
         if chart is not None:
             await bot.send_photo(
                 chat_id=chat_id, photo=chart,
-                caption=f"{result.symbol} — hourly price structure (analysis chart)"
+                caption=f"{result.symbol} — مخطط بنية السعر على فريم الساعة"
             )
     except Exception:
         log.exception("Chart rendering or delivery failed for %s", result.symbol)
@@ -82,8 +146,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     await update.effective_message.reply_text(
-        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT [spot|futures], "
-        "/analyze EURUSD or /analyze XAUUSD. No orders, withdrawals or transfers are possible."
+        "Holm يعمل في وضع القراءة فقط. الأوامر: /status، /analyze BTCUSDT [spot|futures]، "
+        "/analyze EURUSD أو /analyze XAUUSD. التحليل يشمل 15 دقيقة وساعة و4 ساعات ويومي. "
+        "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
 
 
@@ -93,16 +158,17 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     app = context.application
     state = safety_status()
-    fx_state = "configured" if app.bot_data["fx_client"] else "not configured"
-    news_state = "configured" if app.bot_data["news_client"] else "not configured"
+    fx_state = "مُعدّ" if app.bot_data["fx_client"] else "غير مُعدّ"
+    news_state = "مُعدّ" if app.bot_data["news_client"] else "غير مُعدّ"
     await update.effective_message.reply_text(
-        "Holm status: READ_ONLY\n"
-        f"Order execution: {state['order_execution']}\n"
-        f"Withdrawals: {state['withdrawals']}\n"
-        f"Transfers: {state['transfers']}\n"
-        "Binance: public Spot/Futures market data only\n"
-        f"FX/XAU read-only data provider: {fx_state}\n"
-        f"Crypto/FX news feed: {news_state}"
+        "حالة Holm: قراءة فقط (READ_ONLY)\n"
+        f"تنفيذ الصفقات: {'مفعّل' if state['order_execution'] else 'معطّل'}\n"
+        f"السحب: {'مفعّل' if state['withdrawals'] else 'معطّل'}\n"
+        f"التحويلات: {'مفعّلة' if state['transfers'] else 'معطّلة'}\n"
+        "Binance: بيانات السوق العامة Spot/Futures فقط\n"
+        f"مزود الفوركس والذهب للقراءة فقط: {fx_state}\n"
+        f"مصدر أخبار العملات والفوركس: {news_state}\n"
+        "الأطر الزمنية: 15 دقيقة، ساعة، 4 ساعات، يومي"
     )
 
 
@@ -112,26 +178,26 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not context.args:
         await update.effective_message.reply_text(
-            "Usage: /analyze BTCUSDT [spot|futures] or /analyze EURUSD"
+            "طريقة الاستخدام: /analyze BTCUSDT [spot|futures] أو /analyze EURUSD أو /analyze XAUUSD"
         )
         return
     symbol = context.args[0].upper().replace("/", "")
     if not symbol.isalnum() or len(symbol) > 20:
-        await update.effective_message.reply_text("Invalid symbol.")
+        await update.effective_message.reply_text("الرمز غير صالح.")
         return
     try:
         if symbol in DEFAULT_FX_WATCHLIST or is_fx_symbol(symbol):
             fx_client: TwelveDataClient | None = context.application.bot_data["fx_client"]
             if fx_client is None:
                 await update.effective_message.reply_text(
-                    "FX/XAU data key is not configured. No price or signal will be invented."
+                    "مفتاح بيانات الفوركس والذهب غير مُعدّ. لن يتم اختلاق أسعار أو إشارات."
                 )
                 return
             result = await analyze_fx(fx_client, symbol, settings.min_signal_score)
         else:
             market = context.args[1].lower() if len(context.args) > 1 else "spot"
             if market not in {"spot", "futures"}:
-                await update.effective_message.reply_text("Market must be spot or futures.")
+                await update.effective_message.reply_text("السوق يجب أن يكون spot أو futures.")
                 return
             client: BinancePublicClient = context.application.bot_data["market_client"]
             result = await analyze_crypto(
@@ -140,7 +206,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)
         await update.effective_message.reply_text(
-            "Market data is temporarily unavailable; no signal issued."
+            "بيانات السوق غير متاحة مؤقتاً؛ لم يتم إصدار أي إشارة."
         )
         return
     await _send_result(
@@ -208,9 +274,9 @@ async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         new_items = [item for item in items if item.item_id and item.item_id not in sent_ids]
         for item in new_items[:8]:
             text = (
-                f"Holm fresh market news — {item.category.upper()}\n"
-                f"{item.title}\nSource: {item.source}\n"
-                f"Published: {item.published_at.isoformat()}\n"
+                f"خبر سوق جديد — {item.category.upper()}\n"
+                f"{item.title}\nالمصدر: {item.source}\n"
+                f"تاريخ النشر: {item.published_at.isoformat()}\n"
                 f"{item.summary[:700]}\n{item.url}"
             )
             for chat_id in app.bot_data["settings"].allowed_chat_ids:
@@ -259,7 +325,4 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["active_fx_alerts"] = {}
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("status", status))
-    app.add_handler(CommandHandler("analyze", analyze))
     return app
