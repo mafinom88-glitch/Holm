@@ -9,6 +9,7 @@ from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
+from holm.plans import build_trade_plan
 
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
@@ -38,15 +39,23 @@ def _combine_timeframes(
     for timeframe in ("4h", "1h", "15m"):
         if analyses[timeframe].direction != primary.direction:
             cautions.append(f"{timeframe} direction conflicts with the 1h view")
-    status = "ALERT_CANDIDATE" if aligned and score >= min_score else "NO_SIGNAL"
-    if status == "NO_SIGNAL":
+    plan = (
+        build_trade_plan(primary.direction, candles_by_tf["1h"])
+        if aligned and score >= min_score else None
+    )
+    status = "ALERT_CANDIDATE" if plan is not None else "NO_SIGNAL"
+    if not aligned:
         cautions.append("Multi-timeframe quality threshold not met")
+    elif score < min_score:
+        cautions.append("Multi-timeframe quality threshold not met")
+    elif plan is None:
+        cautions.append("No valid unfilled FVG retest plan with structural risk and at least 1.5R")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
     quality = "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW"
     display_symbol = "XAU/USD" if symbol == "XAUUSD" else symbol
     return Analysis(
         f"{display_symbol} {market}", primary.direction, score, quality,
-        evidence, cautions, status, candles_by_tf["1h"].copy()
+        evidence, cautions, status, candles_by_tf["1h"].copy(), plan
     )
 
 
