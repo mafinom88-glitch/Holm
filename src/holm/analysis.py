@@ -15,6 +15,7 @@ class Analysis:
     cautions: list[str] = field(default_factory=list)
     status: str = "NO_SIGNAL"
     chart_data: list[dict] = field(default_factory=list, repr=False)
+    plan: dict | None = None
 
 
 def _swing_points(
