@@ -34,7 +34,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     await update.effective_message.reply_text(
-        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT. "
+        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT [spot|futures]. "
         "No orders, withdrawals or transfers are possible."
     )
 
@@ -49,7 +49,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Order execution: {state['order_execution']}\n"
         f"Withdrawals: {state['withdrawals']}\n"
         f"Transfers: {state['transfers']}\n"
-        "Binance: public market data only\nFX/XAU: provider not configured yet"
+        "Binance: public Spot/Futures market data only\nFX/XAU: provider not configured yet"
     )
 
 
@@ -58,7 +58,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     if not context.args:
-        await update.effective_message.reply_text("Usage: /analyze BTCUSDT")
+        await update.effective_message.reply_text("Usage: /analyze BTCUSDT [spot|futures]")
         return
     symbol = context.args[0].upper()
     if not symbol.isalnum() or len(symbol) > 20:
@@ -69,9 +69,15 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"{symbol}: no configured read-only FX/gold data provider. No price or signal will be invented."
         )
         return
+    market = context.args[1].lower() if len(context.args) > 1 else "spot"
+    if market not in {"spot", "futures"}:
+        await update.effective_message.reply_text("Market must be spot or futures.")
+        return
     client: BinancePublicClient = context.application.bot_data["market_client"]
     try:
-        result = await analyze_crypto(client, symbol, settings.min_signal_score, settings)
+        result = await analyze_crypto(
+            client, symbol, settings.min_signal_score, settings, futures=(market == "futures")
+        )
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)
         await update.effective_message.reply_text("Market data is temporarily unavailable; no signal issued.")
@@ -85,18 +91,19 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     client: BinancePublicClient = app.bot_data["market_client"]
     try:
         results = await scan_watchlist(client, settings)
+        active: dict[str, str] = app.bot_data["active_alerts"]
+        current: dict[str, str] = {}
         for result in results:
             if result.status != "ALERT_CANDIDATE":
                 continue
-            key = (result.symbol, result.direction, result.score)
-            sent = app.bot_data["sent_alerts"]
-            if key in sent:
+            key = result.symbol
+            current[key] = result.direction
+            if active.get(key) == result.direction:
                 continue
             for chat_id in settings.allowed_chat_ids:
                 await app.bot.send_message(chat_id=chat_id, text=_render(result))
-            sent.add(key)
-            if len(sent) > 500:
-                sent.clear()
+        # Clear a symbol after its setup disappears, allowing a genuinely new setup later.
+        app.bot_data["active_alerts"] = current
     except Exception:
         log.exception("Scheduled market scan failed")
 
@@ -116,7 +123,7 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["market_client"] = BinancePublicClient(
         settings.binance_base_url, settings.binance_futures_base_url
     )
-    app.bot_data["sent_alerts"] = set()
+    app.bot_data["active_alerts"] = {}
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
