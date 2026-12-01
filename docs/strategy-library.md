@@ -34,6 +34,18 @@ This file is the initial internal reference for analysis modules. It defines obs
 5. Check invalidation, volatility, spread, and upcoming news before alerting.
 6. If evidence conflicts or data is stale, return NO SIGNAL.
 
+## Conditional setup construction
+
+A Telegram alert is allowed only when 15m, 1h and 4h directions agree, the evidence score meets the configured threshold, and the 1h chart provides a conditional setup plan:
+- Use a recent, not-fully-filled three-candle FVG as the entry zone.
+- Require the current price to remain within a bounded ATR distance of the zone.
+- Place invalidation beyond the nearest confirmed swing level when available; otherwise use an ATR buffer beyond the FVG boundary.
+- Prefer the next confirmed opposing swing-liquidity level as target. If no such level provides at least 1.5R, a clearly labeled 2R measured projection may be shown.
+- Show the exact retest/confirmation condition and invalidation close.
+- If a valid zone, structural stop or minimum reward/risk cannot be established, return NO SIGNAL.
+
+These levels are conditional analytical references, not executable instructions or broker-specific fills. Spread, slippage, fees, funding and market gaps are not included yet.
+
 ## Signal quality
 - Scores must be decomposable into named evidence and cautions.
 - Avoid double-counting correlated indicators.
