@@ -11,3 +11,8 @@ def test_normalize_klines():
 
 def test_malformed_kline_is_skipped():
     assert BinancePublicClient.normalize_klines([["short"]]) == []
+
+def test_scanner_uses_binance_supported_kline_intervals():
+    from holm.scanner import TIMEFRAMES
+
+    assert [api_interval for _, api_interval, _ in TIMEFRAMES] == ["15m", "1h", "4h"]
