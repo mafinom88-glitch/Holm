@@ -38,7 +38,10 @@ def _translate_line(line: str) -> str:
     timeframe_prefix = re.match(r"^(15m|1h|4h|1d):\s*(.*)$", line)
     if timeframe_prefix:
         timeframe = _TIMEFRAME_AR[timeframe_prefix.group(1)]
-        return f"{timeframe}: {_translate_line(timeframe_prefix.group(2))}"
+        detail = timeframe_prefix.group(2)
+        if "direction conflicts with the 1h view" in detail:
+            return f"اتجاه فريم {timeframe} يخالف قراءة فريم الساعة"
+        return f"{timeframe}: {_translate_line(detail)}"
     replacements = (
         ("15m, 1h, 4h and 1d timeframes align on", "الأطر الزمنية 15 دقيقة وساعة و4 ساعات ويومي متوافقة على"),
         ("Short-term mean alignment supports BUY", "توافق المتوسطات قصيرة الأجل يدعم الصعود"),
@@ -77,9 +80,6 @@ def _translate_line(line: str) -> str:
         side = "صاعد" if fvg.group(1) == "bullish" else "هابط"
         state = "السعر داخل المنطقة" if fvg.group(4) == "price is inside zone" else "المنطقة لم تُختبر بعد"
         return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
-    if "direction conflicts with the 1h view" in line:
-        prefix = line.split(" direction", 1)[0]
-        return f"اتجاه فريم { _TIMEFRAME_AR.get(prefix, prefix) } يخالف قراءة فريم الساعة"
     if line.startswith("1h close below "):
         return "إغلاق فريم الساعة أسفل " + line.removeprefix("1h close below ") + " يبطل السيناريو"
     if line.startswith("1h close above "):
