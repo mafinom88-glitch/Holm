@@ -35,7 +35,7 @@ def _authorized(update: Update, settings: Settings) -> bool:
 
 
 def _translate_line(line: str) -> str:
-    timeframe_prefix = re.match(r"^(15m|1h|4h|1d):\\s*(.*)$", line)
+    timeframe_prefix = re.match(r"^(15m|1h|4h|1d):\s*(.*)$", line)
     if timeframe_prefix:
         timeframe = _TIMEFRAME_AR[timeframe_prefix.group(1)]
         return f"{timeframe}: {_translate_line(timeframe_prefix.group(2))}"
@@ -72,11 +72,6 @@ def _translate_line(line: str) -> str:
         if line.startswith(source):
             line = line.replace(source, translated, 1)
             break
-    line = re.sub(
-        r"^(15m|1h|4h|1d):\s*",
-        lambda match: _TIMEFRAME_AR[match.group(1)] + ": ",
-        line,
-    )
     fvg = re.match(r"Candidate (bullish|bearish) FVG ([\d.eE+-]+)-([\d.eE+-]+); (.*)", line)
     if fvg:
         side = "صاعد" if fvg.group(1) == "bullish" else "هابط"
