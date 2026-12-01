@@ -25,7 +25,7 @@ VPS_USER="${VPS_USER:-titanops}"
 
 mkdir -p "$HOME/.ssh"
 KNOWN_SOURCE=""
-for candidate in "$HOME/.ssh/known_hosts" "$HOME/.ssh/atlas_known_hosts" "$HOME/.ssh/holm_known_hosts"; do
+for candidate in "$HOME/.ssh/known_hosts" "$HOME/.ssh/holm_known_hosts"; do
   if [[ -f "$candidate" ]] && ssh-keygen -F "$VPS_HOST" -f "$candidate" >/dev/null 2>&1; then
     KNOWN_SOURCE="$candidate"
     break
