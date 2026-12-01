@@ -52,6 +52,8 @@ class TwelveDataClient:
             ) from None
         except (httpx.HTTPError, ValueError) as exc:
             raise FXMarketDataError("Twelve Data request or JSON parsing failed") from exc
+        if not isinstance(payload, dict):
+            raise FXMarketDataError("Twelve Data returned a non-object response")
         if payload.get("status") == "error" or not isinstance(payload.get("values"), list):
             message = str(payload.get("message", "No time-series values returned"))
             raise FXMarketDataError(f"Twelve Data response error: {message[:180]}")
