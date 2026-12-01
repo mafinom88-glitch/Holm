@@ -43,33 +43,81 @@ def _translate_line(line: str) -> str:
             return f"اتجاه فريم {timeframe} يخالف قراءة فريم الساعة"
         return f"{timeframe}: {_translate_line(detail)}"
     replacements = (
-        ("15m, 1h, 4h and 1d timeframes align on", "الأطر الزمنية 15 دقيقة وساعة و4 ساعات ويومي متوافقة على"),
+        (
+            "15m, 1h, 4h and 1d timeframes align on",
+            "الأطر الزمنية 15 دقيقة وساعة و4 ساعات ويومي متوافقة على",
+        ),
         ("Short-term mean alignment supports BUY", "توافق المتوسطات قصيرة الأجل يدعم الصعود"),
         ("Short-term mean alignment supports SELL", "توافق المتوسطات قصيرة الأجل يدعم الهبوط"),
-        ("Swing structure shows higher highs and higher lows", "بنية القمم والقيعان تُظهر قمماً وقيعاناً أعلى"),
-        ("Swing structure shows lower highs and lower lows", "بنية القمم والقيعان تُظهر قمماً وقيعاناً أدنى"),
+        (
+            "Swing structure shows higher highs and higher lows",
+            "بنية القمم والقيعان تُظهر قمماً وقيعاناً أعلى",
+        ),
+        (
+            "Swing structure shows lower highs and lower lows",
+            "بنية القمم والقيعان تُظهر قمماً وقيعاناً أدنى",
+        ),
         ("Close broke above prior 19-candle range", "الإغلاق اخترق أعلى نطاق الشموع الـ19 السابقة"),
         ("Close broke below prior 19-candle range", "الإغلاق كسر أسفل نطاق الشموع الـ19 السابقة"),
         ("Volume exceeds recent average by 50%", "الحجم تجاوز متوسطه الأخير بنسبة 50%"),
-        ("Candle range expands above average (FX range proxy, not volume)", "مدى الشمعة أعلى من المتوسط (بديل تقريبي، وليس حجماً متداولاً)"),
-        ("Possible sell-side liquidity sweep and reclaim", "احتمال سحب سيولة بيعية ثم استعادة المستوى"),
-        ("Possible buy-side liquidity sweep and rejection", "احتمال سحب سيولة شرائية ثم رفض المستوى"),
+        (
+            "Candle range expands above average (FX range proxy, not volume)",
+            "مدى الشمعة أعلى من المتوسط (بديل تقريبي، وليس حجماً متداولاً)",
+        ),
+        (
+            "Possible sell-side liquidity sweep and reclaim",
+            "احتمال سحب سيولة بيعية ثم استعادة المستوى",
+        ),
+        (
+            "Possible buy-side liquidity sweep and rejection",
+            "احتمال سحب سيولة شرائية ثم رفض المستوى",
+        ),
         ("No confirmed close beyond the recent range", "لا يوجد إغلاق مؤكد خارج النطاق الأخير"),
         ("No material volume expansion", "لا يوجد ارتفاع واضح في حجم التداول"),
-        ("No material candle-range expansion; FX tick volume unavailable", "لا يوجد اتساع واضح في مدى الشمعة؛ حجم تداول الفوركس غير متاح"),
-        ("Swing structure does not fully confirm direction", "بنية القمم والقيعان لا تؤكد الاتجاه بالكامل"),
-        ("Multi-timeframe directions are not fully aligned; no signal", "الأطر الزمنية غير متوافقة بالكامل؛ لا تصدر إشارة"),
-        ("Daily and intraday timeframes are not fully aligned; no signal", "الفريم اليومي والفريمات الأقصر غير متوافقة؛ لا تصدر إشارة"),
+        (
+            "No material candle-range expansion; FX tick volume unavailable",
+            "لا يوجد اتساع واضح في مدى الشمعة؛ حجم تداول الفوركس غير متاح",
+        ),
+        (
+            "Swing structure does not fully confirm direction",
+            "بنية القمم والقيعان لا تؤكد الاتجاه بالكامل",
+        ),
+        (
+            "Multi-timeframe directions are not fully aligned; no signal",
+            "الأطر الزمنية غير متوافقة بالكامل؛ لا تصدر إشارة",
+        ),
+        (
+            "Daily and intraday timeframes are not fully aligned; no signal",
+            "الفريم اليومي والفريمات الأقصر غير متوافقة؛ لا تصدر إشارة",
+        ),
         ("Multi-timeframe quality threshold not met", "شروط جودة توافق الأطر الزمنية غير مستوفاة"),
-        ("Quality threshold not met; no trade signal", "لم يتم بلوغ حد الجودة المطلوب؛ لا توجد إشارة"),
-        ("Probabilistic analysis, not a guarantee or execution instruction", "هذا تحليل احتمالي وليس ضماناً للربح أو تعليمات تنفيذ"),
-        ("Wait for a retest of the bullish FVG and a bullish close from the zone", "انتظر إعادة اختبار فجوة القيمة العادلة الصاعدة ثم إغلاقاً صاعداً من المنطقة"),
-        ("Wait for a retest of the bearish FVG and a bearish close from the zone", "انتظر إعادة اختبار فجوة القيمة العادلة الهابطة ثم إغلاقاً هابطاً من المنطقة"),
+        (
+            "Quality threshold not met; no trade signal",
+            "لم يتم بلوغ حد الجودة المطلوب؛ لا توجد إشارة",
+        ),
+        (
+            "Probabilistic analysis, not a guarantee or execution instruction",
+            "هذا تحليل احتمالي وليس ضماناً للربح أو تعليمات تنفيذ",
+        ),
+        (
+            "Wait for a retest of the bullish FVG and a bullish close from the zone",
+            "انتظر إعادة اختبار فجوة القيمة العادلة الصاعدة ثم إغلاقاً صاعداً من المنطقة",
+        ),
+        (
+            "Wait for a retest of the bearish FVG and a bearish close from the zone",
+            "انتظر إعادة اختبار فجوة القيمة العادلة الهابطة ثم إغلاقاً هابطاً من المنطقة",
+        ),
         ("next confirmed swing-high liquidity", "منطقة السيولة عند القمة الهيكلية المؤكدة التالية"),
         ("next confirmed swing-low liquidity", "منطقة السيولة عند القاع الهيكلي المؤكد التالي"),
-        ("2R measured projection; no confirmed external swing target", "هدف إسقاط محسوب عند 2R؛ لا توجد قمة أو قاع خارجي مؤكد"),
+        (
+            "2R measured projection; no confirmed external swing target",
+            "هدف إسقاط محسوب عند 2R؛ لا توجد قمة أو قاع خارجي مؤكد",
+        ),
 
-        ("No valid unfilled FVG retest plan with structural risk and at least 1.5R", "لا توجد خطة إعادة اختبار FVG صالحة بمخاطرة هيكلية وعائد/مخاطرة لا يقل عن 1.5"),
+        (
+            "No valid unfilled FVG retest plan with structural risk and at least 1.5R",
+            "لا توجد خطة إعادة اختبار FVG صالحة بمخاطرة هيكلية وعائد/مخاطرة لا يقل عن 1.5",
+        ),
     )
     for source, translated in replacements:
         if line.startswith(source):
@@ -78,7 +126,11 @@ def _translate_line(line: str) -> str:
     fvg = re.match(r"Candidate (bullish|bearish) FVG ([\d.eE+-]+)-([\d.eE+-]+); (.*)", line)
     if fvg:
         side = "صاعد" if fvg.group(1) == "bullish" else "هابط"
-        state = "السعر داخل المنطقة" if fvg.group(4) == "price is inside zone" else "المنطقة لم تُختبر بعد"
+        state = (
+            "السعر داخل المنطقة"
+            if fvg.group(4) == "price is inside zone"
+            else "المنطقة لم تُختبر بعد"
+        )
         return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
     if line.startswith("1h close below "):
         return "إغلاق فريم الساعة أسفل " + line.removeprefix("1h close below ") + " يبطل السيناريو"
