@@ -131,8 +131,12 @@ async def analyze_fx(
         if timeframe == "1d":
             candles = _exclude_future_daily_candles(candles)
             if not candles:
-                return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
-                                cautions=["No valid completed daily FX candle; future data excluded"])
+                return Analysis(
+                    symbol, "NEUTRAL", 0, "FUTURE_DATA",
+                    cautions=[
+                        "No valid completed daily FX candle; future data excluded"
+                    ],
+                )
         if len(candles) < 30:
             return Analysis(symbol, "NEUTRAL", 0, "INSUFFICIENT_DATA",
                             cautions=[f"Not enough {timeframe} FX candles"])
