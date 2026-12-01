@@ -25,6 +25,14 @@
 - For scheduled macro events, show the source's scheduled time and currency/instrument relevance.
 - Treat headlines as context and risk modifiers, not directional instructions. Conflicting or unverified reports reduce confidence.
 
+## News provider
+
+- Finnhub is the optional read-only news adapter for the `crypto` and `forex` market-news categories.
+- Authenticate with the `X-Finnhub-Token` HTTP header; never put the token in a URL or log it.
+- Refresh the feed every 15 minutes by default and keep only articles published within the preceding 60 minutes.
+- A headline is contextual evidence only. Do not infer price direction from headline sentiment alone.
+- No API key means no news feed; reports must say that no verified fresh headlines are available rather than fabricate context.
+
 ## Fail-closed rules
 - Reject stale, missing, malformed or contradictory data.
 - No signal if the provider timestamp cannot be verified.
