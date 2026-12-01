@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from holm.news import NewsItem, fresh_news
+from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 
 
 def test_news_filter_keeps_only_last_hour():
@@ -17,3 +17,16 @@ def test_naive_timestamp_is_rejected():
     now = datetime.now(UTC)
     item = NewsItem("unknown time", "wire", datetime.now(), "https://example.test")
     assert fresh_news([item], now) == []
+
+
+def test_finnhub_payload_normalization():
+    now = int(datetime.now(UTC).timestamp())
+    rows = [{
+        "id": 123, "datetime": now, "headline": "Crypto market update",
+        "source": "Wire", "summary": "Short summary", "url": "https://example.test/news",
+        "related": "BTC,ETH",
+    }]
+    item = FinnhubNewsClient.normalize_payload(rows, "crypto")[0]
+    assert item.category == "crypto"
+    assert item.instruments == ("BTC", "ETH")
+    assert item.item_id == "123"
