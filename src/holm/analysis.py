@@ -17,7 +17,9 @@ class Analysis:
     chart_data: list[dict] = field(default_factory=list, repr=False)
 
 
-def _swing_points(candles: list[dict], left: int = 2, right: int = 2) -> tuple[list[int], list[int]]:
+def _swing_points(
+    candles: list[dict], left: int = 2, right: int = 2
+) -> tuple[list[int], list[int]]:
     highs, lows = [], []
     for i in range(left, len(candles) - right):
         high, low = candles[i]["high"], candles[i]["low"]
@@ -41,7 +43,7 @@ def _fvg_evidence(candles: list[dict]) -> list[str]:
             lower, upper = first["high"], third["low"]
             notes.append(
                 f"Candidate bullish FVG {lower:g}-{upper:g}; "
-                f"{'price is inside zone' if lower <= candles[-1]['close'] <= upper else 'zone not currently tested'}"
+                f"{'price is inside zone' if lower <= candles[-1]['close'] <= upper else 'zone not tested'}"
             )
         elif first["low"] > third["high"]:
             lower, upper = third["high"], first["low"]
@@ -67,11 +69,17 @@ def _order_block_candidate(candles: list[dict]) -> str | None:
     if last["close"] > last["open"] and last["close"] > prior_high:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] < candle["open"]:
-                return f"Candidate bullish OB at {candle['low']:g}-{candle['high']:g} before bullish displacement"
+                return (
+                    f"Candidate bullish OB at {candle['low']:g}-{candle['high']:g} "
+                    "before bullish displacement"
+                )
     if last["close"] < last["open"] and last["close"] < prior_low:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] > candle["open"]:
-                return f"Candidate bearish OB at {candle['low']:g}-{candle['high']:g} before bearish displacement"
+                return (
+                    f"Candidate bearish OB at {candle['low']:g}-{candle['high']:g} "
+                    "before bearish displacement"
+                )
     return None
 
 
