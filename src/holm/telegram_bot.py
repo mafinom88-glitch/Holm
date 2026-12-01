@@ -7,9 +7,16 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
 from holm.config import Settings
+from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
-from holm.scanner import analyze_crypto, scan_watchlist
+from holm.scanner import (
+    DEFAULT_FX_WATCHLIST,
+    analyze_crypto,
+    analyze_fx,
+    scan_fx_watchlist,
+    scan_watchlist,
+)
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +44,7 @@ async def _send_result(bot, chat_id: int, result) -> None:
         if chart is not None:
             await bot.send_photo(
                 chat_id=chat_id, photo=chart,
-                caption=f"{result.symbol} — hourly price structure (illustrative analysis chart)"
+                caption=f"{result.symbol} — hourly price structure (analysis chart)"
             )
     except Exception:
         log.exception("Chart rendering or delivery failed for %s", result.symbol)
@@ -48,8 +55,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     await update.effective_message.reply_text(
-        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT [spot|futures]. "
-        "No orders, withdrawals or transfers are possible."
+        "Holm is online in READ-ONLY mode. Commands: /status, /analyze BTCUSDT [spot|futures], "
+        "/analyze EURUSD or /analyze XAUUSD. No orders, withdrawals or transfers are possible."
     )
 
 
@@ -58,12 +65,14 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     state = safety_status()
+    fx_state = "configured" if context.application.bot_data["fx_client"] else "not configured"
     await update.effective_message.reply_text(
         "Holm status: READ_ONLY\n"
         f"Order execution: {state['order_execution']}\n"
         f"Withdrawals: {state['withdrawals']}\n"
         f"Transfers: {state['transfers']}\n"
-        "Binance: public Spot/Futures market data only\nFX/XAU: provider not configured yet"
+        "Binance: public Spot/Futures market data only\n"
+        f"FX/XAU read-only data provider: {fx_state}"
     )
 
 
@@ -72,27 +81,30 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     if not context.args:
-        await update.effective_message.reply_text("Usage: /analyze BTCUSDT [spot|futures]")
+        await update.effective_message.reply_text("Usage: /analyze BTCUSDT [spot|futures] or /analyze EURUSD")
         return
-    symbol = context.args[0].upper()
+    symbol = context.args[0].upper().replace("/", "")
     if not symbol.isalnum() or len(symbol) > 20:
         await update.effective_message.reply_text("Invalid symbol.")
         return
-    if symbol in {"XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD"}:
-        await update.effective_message.reply_text(
-            f"{symbol}: no read-only FX/gold provider is configured. "
-            "No price or signal will be invented."
-        )
-        return
-    market = context.args[1].lower() if len(context.args) > 1 else "spot"
-    if market not in {"spot", "futures"}:
-        await update.effective_message.reply_text("Market must be spot or futures.")
-        return
-    client: BinancePublicClient = context.application.bot_data["market_client"]
     try:
-        result = await analyze_crypto(
-            client, symbol, settings.min_signal_score, settings, futures=(market == "futures")
-        )
+        if symbol in DEFAULT_FX_WATCHLIST or (len(symbol) == 6 and symbol.isalpha()):
+            fx_client: TwelveDataClient | None = context.application.bot_data["fx_client"]
+            if fx_client is None:
+                await update.effective_message.reply_text(
+                    "FX/XAU data key is not configured. No price or signal will be invented."
+                )
+                return
+            result = await analyze_fx(fx_client, symbol, settings.min_signal_score)
+        else:
+            market = context.args[1].lower() if len(context.args) > 1 else "spot"
+            if market not in {"spot", "futures"}:
+                await update.effective_message.reply_text("Market must be spot or futures.")
+                return
+            client: BinancePublicClient = context.application.bot_data["market_client"]
+            result = await analyze_crypto(
+                client, symbol, settings.min_signal_score, settings, futures=(market == "futures")
+            )
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)
         await update.effective_message.reply_text(
@@ -119,17 +131,45 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 continue
             for chat_id in settings.allowed_chat_ids:
                 await _send_result(app.bot, chat_id, result)
-        # Clear a symbol after its setup disappears, allowing a genuinely new setup later.
         app.bot_data["active_alerts"] = current
     except Exception:
-        log.exception("Scheduled market scan failed")
+        log.exception("Scheduled crypto scan failed")
+
+
+async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    settings: Settings = app.bot_data["settings"]
+    client: TwelveDataClient | None = app.bot_data["fx_client"]
+    if client is None:
+        return
+    try:
+        results = await scan_fx_watchlist(client, settings)
+        active: dict[str, str] = app.bot_data["active_fx_alerts"]
+        current: dict[str, str] = {}
+        for result in results:
+            if result.status != "ALERT_CANDIDATE":
+                continue
+            key = result.symbol
+            current[key] = result.direction
+            if active.get(key) == result.direction:
+                continue
+            for chat_id in settings.allowed_chat_ids:
+                await _send_result(app.bot, chat_id, result)
+        app.bot_data["active_fx_alerts"] = current
+    except Exception:
+        log.exception("Scheduled FX/XAU scan failed")
 
 
 async def _post_init(app: Application) -> None:
     settings: Settings = app.bot_data["settings"]
     app.job_queue.run_repeating(
-        scheduled_scan, interval=settings.scan_interval_seconds, first=5, name="market-watch"
+        scheduled_scan, interval=settings.scan_interval_seconds, first=5, name="crypto-market-watch"
     )
+    if app.bot_data["fx_client"] is not None:
+        app.job_queue.run_repeating(
+            scheduled_fx_scan, interval=settings.fx_scan_interval_seconds, first=30,
+            name="fx-and-gold-market-watch"
+        )
 
 
 def build_application(settings: Settings) -> Application:
@@ -142,7 +182,11 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["market_client"] = BinancePublicClient(
         settings.binance_base_url, settings.binance_futures_base_url
     )
+    app.bot_data["fx_client"] = (
+        TwelveDataClient(settings.fx_api_key) if settings.fx_api_key else None
+    )
     app.bot_data["active_alerts"] = {}
+    app.bot_data["active_fx_alerts"] = {}
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
