@@ -73,6 +73,9 @@ async def analyze_crypto(
                             cautions=[f"Not enough {timeframe} candles"])
         candle_time = datetime.fromtimestamp(int(candles[-1]["timestamp"]) / 1000, UTC)
         age = (datetime.now(UTC) - candle_time).total_seconds()
+        if age < -60:
+            return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
+                            cautions=[f"Latest {timeframe} candle has a future timestamp"])
         if age > seconds * 2:
             return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
                             cautions=[f"Latest {timeframe} candle is stale ({int(age)} seconds old)"])
@@ -96,6 +99,9 @@ async def analyze_fx(
                             cautions=[f"Not enough {timeframe} FX candles"])
         candle_time = datetime.fromtimestamp(int(candles[-1]["timestamp"]) / 1000, UTC)
         age = (datetime.now(UTC) - candle_time).total_seconds()
+        if age < -60:
+            return Analysis(symbol, "NEUTRAL", 0, "FUTURE_DATA",
+                            cautions=[f"Latest {timeframe} FX candle has a future timestamp"])
         if age > seconds * 2:
             return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
                             cautions=[f"Latest {timeframe} FX candle is stale ({int(age)} seconds old)"])
