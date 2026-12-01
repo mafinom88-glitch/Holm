@@ -2,7 +2,7 @@ name: Holm CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "deployment/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: holm-ci-${{ github.event.pull_request.number || github.ref }}
+  group: holm-ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -29,8 +29,12 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
-      - name: Validate deployment script syntax
-        run: bash -n scripts/setup-vps-env.sh
+      - name: Validate deployment scripts
+        run: |
+          test -s scripts/setup-vps-env.sh
+          test -s scripts/configure-github-deploy-termux.sh
+          bash -n scripts/setup-vps-env.sh
+          bash -n scripts/configure-github-deploy-termux.sh
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
