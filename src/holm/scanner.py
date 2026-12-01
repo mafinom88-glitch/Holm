@@ -39,8 +39,10 @@ async def analyze_crypto(
         candle_time = datetime.fromtimestamp(int(candles[-1]["timestamp"]) / 1000, UTC)
         age = (datetime.now(UTC) - candle_time).total_seconds()
         if age > seconds * 2:
-            return Analysis(symbol, "NEUTRAL", 0, "STALE_DATA",
-                            cautions=[f"Latest {interval} candle is stale ({int(age)} seconds old)"])
+            return Analysis(
+                symbol, "NEUTRAL", 0, "STALE_DATA",
+                cautions=[f"Latest {interval} candle is stale ({int(age)} seconds old)"],
+            )
         candles_by_tf[interval] = candles
         analyses[interval] = analyze_candles(symbol, candles, min_score)
 
@@ -49,7 +51,8 @@ async def analyze_crypto(
     aligned = primary.direction != "NEUTRAL" and all(
         direction == primary.direction for direction in directions
     )
-    score = min(100, int(mean(result.score for result in analyses.values()) + (10 if aligned else 0)))
+    average_score = mean(result.score for result in analyses.values())
+    score = min(100, int(average_score + (10 if aligned else 0)))
     evidence = []
     for timeframe in ("4h", "1h", "15m"):
         result = analyses[timeframe]
