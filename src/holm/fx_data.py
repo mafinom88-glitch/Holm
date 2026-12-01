@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -12,7 +14,11 @@ class FXMarketDataError(RuntimeError):
 
 
 class TwelveDataClient:
-    """Read-only FX/XAU candle client. API key is sent in an HTTP header, never logged."""
+    """Read-only FX/XAU candle client with a conservative shared request budget."""
+
+    REQUEST_INTERVAL_SECONDS = 8.2
+    CACHE_TTL_SECONDS = 60.0
+    RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 
     def __init__(self, api_key: str, timeout: float = 12.0) -> None:
         if not api_key.strip():
@@ -20,6 +26,10 @@ class TwelveDataClient:
         self._api_key = api_key.strip()
         self._timeout = timeout
         self._base_url = "https://api.twelvedata.com"
+        self._request_lock = asyncio.Lock()
+        self._next_request_at = 0.0
+        self._cooldown_until = 0.0
+        self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
 
     @staticmethod
     def provider_symbol(symbol: str) -> str:
@@ -30,13 +40,48 @@ class TwelveDataClient:
         self, symbol: str, interval: str, outputsize: int = 200
     ) -> list[dict]:
         provider_symbol = self.provider_symbol(symbol)
+        bounded_outputsize = min(max(outputsize, 1), 5000)
+        cache_key = (provider_symbol, interval, bounded_outputsize)
+        now = time.monotonic()
+        cached = self._cache.get(cache_key)
+        if cached and now - cached[0] < self.CACHE_TTL_SECONDS:
+            return [dict(candle) for candle in cached[1]]
+
         params = {
             "symbol": provider_symbol,
             "interval": interval,
-            "outputsize": min(max(outputsize, 1), 5000),
+            "outputsize": bounded_outputsize,
             "timezone": "UTC",
             "order": "asc",
         }
+        async with self._request_lock:
+            # Recheck after acquiring the lock so concurrent identical calls share one request.
+            now = time.monotonic()
+            cached = self._cache.get(cache_key)
+            if cached and now - cached[0] < self.CACHE_TTL_SECONDS:
+                return [dict(candle) for candle in cached[1]]
+            if now < self._cooldown_until:
+                raise FXMarketDataError("Twelve Data rate-limit cooldown is active")
+
+            delay = self._next_request_at - now
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+
+            try:
+                candles = await self._fetch_time_series(params)
+            except FXMarketDataError as exc:
+                if "HTTP 429" in str(exc):
+                    self._cooldown_until = (
+                        time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS
+                    )
+                    self._next_request_at = self._cooldown_until
+                raise
+
+            self._cache[cache_key] = (time.monotonic(), candles)
+            return [dict(candle) for candle in candles]
+
+    async def _fetch_time_series(self, params: dict) -> list[dict]:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 response = await client.get(
