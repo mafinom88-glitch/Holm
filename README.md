@@ -22,6 +22,6 @@ Python 3.12+, install with `pip install -e '.[dev]'`, run tests with `pytest`, s
 
 Required runtime configuration is documented in `.env.example`. Secrets must be provisioned on the server, never committed.
 
-## Deployment status
+## Deployment
 
-CI validates the code. VPS deployment is intentionally not enabled until a dedicated Holm-only VPS path, SSH credentials, and secret provisioning are verified. Holm must never modify Atlas services, containers, volumes, or data.
+See [docs/deployment.md](docs/deployment.md) for the gated, Holm-only VPS deployment and server operations. Automatic deployment remains disabled until dedicated SSH secrets, verified host keys, and the server-side `.env` are configured. Holm must never modify Atlas services, containers, volumes, or data.
