@@ -1,6 +1,3 @@
-from __future__ import annotations
-
-
 FINAL_STATES = {"TARGET_REACHED", "STOP_TOUCHED", "INVALIDATED", "WITHDRAWN"}
 
 
