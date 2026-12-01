@@ -46,7 +46,8 @@ def _fvg_evidence(candles: list[dict]) -> list[str]:
             notes.append(f"Candidate bullish FVG {lower:g}-{upper:g}; {location}")
         elif first["low"] > third["high"]:
             lower, upper = third["high"], first["low"]
-            location = "price is inside zone" if lower <= candles[-1]["close"] <= upper else "zone not tested"
+            inside = lower <= candles[-1]["close"] <= upper
+            location = "price is inside zone" if inside else "zone not tested"
             notes.append(f"Candidate bearish FVG {lower:g}-{upper:g}; {location}")
     return notes[-2:]
 
