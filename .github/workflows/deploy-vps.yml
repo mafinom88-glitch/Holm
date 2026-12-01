@@ -16,6 +16,8 @@ jobs:
       ${{ vars.HOLM_DEPLOY_ENABLED == 'true' &&
           (github.event_name == 'workflow_dispatch' ||
            (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'main' &&
             github.event.workflow_run.conclusion == 'success')) }}
     runs-on: ubuntu-latest
     steps:
@@ -71,27 +73,43 @@ jobs:
           fi
           chmod 600 "$APP_DIR/.env"
           cd "$APP_DIR"
-          docker compose -p holm config --quiet
-          if docker image inspect holm-market-analyst:latest >/dev/null 2>&1; then
-            docker tag holm-market-analyst:latest holm-market-analyst:rollback
+          if docker info >/dev/null 2>&1; then
+            DOCKER=(docker)
+          elif sudo -n docker info >/dev/null 2>&1; then
+            DOCKER=(sudo -n docker)
+          else
+            echo "Docker is unavailable to this SSH user (directly or via passwordless sudo)."
+            exit 22
           fi
-          docker compose -p holm build
-          docker compose -p holm up -d --force-recreate
+          "${DOCKER[@]}" compose -p holm config --quiet
+          if "${DOCKER[@]}" image inspect holm-market-analyst:latest >/dev/null 2>&1; then
+            "${DOCKER[@]}" tag holm-market-analyst:latest holm-market-analyst:rollback
+          fi
+          "${DOCKER[@]}" compose -p holm build
+          if ! "${DOCKER[@]}" compose -p holm up -d --force-recreate; then
+            echo "New Holm container could not start; attempting rollback."
+            if "${DOCKER[@]}" image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
+              "${DOCKER[@]}" tag holm-market-analyst:rollback holm-market-analyst:latest
+              "${DOCKER[@]}" compose -p holm up -d --force-recreate || true
+            fi
+            "${DOCKER[@]}" compose -p holm logs --tail=100 || true
+            exit 21
+          fi
           for attempt in $(seq 1 8); do
-            HEALTH="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+            HEALTH="$("${DOCKER[@]}" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
             [ "$HEALTH" = "healthy" ] && break
             sleep 5
           done
-          RUNNING="$(docker inspect -f '{{.State.Running}}' holm-market-analyst 2>/dev/null || true)"
-          HEALTH="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+          RUNNING="$("${DOCKER[@]}" inspect -f '{{.State.Running}}' holm-market-analyst 2>/dev/null || true)"
+          HEALTH="$("${DOCKER[@]}" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
           if [ "$RUNNING" != "true" ] || [ "$HEALTH" != "healthy" ]; then
             echo "New Holm container failed health verification; attempting rollback."
-            if docker image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
-              docker tag holm-market-analyst:rollback holm-market-analyst:latest
-              docker compose -p holm up -d --force-recreate
+            "${DOCKER[@]}" compose -p holm logs --tail=100 || true
+            if "${DOCKER[@]}" image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
+              "${DOCKER[@]}" tag holm-market-analyst:rollback holm-market-analyst:latest
+              "${DOCKER[@]}" compose -p holm up -d --force-recreate
             fi
-            docker compose -p holm logs --tail=100 || true
             exit 21
           fi
-          docker compose -p holm ps
+          "${DOCKER[@]}" compose -p holm ps
           REMOTE
