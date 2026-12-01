@@ -9,8 +9,15 @@ def test_provider_symbol_normalization():
 
 def test_twelve_data_uses_its_supported_interval_names():
     assert [provider_interval for _, provider_interval, _ in FX_TIMEFRAMES] == [
-        "15min", "1h", "4h"
+        "15min", "1h", "4h", "1day"
     ]
+
+
+def test_daily_timeframe_is_present_for_crypto_and_fx():
+    from holm.scanner import TIMEFRAMES
+
+    assert ("1d", "1d", 86400) in TIMEFRAMES
+    assert ("1d", "1day", 86400) in FX_TIMEFRAMES
 
 
 def test_normalize_values_sets_utc_and_no_fake_volume():
