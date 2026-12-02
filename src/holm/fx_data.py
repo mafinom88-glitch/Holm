@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from holm.fx import normalize_fx_symbol
+from holm.fx import is_fx_symbol, normalize_fx_symbol
 
 
 class FXMarketDataError(RuntimeError):
@@ -19,6 +19,7 @@ class TwelveDataClient:
     REQUEST_INTERVAL_SECONDS = 8.2
     CACHE_TTL_SECONDS = 60.0
     RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+    DAILY_CREDIT_BUDGET = 700
 
     def __init__(self, api_key: str, timeout: float = 12.0) -> None:
         if not api_key.strip():
@@ -30,11 +31,93 @@ class TwelveDataClient:
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
         self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
+        self._forex_symbols_cache: tuple[float, list[str]] | None = None
+        self._daily_request_date = datetime.now(UTC).date()
+        self._daily_request_count = 0
+
+    def _reserve_daily_credit(self) -> None:
+        today = datetime.now(UTC).date()
+        if today != self._daily_request_date:
+            self._daily_request_date = today
+            self._daily_request_count = 0
+        if self._daily_request_count >= self.DAILY_CREDIT_BUDGET:
+            raise FXMarketDataError(
+                "Holm reached its conservative daily FX API credit budget; "
+                "scanning resumes after the UTC daily reset"
+            )
+        self._daily_request_count += 1
 
     @staticmethod
     def provider_symbol(symbol: str) -> str:
         normalized = normalize_fx_symbol(symbol)
         return f"{normalized[:3]}/{normalized[3:]}"
+
+    async def available_forex_symbols(self, force_refresh: bool = False) -> list[str]:
+        """Return the provider's supported physical FX pairs, refreshed daily."""
+        now = time.monotonic()
+        if (
+            not force_refresh and self._forex_symbols_cache
+            and now - self._forex_symbols_cache[0] < 86400
+        ):
+            return list(self._forex_symbols_cache[1])
+
+        async with self._request_lock:
+            now = time.monotonic()
+            if (
+                not force_refresh and self._forex_symbols_cache
+                and now - self._forex_symbols_cache[0] < 86400
+            ):
+                return list(self._forex_symbols_cache[1])
+            if now < self._cooldown_until:
+                raise FXMarketDataError("Twelve Data rate-limit cooldown is active")
+            delay = self._next_request_at - now
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+            self._reserve_daily_credit()
+            try:
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    response = await client.get(
+                        f"{self._base_url}/forex_pairs",
+                        headers={"Authorization": f"apikey {self._api_key}"},
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 429:
+                    self._cooldown_until = (
+                        time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS
+                    )
+                    self._next_request_at = self._cooldown_until
+                raise FXMarketDataError(
+                    f"Twelve Data forex catalog returned HTTP {exc.response.status_code}"
+                ) from None
+            except (httpx.HTTPError, ValueError) as exc:
+                raise FXMarketDataError("Twelve Data forex catalog request failed") from exc
+
+            if isinstance(payload, dict) and payload.get("status") == "error":
+                raise FXMarketDataError(
+                    "Twelve Data forex catalog error: "
+                    f"{str(payload.get('message', 'unknown'))[:160]}"
+                )
+            entries = payload if isinstance(payload, list) else (
+                payload.get("data", payload.get("values", []))
+                if isinstance(payload, dict) else []
+            )
+            if not isinstance(entries, list):
+                raise FXMarketDataError("Twelve Data returned an invalid forex catalog")
+            symbols = {
+                normalize_fx_symbol(str(item.get("symbol", "")))
+                for item in entries
+                if isinstance(item, dict) and is_fx_symbol(str(item.get("symbol", "")))
+            }
+            # Gold is included explicitly; it is a metal quote, not a crypto token.
+            symbols.add("XAUUSD")
+            if not symbols:
+                raise FXMarketDataError("Twelve Data forex catalog contained no supported pairs")
+            result = sorted(symbols)
+            self._forex_symbols_cache = (time.monotonic(), result)
+            return list(result)
 
     async def time_series(
         self, symbol: str, interval: str, outputsize: int = 200
@@ -67,6 +150,7 @@ class TwelveDataClient:
             if delay > 0:
                 await asyncio.sleep(delay)
             self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+            self._reserve_daily_credit()
 
             try:
                 candles = await self._fetch_time_series(params)

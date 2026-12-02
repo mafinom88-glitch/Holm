@@ -17,8 +17,8 @@ from holm.scanner import (
     DEFAULT_FX_WATCHLIST,
     analyze_crypto,
     analyze_fx,
-    scan_fx_watchlist,
-    scan_watchlist,
+    scan_fx_universe_batch,
+    scan_market_universe_batch,
 )
 
 log = logging.getLogger(__name__)
@@ -193,10 +193,10 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                     _translate_line(note) for note in item.cautions[:2]
                 ))
     else:
-        evidence = "\\n".join(
+        evidence = "\n".join(
             f"• {_translate_line(item)}" for item in result.evidence
         ) or "• لا توجد أدلة مؤكدة"
-        cautions = "\\n".join(
+        cautions = "\n".join(
             f"• {_translate_line(item)}" for item in result.cautions
         ) or "• لا توجد"
         report.extend([
@@ -204,9 +204,9 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             f"قوة الإشارة: {result.score}/100 ({_QUALITY_AR.get(result.quality, result.quality)})",
             f"الحالة: {_STATUS_AR.get(result.status, result.status)}",
             "",
-            f"الأدلة الفنية:\\n{evidence}",
+            f"الأدلة الفنية:\n{evidence}",
             "",
-            f"ملاحظات ومخاطر:\\n{cautions}",
+            f"ملاحظات ومخاطر:\n{cautions}",
         ])
     report.extend([
         "",
@@ -214,18 +214,18 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
         "إشارات مغلقة وموثقة).",
     ])
     if news_items:
-        headlines = "\\n".join(
+        headlines = "\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
         )
         report.append(
-            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\\n" + headlines
+            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\n" + headlines
         )
     else:
         report.append("الأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة")
     report.append(
         "Holm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
     )
-    return "\\n".join(report)
+    return "\n".join(report)
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
@@ -236,7 +236,7 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
 async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
     report = _render(result, news_items)
     while len(report) > 3900:
-        split_at = report.rfind("\\n", 0, 3900)
+        split_at = report.rfind("\n", 0, 3900)
         if split_at < 1000:
             split_at = 3900
         await bot.send_message(chat_id=chat_id, text=report[:split_at])
@@ -281,7 +281,10 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "Binance: بيانات السوق العامة Spot/Futures فقط\n"
         f"مزود الفوركس والذهب للقراءة فقط: {fx_state}\n"
         f"مصدر أخبار العملات والفوركس: {news_state}\n"
-        "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي"
+        "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي\n"
+        "مراقبة تلقائية: مسح دوّار لجميع أزواج Binance Spot وUSD-M الدائمة\n"
+        f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
+        f"عدد أزواج الفوركس المكتشفة: {app.bot_data.get('fx_universe_size', 'جارٍ الاكتشاف')}"
     )
 
 
@@ -327,32 +330,63 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def _send_changed_opportunities(
+    app: Application, results: list, active_key: str
+) -> None:
+    settings: Settings = app.bot_data["settings"]
+    active: dict[str, str] = app.bot_data[active_key]
+    for result in results:
+        frames = result.timeframe_analyses or {}
+        changed = False
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            frame = frames.get(timeframe)
+            key = f"{result.symbol}:{timeframe}"
+            if frame is None or frame.status != "ALERT_CANDIDATE" or not frame.plan:
+                active.pop(key, None)
+                continue
+            plan = frame.plan
+            fingerprint = "|".join(str(plan.get(field, "")) for field in (
+                "direction", "entry_low", "entry_high", "stop_loss", "take_profit",
+                "risk_reward",
+            ))
+            fingerprint = f"{frame.direction}|{fingerprint}"
+            if active.get(key) != fingerprint:
+                changed = True
+                active[key] = fingerprint
+        if changed:
+            news = _news_for_result(app, result)
+            for chat_id in settings.allowed_chat_ids:
+                await _send_result(app.bot, chat_id, result, news)
+
+
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     app = context.application
     settings: Settings = app.bot_data["settings"]
     client: BinancePublicClient = app.bot_data["market_client"]
     try:
-        results = await scan_watchlist(client, settings)
-        active: dict[str, str] = app.bot_data["active_alerts"]
-        current: dict[str, str] = {}
-        for result in results:
-            frame_results = result.timeframe_analyses or {}
-            for timeframe, frame in frame_results.items():
-                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
-                    continue
-                key = f"{result.symbol}:{timeframe}"
-                current[key] = frame.direction
-            changed = any(
-                active.get(key) != direction for key, direction in current.items()
-                if key.startswith(result.symbol + ":")
-            )
-            if changed:
-                news = _news_for_result(app, result)
+        results, cursor, universe = await scan_market_universe_batch(
+            client, settings, app.bot_data["crypto_scan_cursor"],
+            settings.crypto_symbols_per_cycle,
+        )
+        app.bot_data["crypto_scan_cursor"] = cursor
+        app.bot_data["crypto_universe_size"] = len(universe)
+        known: set[tuple[str, str]] | None = app.bot_data["known_market_symbols"]
+        if known is None:
+            app.bot_data["known_market_symbols"] = set(universe)
+        else:
+            added = sorted(set(universe) - known)
+            for market, symbol in added:
+                message = (
+                    f"أصل/زوج تداول جديد اكتُشف على Binance — {market.upper()}\n"
+                    f"الرمز: {symbol}\n"
+                    "سيُدرج تلقائياً ضمن دورة المسح؛ هذا إشعار إدراج وليس توصية شراء."
+                )
                 for chat_id in settings.allowed_chat_ids:
-                    await _send_result(app.bot, chat_id, result, news)
-        app.bot_data["active_alerts"] = current
+                    await app.bot.send_message(chat_id=chat_id, text=message)
+            known.update(universe)
+        await _send_changed_opportunities(app, results, "active_alerts")
     except Exception:
-        log.exception("Scheduled crypto scan failed")
+        log.exception("Autonomous full-universe crypto scan failed")
 
 
 async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -362,27 +396,56 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     if client is None:
         return
     try:
-        results = await scan_fx_watchlist(client, settings)
-        active: dict[str, str] = app.bot_data["active_fx_alerts"]
-        current: dict[str, str] = {}
-        for result in results:
-            frame_results = result.timeframe_analyses or {}
-            for timeframe, frame in frame_results.items():
-                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
-                    continue
-                key = f"{result.symbol}:{timeframe}"
-                current[key] = frame.direction
-            changed = any(
-                active.get(key) != direction for key, direction in current.items()
-                if key.startswith(result.symbol + ":")
-            )
-            if changed:
-                news = _news_for_result(app, result)
+        results, cursor, symbols = await scan_fx_universe_batch(
+            client, settings, app.bot_data["fx_scan_cursor"],
+            settings.fx_symbols_per_cycle,
+        )
+        app.bot_data["fx_scan_cursor"] = cursor
+        app.bot_data["fx_universe_size"] = len(symbols)
+        known: set[str] | None = app.bot_data["known_fx_symbols"]
+        if known is None:
+            app.bot_data["known_fx_symbols"] = set(symbols)
+        else:
+            for symbol in sorted(set(symbols) - known):
+                message = (
+                    f"زوج فوركس جديد أصبح متاحاً لدى مزود البيانات: {symbol}\n"
+                    "سيُضاف تلقائياً إلى دورة المسح."
+                )
                 for chat_id in settings.allowed_chat_ids:
-                    await _send_result(app.bot, chat_id, result, news)
-        app.bot_data["active_fx_alerts"] = current
+                    await app.bot.send_message(chat_id=chat_id, text=message)
+            known.update(symbols)
+        await _send_changed_opportunities(app, results, "active_fx_alerts")
     except Exception:
-        log.exception("Scheduled FX/XAU scan failed")
+        log.exception("Autonomous full-universe FX scan failed")
+
+
+async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    client: BinancePublicClient = app.bot_data["market_client"]
+    try:
+        announcements = await client.upcoming_crypto_listings()
+        known: set[str] = app.bot_data["known_listing_urls"]
+        if not known:
+            # Seed with recent official notices once, without replaying the whole archive.
+            new_items = announcements[:5]
+        else:
+            new_items = [
+                item for item in announcements if item["url"] not in known
+            ]
+        for item in new_items:
+            message = (
+                "إعلان إدراج عملة من Binance:\n"
+                f"{item['title']}\n"
+                f"{item['url']}\n"
+                "تحقق من موعد الإدراج والتفاصيل من الإعلان الرسمي؛ "
+                "لا تُعامل الخبر وحده كإشارة تداول."
+            )
+            for chat_id in app.bot_data["settings"].allowed_chat_ids:
+                await app.bot.send_message(chat_id=chat_id, text=message)
+            known.add(item["url"])
+        known.update(item["url"] for item in announcements)
+    except Exception:
+        log.exception("Binance official listing-announcement scan failed")
 
 
 async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -414,13 +477,21 @@ async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def _post_init(app: Application) -> None:
     settings: Settings = app.bot_data["settings"]
     app.job_queue.run_repeating(
-        scheduled_scan, interval=settings.scan_interval_seconds, first=5, name="crypto-market-watch"
+        scheduled_scan, interval=settings.scan_interval_seconds, first=5,
+        name="autonomous-full-crypto-market-watch",
     )
     if app.bot_data["fx_client"] is not None:
+        # One FX symbol costs four timeframe credits. Keep a 10-15 minute
+        # cadence so the Basic plan's daily credit allowance is not exhausted.
+        fx_interval = max(600, min(settings.fx_scan_interval_seconds, 900))
         app.job_queue.run_repeating(
-            scheduled_fx_scan, interval=settings.fx_scan_interval_seconds, first=30,
-            name="fx-and-gold-market-watch"
+            scheduled_fx_scan, interval=fx_interval, first=30,
+            name="autonomous-full-fx-and-gold-market-watch",
         )
+    app.job_queue.run_repeating(
+        scheduled_listing_scan, interval=600, first=20,
+        name="binance-official-upcoming-listing-watch",
+    )
     if app.bot_data["news_client"] is not None:
         app.job_queue.run_repeating(
             scheduled_news_scan, interval=settings.news_scan_interval_seconds, first=15,
@@ -446,6 +517,13 @@ def build_application(settings: Settings) -> Application:
     )
     app.bot_data["active_alerts"] = {}
     app.bot_data["active_fx_alerts"] = {}
+    app.bot_data["crypto_scan_cursor"] = 0
+    app.bot_data["fx_scan_cursor"] = 0
+    app.bot_data["crypto_universe_size"] = 0
+    app.bot_data["fx_universe_size"] = 0
+    app.bot_data["known_market_symbols"] = None
+    app.bot_data["known_fx_symbols"] = None
+    app.bot_data["known_listing_urls"] = set()
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set()
     app.add_handler(CommandHandler("start", start))
