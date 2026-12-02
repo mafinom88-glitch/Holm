@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from json import dumps
 from io import BytesIO, TextIOWrapper
+from math import isfinite
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 from typing import Any
