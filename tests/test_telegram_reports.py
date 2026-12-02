@@ -26,6 +26,7 @@ def test_report_is_arabic_and_includes_historical_win_rate_disclaimer():
 
 @pytest.mark.asyncio
 async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
     sent = []
 
     async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
@@ -268,6 +269,7 @@ async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch
 
 @pytest.mark.asyncio
 async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
     sent = []
 
     async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
