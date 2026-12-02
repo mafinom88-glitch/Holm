@@ -16,7 +16,7 @@ class Analysis:
     status: str = "NO_SIGNAL"
     chart_data: list[dict] = field(default_factory=list, repr=False)
     plan: dict | None = None
-    timeframe_analyses: dict[str, "Analysis"] = field(default_factory=dict, repr=False)
+    timeframe_analyses: dict[str, Analysis] = field(default_factory=dict, repr=False)
 
 
 def _swing_points(
