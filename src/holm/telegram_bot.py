@@ -803,7 +803,7 @@ async def _send_once_per_recipient(
 ) -> None:
     """Deliver one event once per chat, persisting each acknowledged delivery."""
     settings: Settings = app.bot_data["settings"]
-    legacy_sent = set(app.bot_data.get(legacy_key, set()))
+    legacy_sent = app.bot_data.setdefault(legacy_key, set())
     per_chat = get_state(state_key)
     if not isinstance(per_chat, dict):
         per_chat = {
