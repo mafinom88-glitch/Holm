@@ -830,3 +830,53 @@ async def test_failed_recipient_retries_without_resending_to_successful_chat(mon
     assert sent == [123, 456, 456]
     assert key in app.bot_data["active_alerts_by_chat"]["456"]
     assert app.bot_data["active_alerts"][key].endswith("|HIGH")
+
+
+@pytest.mark.asyncio
+async def test_proactive_report_retry_resumes_after_last_acknowledged_part(monkeypatch):
+    persisted = {}
+    monkeypatch.setattr(
+        telegram_bot, "get_state",
+        lambda key, default=None: persisted.get(key, default),
+    )
+    monkeypatch.setattr(
+        telegram_bot, "set_state",
+        lambda key, value: persisted.__setitem__(key, dict(value)),
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+
+    report = "X" * 8000
+    monkeypatch.setattr(telegram_bot, "_render", lambda result, news: report)
+
+    class FakeBot:
+        def __init__(self):
+            self.calls = []
+            self.fail_once = True
+
+        async def send_message(self, **kwargs):
+            self.calls.append(kwargs["text"])
+            if len(self.calls) == 2 and self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("temporary Telegram failure")
+
+    bot = FakeBot()
+    result = SimpleNamespace(symbol="BTCUSDT Futures", timeframe_analyses={})
+
+    with pytest.raises(RuntimeError, match="temporary Telegram failure"):
+        await telegram_bot._send_result(
+            bot, 123, result, record_timeframes={"15m"}
+        )
+
+    assert len(bot.calls) == 2
+    assert persisted["alert_delivery_progress"]
+
+    await telegram_bot._send_result(
+        bot, 123, result, record_timeframes={"15m"}
+    )
+
+    # First chunk was acknowledged before the failure, so retry sends only
+    # the remaining chunks. The failed chunk itself is retried.
+    assert len(bot.calls) == 4
+    assert bot.calls[0] == bot.calls[2]
+    assert bot.calls[1] == bot.calls[3]
+    assert persisted["alert_delivery_progress"] == {}
