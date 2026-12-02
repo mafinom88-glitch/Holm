@@ -222,7 +222,14 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
 
 
 async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
-    await bot.send_message(chat_id=chat_id, text=_render(result, news_items))
+    report = _render(result, news_items)
+    while len(report) > 3900:
+        split_at = report.rfind("\\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await bot.send_message(chat_id=chat_id, text=report[:split_at])
+        report = report[split_at:].lstrip()
+    await bot.send_message(chat_id=chat_id, text=report)
     try:
         chart = render_chart(result)
         if chart is not None:
