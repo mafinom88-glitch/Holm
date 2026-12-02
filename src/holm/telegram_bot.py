@@ -445,7 +445,7 @@ async def _send_result(
         part_index += 1
         if checkpoint_enabled and current < next_part:
             return
-        await send_message(**kwargs)
+        await bot.send_message(**kwargs)
         if checkpoint_enabled:
             if not isinstance(progress, dict):
                 progress = {}
