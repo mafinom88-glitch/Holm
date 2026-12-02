@@ -294,7 +294,6 @@ async def scan_market_universe_batch(
         try:
             results.append(await analyze_crypto(
                 client, symbol, settings.min_signal_score, settings,
-                futures=(market == "futures"),
             ))
         except Exception:
             log.exception("Autonomous scan failed for %s (%s)", symbol, market)
