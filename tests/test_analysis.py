@@ -1,4 +1,4 @@
-from holm.analysis import analyze_candles
+from holm.analysis import _order_block_candidate, analyze_candles
 
 
 def candles(count=80, trend=1.0):
@@ -85,3 +85,19 @@ def test_order_block_candidate_requires_strong_displacement():
     rows[-1]["low"] = previous_high - 0.6
     result = analyze_candles("BTCUSDT", rows)
     assert any("Candidate bullish OB" in note for note in result.evidence)
+
+
+
+def test_order_block_evidence_must_match_analysis_direction():
+    rows = candles()
+    rows[-2]["open"] = rows[-2]["close"] + 0.1
+    rows[-2]["high"] = rows[-2]["open"] + 0.1
+    rows[-2]["low"] = rows[-2]["close"] - 0.1
+    previous_high = max(row["high"] for row in rows[-21:-1])
+    rows[-1]["open"] = previous_high - 0.5
+    rows[-1]["close"] = previous_high + 0.5
+    rows[-1]["high"] = previous_high + 0.6
+    rows[-1]["low"] = previous_high - 0.6
+    assert _order_block_candidate(rows, "BUY") is not None
+    assert _order_block_candidate(rows, "SELL") is None
+    assert _order_block_candidate(rows, "NEUTRAL") is None

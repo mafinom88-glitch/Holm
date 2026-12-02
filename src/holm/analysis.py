@@ -90,7 +90,7 @@ def _directional_unfilled_fvg(candles: list[dict], direction: str) -> str | None
     return None
 
 
-def _order_block_candidate(candles: list[dict]) -> str | None:
+def _order_block_candidate(candles: list[dict], direction: str) -> str | None:
     if len(candles) < 25:
         return None
     bodies = [abs(c["close"] - c["open"]) for c in candles]
@@ -102,14 +102,14 @@ def _order_block_candidate(candles: list[dict]) -> str | None:
         return None
     prior_high = max(c["high"] for c in candles[-21:-1])
     prior_low = min(c["low"] for c in candles[-21:-1])
-    if last["close"] > last["open"] and last["close"] > prior_high:
+    if direction == "BUY" and last["close"] > last["open"] and last["close"] > prior_high:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] < candle["open"]:
                 return (
                     f"Candidate bullish OB at {candle['low']:g}-{candle['high']:g} "
                     "before bullish displacement"
                 )
-    if last["close"] < last["open"] and last["close"] < prior_low:
+    if direction == "SELL" and last["close"] < last["open"] and last["close"] < prior_low:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] > candle["open"]:
                 return (
@@ -197,7 +197,7 @@ def analyze_candles(
     if directional_fvg:
         evidence.append(directional_fvg)
         score += 10
-    ob = _order_block_candidate(candles)
+    ob = _order_block_candidate(candles, direction)
     if ob:
         evidence.append(ob)
         score += 5
