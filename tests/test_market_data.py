@@ -73,3 +73,20 @@ def test_binance_listing_parser_extracts_official_article_links():
         "title": "Binance Will List ABC",
         "url": "https://www.binance.com/en/support/announcement/detail/abc",
     }]
+
+
+@pytest.mark.asyncio
+async def test_futures_ticker_uses_usdm_public_price_endpoint(monkeypatch):
+    client = BinancePublicClient()
+
+    async def fake_get(base, path, params):
+        assert base == client._futures
+        assert path == "/fapi/v1/ticker/price"
+        assert params == {"symbol": "BTCUSDT"}
+        return {"symbol": "BTCUSDT", "price": "65000.5"}
+
+    monkeypatch.setattr(client, "_get", fake_get)
+
+    assert await client.futures_ticker("btcusdt") == {
+        "symbol": "BTCUSDT", "price": "65000.5"
+    }
