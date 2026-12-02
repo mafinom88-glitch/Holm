@@ -997,3 +997,47 @@ async def test_listing_and_news_delivery_retry_only_the_unconfirmed_recipient(mo
     )
     assert [chat for chat, _ in delivered] == [123, 456]
     assert app.bot_data["news_sent_ids"] == {"news-001"}
+
+
+@pytest.mark.asyncio
+async def test_proactive_alerts_honor_configured_minimum_signal_score(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda *args: 100)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    sent = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent.append(result.symbol)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}, min_signal_score=75),
+            "active_alerts": {},
+        },
+    )
+
+    def make_result(symbol, score):
+        frame = SimpleNamespace(
+            status="ALERT_CANDIDATE",
+            plan={
+                "entry_low": 100.0, "entry_high": 101.0,
+                "stop_loss": 99.0, "take_profit": 104.0, "risk_reward": 2.0,
+            },
+            direction="BUY", score=score, quality="HIGH",
+        )
+        return SimpleNamespace(
+            symbol=f"{symbol} Futures",
+            timeframe_analyses={"15m": frame},
+        )
+
+    await telegram_bot._send_changed_opportunities(
+        app,
+        [make_result("PASSUSDT", 75), make_result("BELOWUSDT", 74)],
+        "active_alerts",
+    )
+
+    assert sent == ["PASSUSDT Futures"]
+    assert "PASSUSDT Futures:15m" in app.bot_data["active_alerts"]
+    assert "BELOWUSDT Futures:15m" not in app.bot_data["active_alerts"]
