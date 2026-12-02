@@ -162,3 +162,25 @@ async def test_performance_results_are_finished_after_summary_delivery(monkeypat
 
     assert len(finished) == 1
     assert finished[0][0] == 43
+
+
+def test_application_state_survives_reopening_database(tmp_path):
+    from holm.performance import get_state, set_state
+
+    db = str(tmp_path / "holm.sqlite3")
+    state = {"BTCUSDT:1h": "BUY|100|99|102", "ETHUSDT:15m": "SELL|50|52|47"}
+    set_state("active_alerts", state, db_path=db)
+
+    # A separate read simulates a fresh process after a container restart.
+    assert get_state("active_alerts", {}, db_path=db) == state
+    assert get_state("missing", {"cursor": 0}, db_path=db) == {"cursor": 0}
+
+
+def test_application_state_replaces_old_value_atomically(tmp_path):
+    from holm.performance import get_state, set_state
+
+    db = str(tmp_path / "holm.sqlite3")
+    set_state("crypto_scan_cursor", 12, db_path=db)
+    set_state("crypto_scan_cursor", 24, db_path=db)
+
+    assert get_state("crypto_scan_cursor", 0, db_path=db) == 24
