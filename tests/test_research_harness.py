@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from holm.research_backtest import BacktestConfig, run_backtest
+from holm.research_data import download_klines, download_funding_rates, find_gaps
+
+
+def candles(count: int = 56) -> list[dict[str, int | float]]:
+    result = []
+    for i in range(count):
+        opened = 100.0
+        closed = 100.0
+        high, low = 101.0, 99.0
+        if i == 50:
+            closed, high = 103.0, 104.0
+        result.append({
+            "timestamp": i * 60_000, "open": opened, "high": high,
+            "low": low, "close": closed, "volume": 10.0,
+        })
+    return result
+
+
+def test_backtest_enters_only_on_bar_after_signal():
+    report = run_backtest(
+        candles(), "breakout",
+        config=BacktestConfig(max_holding_bars=2),
+    )
+    assert report.signals >= 1
+    assert report.trades
+    assert report.trades[0].signal_time == 50 * 60_000
+    assert report.trades[0].entry_time == 51 * 60_000
+
+
+def test_same_bar_stop_and_target_is_ambiguous_not_win_or_loss():
+    data = candles()
+    data[51]["high"] = 120.0
+    data[51]["low"] = 90.0
+    report = run_backtest(data, "breakout")
+    assert report.ambiguous == 1
+    assert report.filled == 0
+
+
+def test_funding_cost_is_timestamp_joined_and_not_assumed_zero():
+    report = run_backtest(
+        candles(), "breakout",
+        config=BacktestConfig(max_holding_bars=2),
+        funding_rates=[{"funding_time": 52 * 60_000, "funding_rate": 0.001}],
+    )
+    assert report.trades
+    assert report.trades[0].funding_r > 0
+
+
+def test_invalid_candles_are_rejected():
+    data = candles()
+    data[10]["high"] = 1.0
+    with pytest.raises(ValueError, match="invalid OHLCV"):
+        run_backtest(data, "breakout")
+
+
+def test_gaps_are_reported_not_silently_filled():
+    data = [
+        {"timestamp": 0, "open": 1, "high": 2, "low": 0.5, "close": 1, "volume": 1},
+        {"timestamp": 120_000, "open": 1, "high": 2, "low": 0.5, "close": 1, "volume": 1},
+    ]
+    assert find_gaps(data, 60_000) == [(60_000, 60_000)]
+
+
+@pytest.mark.asyncio
+async def test_download_klines_paginates_closed_candles_and_checksums():
+    rows = [
+        [0, "1", "2", "0.5", "1.5", "10"],
+        [3_600_000, "1.5", "2", "1", "1.8", "11"],
+        [7_200_000, "1.8", "2.2", "1.7", "2", "12"],
+        [10_800_000, "2", "2.4", "1.9", "2.2", "13"],
+    ]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/fapi/v1/klines"
+        return httpx.Response(200, json=rows[:3])
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        result, manifest = await download_klines(
+            "BTCUSDT", "1h", 0, 10_800_000, client=client, now_ms=10_800_000,
+        )
+    finally:
+        await client.aclose()
+    assert [item["timestamp"] for item in result] == [0, 3_600_000, 7_200_000]
+    assert manifest.candle_count == 3
+    assert len(manifest.raw_page_sha256) == 1
+
+
+@pytest.mark.asyncio
+async def test_funding_history_keeps_actual_timestamps():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/fapi/v1/fundingRate"
+        return httpx.Response(200, json=[
+            {"symbol": "BTCUSDT", "fundingTime": 8, "fundingRate": "0.0001"},
+            {"symbol": "BTCUSDT", "fundingTime": 16, "fundingRate": "-0.0002"},
+        ])
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        records = await download_funding_rates(
+            "BTCUSDT", 0, 20, client=client,
+        )
+    finally:
+        await client.aclose()
+    assert [item["funding_time"] for item in records] == [8, 16]
+    assert records[1]["funding_rate"] == -0.0002
