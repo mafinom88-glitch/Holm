@@ -530,3 +530,64 @@ def test_legacy_forex_state_keys_are_deleted_without_touching_other_state(tmp_pa
     assert get_state("active_alerts", db_path=db_path) == {
         "BTCUSDT Futures:1h": "BUY"
     }
+
+@pytest.mark.asyncio
+async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent = []
+    readiness = {"value": 80}
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent.append(set(record_timeframes or ()))
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(
+        telegram_bot, "_entry_readiness_score",
+        lambda frame, timeframe: readiness["value"],
+    )
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {},
+        },
+    )
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+            "take_profit": 104.0, "risk_reward": 2.0,
+        },
+        direction="BUY", score=90, quality="HIGH",
+    )
+    inactive_frames = {
+        timeframe: SimpleNamespace(
+            status="NO_SIGNAL", plan=None, direction="NEUTRAL",
+            score=0, quality="LOW",
+        )
+        for timeframe in ("1h", "4h", "1d")
+    }
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={"15m": frame, **inactive_frames},
+    )
+
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|WAITING")
+    assert app.bot_data["pending_symbols"] == {"AAAUSDT"}
+
+    readiness["value"] = 90
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|HIGH")
+
+    readiness["value"] = 95
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert len(sent) == 2  # No repeat for every small score change.
+
+    readiness["value"] = 100
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|READY")
+    assert app.bot_data["pending_symbols"] == set()
+    assert len(sent) == 3
+
