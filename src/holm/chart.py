@@ -66,7 +66,10 @@ def render_chart(analysis) -> BytesIO | None:
     axis.axhline(last_close, linestyle="-.", linewidth=0.8, label="Latest close")
     axis.set_title(f"{analysis.symbol} | {analysis.direction} | score {analysis.score}/100")
     axis.set_ylabel("Price")
-    axis.set_xlabel("Recent hourly candles (oldest → newest)")
+    timeframe = analysis.symbol.rsplit(" ", 1)[-1]
+    if timeframe not in {"15m", "1h", "4h", "1d"}:
+        timeframe = "1h"
+    axis.set_xlabel(f"Recent {timeframe} candles (oldest → newest)")
     axis.grid(True, alpha=0.2)
     axis.legend(loc="best")
     figure.tight_layout()
