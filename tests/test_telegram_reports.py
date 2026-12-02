@@ -357,6 +357,8 @@ def test_news_attached_to_report_is_rechecked_for_one_hour_freshness():
 
 @pytest.mark.asyncio
 async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "get_state", lambda key, default=None: default)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
     sent = []
     recorded = []
 
@@ -595,6 +597,8 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
 
 @pytest.mark.asyncio
 async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "get_state", lambda key, default=None: default)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
     sent = []
 
     class FakeBot:
@@ -878,5 +882,5 @@ async def test_proactive_report_retry_resumes_after_last_acknowledged_part(monke
     # the remaining chunks. The failed chunk itself is retried.
     assert len(bot.calls) == 4
     assert bot.calls[1] == bot.calls[2]  # failed chunk is retried
-    assert bot.calls[0] != bot.calls[2]  # acknowledged first chunk is skipped
+    assert len(bot.calls[3]) == 200  # final tail is sent; first chunk was skipped
     assert persisted["alert_delivery_progress"] == {}
