@@ -207,17 +207,6 @@ def _closed_candles(
     ]
 
 
-def _exclude_future_daily_candles(
-    candles: list[dict], now_ms: int | None = None
-) -> list[dict]:
-    """Ignore an unfinished/provider-misdated daily bar; never analyze future data."""
-    cutoff_ms = (
-        int(datetime.now(UTC).timestamp() * 1000) + 60_000
-        if now_ms is None else now_ms + 60_000
-    )
-    return [candle for candle in candles if int(candle["timestamp"]) <= cutoff_ms]
-
-
 async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> list[Analysis]:
     """Scan the core Binance USD-M Futures watchlist only."""
     results: list[Analysis] = []
