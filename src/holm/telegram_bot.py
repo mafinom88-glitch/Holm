@@ -1036,10 +1036,18 @@ def build_application(settings: Settings) -> Application:
     )
     if isinstance(saved_by_chat, dict):
         active_by_chat = {}
-        for chat_id, chat_alerts in saved_by_chat.items():
-            if isinstance(chat_alerts, dict):
-                _, filtered = _futures_only_persisted_state(None, chat_alerts)
-                active_by_chat[str(chat_id)] = filtered
+        # Keep the persisted delivery map aligned with the current allowlist.
+        # A newly authorized chat starts empty so it receives active setups;
+        # existing recipients retain only their own Futures fingerprints.
+        for chat_id in settings.allowed_chat_ids:
+            chat_key = str(chat_id)
+            chat_alerts = saved_by_chat.get(chat_key, {})
+            if not isinstance(chat_alerts, dict):
+                chat_alerts = {}
+            _, filtered = _futures_only_persisted_state(None, chat_alerts)
+            active_by_chat[chat_key] = filtered
+        if active_by_chat != saved_by_chat:
+            set_state("active_alerts_by_chat", active_by_chat)
     else:
         # The legacy shared map was only persisted after every allowlisted chat
         # succeeded, so it is safe to seed each current recipient during migration.
