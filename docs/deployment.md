@@ -14,7 +14,7 @@ Holm deployment is deliberately gated and isolated from all other projects.
 
 ## One-time server configuration
 
-After the first deployment workflow transfers the source, connect to the VPS and run:
+For a new server installation, after the first deployment workflow transfers the source, connect to the VPS and run:
 
 ```bash
 bash ~/Holm/scripts/setup-vps-env.sh
@@ -24,24 +24,24 @@ The script prompts for the Telegram bot token and allowed chat IDs without echoi
 
 ## One-command Termux setup
 
-After this deployment PR is merged, run the helper from Termux:
+For a new repository/server setup, run the helper from Termux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mafinom88-glitch/Holm/main/scripts/configure-github-deploy-termux.sh | bash
 ```
 
-It verifies that GitHub CLI is authenticated as the Holm repository owner, uses an already trusted VPS host key, prompts for the VPS host/user, creates the server-side `.env`, installs a dedicated SSH deploy key, checks non-interactive Docker access, stores the Holm-only GitHub secrets, enables the deployment gate and starts the first deployment. It never prints the private key or provider tokens. If no trusted host key is already stored in Termux, it stops and asks you to verify/connect to the VPS first.
+It verifies that GitHub CLI is authenticated as the Holm repository owner, uses an already trusted VPS host key, prompts for the VPS host/user, creates the server-side `.env`, installs a dedicated SSH deploy key, checks non-interactive Docker access, stores the Holm-only GitHub secrets, enables the deployment gate and starts the first deployment. It never prints the private key or provider tokens. If no trusted host key is already stored in Termux, it stops and asks you to verify/connect to the VPS first. Do not rerun this bootstrap on an already configured server unless intentionally reconfiguring deployment access.
 
 ## GitHub Actions gate
 
-Add these repository secrets to `mafinom88-glitch/Holm`:
+The repository `mafinom88-glitch/Holm` uses these secrets:
 
 - `HOLM_VPS_HOST`: VPS host or IP
 - `HOLM_VPS_USER`: SSH account (for example, a non-root deploy user)
 - `HOLM_VPS_SSH_KEY`: dedicated private SSH key authorized for that user
 - `HOLM_VPS_KNOWN_HOSTS`: verified host-key line(s), not an unchecked fingerprint guess
 
-Add repository variable `HOLM_DEPLOY_ENABLED=true` only after SSH access and `~/Holm/.env` are ready.
+Repository variable `HOLM_DEPLOY_ENABLED=true` enables deployment. It must be enabled only after SSH access and `~/Holm/.env` are ready. **For the current Holm deployment, this gate is already enabled and the VPS deployment has been verified.**
 
 The deployment workflow runs only after the `Holm CI` workflow succeeds on `main`, and only while the gate variable is exactly `true`. It can also be started manually from GitHub Actions after setup.
 
