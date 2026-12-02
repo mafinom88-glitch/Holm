@@ -130,9 +130,8 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
         return score
     score += 15  # A fully closed confirmation candle is available.
     live_price = getattr(item, "live_price", None)
-    if live_price is None:
-        return score
-    score += 10  # A current Futures price is available.
+    if live_price is not None:
+        score += 10  # A current Futures price is available.
     entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
     low, high = float(closed["low"]), float(closed["high"])
     close, open_price = float(closed["close"]), float(closed["open"])
@@ -145,7 +144,7 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
     directional = close > open_price if item.direction == "BUY" else close < open_price
     if directional:
         score += 15
-    if entry_low <= float(live_price) <= entry_high:
+    if live_price is not None and entry_low <= float(live_price) <= entry_high:
         score += 20
     return score
 
@@ -317,7 +316,7 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                 plan = item.plan
                 report.extend([
                     "قرار الدخول:",
-                    f"اكتمال شروط الدخول: {_entry_readiness_score(item, timeframe)}/100 (ليس احتمال ربح)",
+                    f"اكتمال شروط الدخول: {_entry_readiness_score(item, timeframe)}/100",
                     f"حالة الدخول: {_entry_readiness(item, timeframe)}",
                     f"سعر الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
                     f"وقف الخسارة: {plan['stop_loss']:g}",
@@ -620,10 +619,10 @@ async def _send_changed_opportunities(
 
     def priority(result) -> tuple[int, int]:
         candidates = [
-            ( _entry_readiness_score(frame, timeframe), frame.score )
+            (_entry_readiness_score(frame, timeframe), frame.score )
             for timeframe, frame in (result.timeframe_analyses or {}).items()
             if timeframe in _TIMEFRAME_SECONDS
-            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score >= 80
+            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score > 80
         ]
         return max(candidates, default=(0, 0))
 
@@ -648,7 +647,7 @@ async def _send_changed_opportunities(
             # The minimum analysis-quality gate is separate from entry readiness.
             if (
                 frame.status != "ALERT_CANDIDATE"
-                or not frame.plan or frame.score < 80
+                or not frame.plan or frame.score <= 80
             ):
                 active.pop(key, None)
                 continue
