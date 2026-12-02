@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from holm.research_backtest import BacktestConfig, run_backtest
+from holm.research_backtest import BacktestConfig, run_backtest, walk_forward_backtests
 from holm.research_data import download_klines, download_funding_rates, find_gaps
 
 
@@ -110,3 +110,21 @@ async def test_funding_history_keeps_actual_timestamps():
         await client.aclose()
     assert [item["funding_time"] for item in records] == [8, 16]
     assert records[1]["funding_rate"] == -0.0002
+
+
+def test_walk_forward_windows_only_count_out_of_sample_signals():
+    data = candles(70)
+    reports = walk_forward_backtests(
+        data, "breakout", [(50, 60), (60, 70)],
+        config=BacktestConfig(max_holding_bars=2),
+    )
+    assert len(reports) == 2
+    assert all(
+        all(50 * 60_000 <= trade.signal_time < 60 * 60_000
+            for trade in reports[0].trades)
+        for _ in [0]
+    )
+    assert all(
+        60 * 60_000 <= trade.signal_time < 69 * 60_000
+        for trade in reports[1].trades
+    )
