@@ -142,3 +142,36 @@ def test_each_timeframe_report_shows_entry_decision_prices_and_market_type():
     assert report.count("الهدف: 104") == 4
     assert report.count("نسبة النجاح التاريخية: غير متاحة") == 4
     assert "قوة التحليل ليست احتمال ربح" in report
+
+
+
+def test_copy_keyboard_provides_asset_entry_stop_and_target_for_each_timeframe():
+    from telegram import CopyTextButton
+
+    frame = SimpleNamespace(
+        plan={
+            "entry_low": 100.0, "entry_high": 101.5,
+            "stop_loss": 99.0, "take_profit": 104.0,
+        }
+    )
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses={key: frame for key in ("15m", "1h", "4h", "1d")},
+    )
+
+    keyboard = telegram_bot._copy_keyboard(result)
+
+    assert keyboard is not None
+    assert len(keyboard.inline_keyboard) == 4
+    assert all(len(row) == 4 for row in keyboard.inline_keyboard)
+    copied = [
+        button.copy_text.text
+        for row in keyboard.inline_keyboard
+        for button in row
+    ]
+    assert copied.count("Bitcoin (BTC) (BTCUSDT)") == 4
+    assert copied.count("BTCUSDT | 15د | 100 - 101.5") == 1
+    assert copied.count("BTCUSDT | 15د | SL 99") == 1
+    assert copied.count("BTCUSDT | 15د | TP 104") == 1
+    assert all(isinstance(button.copy_text, CopyTextButton)
+               for row in keyboard.inline_keyboard for button in row)
