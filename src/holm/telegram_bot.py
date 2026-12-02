@@ -683,8 +683,9 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
                     rows = await client.spot_klines(report["symbol"], interval, limit=500)
                 candles = client.normalize_klines(rows)
                 outcome, detail = evaluate_setup(candles, report, now_ms)
-            finish_report(report["id"], outcome, detail, now_ms)
-            outcomes.append({**report, "outcome": outcome, "detail": detail})
+            if outcome != "PENDING":
+                finish_report(report["id"], outcome, detail, now_ms)
+                outcomes.append({**report, "outcome": outcome, "detail": detail})
         except Exception:
             log.exception("Performance review failed for report id=%s", report["id"])
             # Leave unprocessed rows pending; never mark a data/API failure as a loss.
@@ -693,7 +694,7 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
     for chat_id in sorted({int(item["chat_id"]) for item in outcomes}):
         own = [item for item in outcomes if int(item["chat_id"]) == chat_id]
         lines = [
-            "تقرير Holm الدوري — مراجعة آخر 24 ساعة",
+            "تقرير Holm الدوري — مراجعة التقارير التي مرّ عليها 24 ساعة",
             f"عدد التقارير/الفريمات التي تمت مراجعتها: {len(own)}",
         ]
         for timeframe in ("15m", "1h", "4h", "1d"):
