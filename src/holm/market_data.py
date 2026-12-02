@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import html.parser
 import logging
 import time
-from html.parser import HTMLParser
-from typing import Any
-from urllib.parse import urljoin
+import typing
+import urllib.parse
 
 import httpx
 
@@ -17,7 +17,7 @@ class MarketDataError(RuntimeError):
     pass
 
 
-class _AnnouncementLinks(HTMLParser):
+class _AnnouncementLinks(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: list[dict[str, str]] = []
@@ -39,7 +39,7 @@ class _AnnouncementLinks(HTMLParser):
             if title and "/support/announcement/" in self._href:
                 self.links.append({
                     "title": title,
-                    "url": urljoin("https://www.binance.com", self._href),
+                    "url": urllib.parse.urljoin("https://www.binance.com", self._href),
                 })
             self._href = ""
             self._parts = []
@@ -74,7 +74,7 @@ class BinancePublicClient:
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
 
-    async def _get(self, base: str, path: str, params: dict[str, Any]) -> Any:
+    async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> Any:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 response = await client.get(f"{base}{path}", params=params)
