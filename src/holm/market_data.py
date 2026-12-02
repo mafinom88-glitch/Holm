@@ -131,8 +131,14 @@ class BinancePublicClient:
             self._futures, "/fapi/v1/ticker/price", {"symbol": symbol.upper()}
         )
 
-    async def tradable_universe(self, force_refresh: bool = False) -> list[tuple[str, str]]:
-        """Return active Binance USD-M perpetual crypto markets only."""
+    async def tradable_universe(
+        self,
+        force_refresh: bool = False,
+        min_quote_volume_usdt: float = 50_000_000,
+        min_listing_age_days: int = 90,
+        max_symbols: int = 30,
+    ) -> list[tuple[str, str]]:
+        """Return only established, liquid active Binance USD-M perpetual crypto markets."""
         now = time.monotonic()
         if (
             not force_refresh
@@ -140,10 +146,28 @@ class BinancePublicClient:
             and now - self._universe_cache[0] < self.UNIVERSE_CACHE_SECONDS
         ):
             return list(self._universe_cache[1])
-        payload = await self._get(self._futures, "/fapi/v1/exchangeInfo", {})
-        universe = []
+
+        # Fail closed if exchange metadata or 24h turnover cannot be verified.
+        payload, tickers = await asyncio.gather(
+            self._get(self._futures, "/fapi/v1/exchangeInfo", {}),
+            self._get(self._futures, "/fapi/v1/ticker/24hr", {}),
+        )
+        volumes: dict[str, float] = {}
+        for ticker in tickers if isinstance(tickers, list) else []:
+            try:
+                symbol = str(ticker["symbol"]).upper()
+                quote_volume = float(ticker["quoteVolume"])
+                if math.isfinite(quote_volume) and quote_volume >= 0:
+                    volumes[symbol] = quote_volume
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+
+        now_ms = int(time.time() * 1000)
+        minimum_age_ms = max(0, int(min_listing_age_days)) * 86_400_000
+        eligible: list[tuple[float, str]] = []
         for item in payload.get("symbols", []):
-            if (
+            symbol = str(item.get("symbol", "")).upper()
+            if not (
                 item.get("status") == "TRADING"
                 and item.get("contractType") == "PERPETUAL"
                 and item.get("quoteAsset") in self.FUTURES_QUOTE_ASSETS
@@ -151,10 +175,29 @@ class BinancePublicClient:
                 and item.get("baseAsset") not in self.FIAT_ASSETS
                 and item.get("baseAsset") != item.get("quoteAsset")
             ):
-                universe.append(("futures", str(item["symbol"]).upper()))
+                continue
+            # Exclude recent listings and symbols without a verifiable listing date.
+            try:
+                onboard_ms = int(item["onboardDate"])
+                age_ms = now_ms - onboard_ms
+                quote_volume = volumes[symbol]
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if age_ms < minimum_age_ms or quote_volume < min_quote_volume_usdt:
+                continue
+            eligible.append((quote_volume, symbol))
+
+        # Rank by actual 24h quote turnover, then cap the monitored universe.
+        eligible.sort(key=lambda pair: (-pair[0], pair[1]))
+        universe = [
+            ("futures", symbol)
+            for _, symbol in eligible[:max(1, int(max_symbols))]
+        ]
         if not universe:
-            raise MarketDataError("Binance USD-M returned no eligible active crypto perpetuals")
-        universe = sorted(set(universe), key=lambda item: item[1])
+            raise MarketDataError(
+                "Binance USD-M has no perpetual crypto markets meeting the configured "
+                "listing-age and 24h quote-volume filters"
+            )
         self._universe_cache = (time.monotonic(), universe)
         return list(universe)
 
