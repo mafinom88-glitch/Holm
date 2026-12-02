@@ -116,7 +116,7 @@ def test_walk_forward_windows_only_count_out_of_sample_signals():
     data = candles(70)
     reports = walk_forward_backtests(
         data, "breakout", [(50, 60), (60, 70)],
-        config=BacktestConfig(max_holding_bars=2),
+        config=BacktestConfig(max_holding_bars=2), funding_rates=[],
     )
     assert len(reports) == 2
     assert all(
