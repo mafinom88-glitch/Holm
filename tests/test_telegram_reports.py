@@ -658,3 +658,60 @@ async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monke
         for message in sections
     ]
     assert delivered_order == list(section_labels)
+
+
+@pytest.mark.asyncio
+async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent_symbols = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent_symbols.append(result.symbol)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(
+        telegram_bot, "_entry_readiness_score",
+        lambda frame, timeframe: frame.readiness,
+    )
+
+    def make_result(symbol, readiness, analysis_score):
+        frame = SimpleNamespace(
+            status="ALERT_CANDIDATE",
+            plan={
+                "entry_low": 100.0, "entry_high": 101.0,
+                "stop_loss": 99.0, "take_profit": 104.0,
+                "risk_reward": 2.0,
+            },
+            direction="BUY",
+            score=analysis_score,
+            quality="HIGH",
+            readiness=readiness,
+        )
+        return SimpleNamespace(
+            symbol=f"{symbol} Futures",
+            timeframe_analyses={"15m": frame},
+        )
+
+    lower = make_result("LOWUSDT", 90, 99)
+    highest = make_result("HIGHUSDT", 100, 82)
+    middle = make_result("MIDUSDT", 95, 90)
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {},
+        },
+    )
+
+    # Deliberately provide the least-ready symbol first. Readiness must win
+    # over input order and analysis score when prioritizing notifications.
+    await telegram_bot._send_changed_opportunities(
+        app, [lower, highest, middle], "active_alerts"
+    )
+
+    assert sent_symbols == [
+        "HIGHUSDT Futures",
+        "MIDUSDT Futures",
+        "LOWUSDT Futures",
+    ]
