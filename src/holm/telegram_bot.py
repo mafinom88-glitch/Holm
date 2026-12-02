@@ -569,6 +569,13 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
             return
         client: BinancePublicClient = context.application.bot_data["market_client"]
+        universe = await client.tradable_universe()
+        if ("futures", symbol) not in universe:
+            await update.effective_message.reply_text(
+                "هذا الرمز غير مدرج حالياً ضمن عقود Binance USD-M Futures الدائمة "
+                "المسموح بها في Holm."
+            )
+            return
         result = await analyze_crypto(client, symbol, settings.min_signal_score, settings)
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)

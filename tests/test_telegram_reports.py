@@ -392,3 +392,82 @@ async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypat
     assert len(keyboard_messages) == 1
     assert len(keyboard_messages[0]["reply_markup"].inline_keyboard) == 1
     assert recorded == ["1h"]
+
+
+@pytest.mark.asyncio
+async def test_manual_analysis_rejects_symbols_outside_active_usdm_perpetual_universe(monkeypatch):
+    replies = []
+    analyzed = []
+
+    class Message:
+        async def reply_text(self, text):
+            replies.append(text)
+
+    class Client:
+        async def tradable_universe(self):
+            return [("futures", "BTCUSDT")]
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        analyzed.append(symbol)
+        return SimpleNamespace(symbol=f"{symbol} Futures")
+
+    async def fake_send_result(bot, chat_id, result, news):
+        return None
+
+    monkeypatch.setattr(telegram_bot, "analyze_crypto", fake_analyze)
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=123),
+        effective_message=Message(),
+    )
+    context = SimpleNamespace(
+        args=["BTCUSDT", "futures"],
+        application=SimpleNamespace(bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}, min_signal_score=75),
+            "market_client": Client(),
+        }),
+        bot=object(),
+    )
+
+    await telegram_bot.analyze(update, context)
+
+    assert analyzed == ["BTCUSDT"]
+    assert replies == []
+
+
+@pytest.mark.asyncio
+async def test_manual_analysis_does_not_analyze_non_perpetual_or_unlisted_symbols(monkeypatch):
+    replies = []
+    analyzed = []
+
+    class Message:
+        async def reply_text(self, text):
+            replies.append(text)
+
+    class Client:
+        async def tradable_universe(self):
+            return [("futures", "BTCUSDT")]
+
+    async def fake_analyze(*args, **kwargs):
+        analyzed.append(args[1])
+        raise AssertionError("unsupported symbol must not reach analysis")
+
+    monkeypatch.setattr(telegram_bot, "analyze_crypto", fake_analyze)
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=123),
+        effective_message=Message(),
+    )
+    context = SimpleNamespace(
+        args=["ETHUSDT"],
+        application=SimpleNamespace(bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}, min_signal_score=75),
+            "market_client": Client(),
+        }),
+        bot=object(),
+    )
+
+    await telegram_bot.analyze(update, context)
+
+    assert analyzed == []
+    assert len(replies) == 1
+    assert "غير مدرج حالياً" in replies[0]
