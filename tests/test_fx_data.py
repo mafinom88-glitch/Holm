@@ -146,3 +146,41 @@ async def test_daily_credit_budget_stops_new_provider_requests(monkeypatch):
     with pytest.raises(FXMarketDataError, match="daily FX API credit budget"):
         await client.time_series("EURUSD", "1day")
     assert calls == 0
+
+
+@pytest.mark.asyncio
+async def test_price_fetches_and_caches_live_provider_quote(monkeypatch):
+    client = TwelveDataClient("test-key")
+    calls = 0
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"price": "1.08321"}
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, params=None, headers=None):
+            nonlocal calls
+            calls += 1
+            assert url.endswith("/price")
+            assert params == {"symbol": "EUR/USD"}
+            return FakeResponse()
+
+    monkeypatch.setattr("holm.fx_data.httpx.AsyncClient", FakeAsyncClient)
+
+    first = await client.price("EURUSD")
+    second = await client.price("EURUSD")
+
+    assert first == second == 1.08321
+    assert calls == 1
