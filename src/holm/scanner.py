@@ -362,7 +362,10 @@ async def scan_market_universe_batch(
     remainder = [item for item in ordered_universe if item not in preferred_set]
     count = min(max(batch_size, 1), len(ordered_universe))
 
-    if preferred and remainder and count > 1 and count < len(ordered_universe):
+    if (
+        preferred and remainder and count > 1 and count < len(ordered_universe)
+        and count - min(2, max(1, count // 6), len(preferred), count - 1) <= len(remainder)
+    ):
         # Reserve two of twelve slots for core markets on every cycle. Rotate
         # through the core list independently while the remaining slots keep
         # advancing through the complete long-tail universe.
