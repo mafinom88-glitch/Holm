@@ -52,6 +52,14 @@ async def test_tradable_universe_discovers_active_spot_and_usdm_perpetuals(monke
                 "symbol": "BTCUSDT_ quarterly", "status": "TRADING",
                 "contractType": "CURRENT_QUARTER", "baseAsset": "BTC", "quoteAsset": "USDT",
             },
+            {
+                "symbol": "EURUSDT", "status": "TRADING",
+                "contractType": "PERPETUAL", "baseAsset": "EUR", "quoteAsset": "USDT",
+            },
+            {
+                "symbol": "NVDAUSDT", "status": "TRADING",
+                "contractType": "PERPETUAL", "baseAsset": "NVDA", "quoteAsset": "USDT",
+            },
         ]}
 
     monkeypatch.setattr(client, "_get", fake_get)
@@ -90,3 +98,59 @@ async def test_futures_ticker_uses_usdm_public_price_endpoint(monkeypatch):
     assert await client.futures_ticker("btcusdt") == {
         "symbol": "BTCUSDT", "price": "65000.5"
     }
+
+
+@pytest.mark.asyncio
+async def test_binance_rate_limit_retries_after_shared_cooldown(monkeypatch):
+    import httpx
+
+    client = BinancePublicClient()
+    calls = 0
+    sleeps = []
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, params=None):
+            nonlocal calls
+            calls += 1
+            request = httpx.Request("GET", url)
+            if calls == 1:
+                return httpx.Response(
+                    429, headers={"Retry-After": "0"}, request=request
+                )
+            return httpx.Response(200, json={"ok": True}, request=request)
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("holm.market_data.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr("holm.market_data.asyncio.sleep", fake_sleep)
+
+    assert await client._get("https://api.binance.com", "/api/v3/time", {}) == {
+        "ok": True
+    }
+    assert calls == 2
+    assert sleeps and sleeps[0] > 0.9
+
+
+def test_normalize_klines_sorts_deduplicates_and_skips_invalid_rows():
+    rows = [
+        [2000, "2", "4", "1", "3", "5"],
+        [1000, "1", "2", "0.5", "1.5", "4"],
+        [2000, "2.5", "4.5", "2", "4", "6"],
+        [3000, "1", "0.5", "0.8", "0.9", "2"],
+        [4000, "nan", "3", "1", "2", "1"],
+    ]
+
+    result = BinancePublicClient.normalize_klines(rows)
+
+    assert [item["timestamp"] for item in result] == [1000, 2000]
+    assert result[-1]["open"] == 2.5
