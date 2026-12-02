@@ -12,7 +12,7 @@ from holm.config import Settings
 from holm.fx import is_fx_symbol
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
-from holm.news import FinnhubNewsClient, NewsItem
+from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import due_reports, evaluate_setup, finish_report, record_report
 from holm.safety import safety_status
 from holm.scanner import (
@@ -398,7 +398,11 @@ def _copy_keyboard(
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
     category = "forex" if "FX" in result.symbol or "XAU" in result.symbol else "crypto"
-    return [item for item in items if item.category == category]
+    # Revalidate at report time: cached news may have aged past the one-hour limit.
+    return [
+        item for item in fresh_news(items)
+        if item.category == category
+    ]
 
 
 async def _send_result(
