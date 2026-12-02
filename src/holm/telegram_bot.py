@@ -797,6 +797,37 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Autonomous full-universe crypto scan failed")
 
 
+async def _send_once_per_recipient(
+    app: Application, state_key: str, legacy_key: str,
+    event_key: str, message: str,
+) -> None:
+    """Deliver one event once per chat, persisting each acknowledged delivery."""
+    settings: Settings = app.bot_data["settings"]
+    legacy_sent = set(app.bot_data.get(legacy_key, set()))
+    per_chat = get_state(state_key)
+    if not isinstance(per_chat, dict):
+        per_chat = {
+            str(chat_id): sorted(legacy_sent)
+            for chat_id in settings.allowed_chat_ids
+        }
+    for chat_id in sorted(settings.allowed_chat_ids):
+        chat_key = str(chat_id)
+        sent = per_chat.setdefault(chat_key, [])
+        if event_key in sent:
+            continue
+        await app.bot.send_message(chat_id=chat_id, text=message)
+        sent.append(event_key)
+        # Persist immediately after Telegram acknowledges this recipient.
+        set_state(state_key, per_chat)
+    if all(
+        event_key in per_chat.get(str(chat_id), [])
+        for chat_id in settings.allowed_chat_ids
+    ):
+        legacy_sent.add(event_key)
+        app.bot_data[legacy_key] = legacy_sent
+        set_state(legacy_key, sorted(legacy_sent))
+
+
 async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     app = context.application
     client: BinancePublicClient = app.bot_data["market_client"]
@@ -818,8 +849,10 @@ async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 "تحقق من موعد الإدراج والتفاصيل من الإعلان الرسمي؛ "
                 "لا تُعامل الخبر وحده كإشارة تداول."
             )
-            for chat_id in app.bot_data["settings"].allowed_chat_ids:
-                await app.bot.send_message(chat_id=chat_id, text=message)
+            await _send_once_per_recipient(
+                app, "known_listing_urls_by_chat", "known_listing_urls",
+                item["url"], message,
+            )
             known.add(item["url"])
         known.update(item["url"] for item in announcements)
         set_state("known_listing_urls", sorted(known))
@@ -844,8 +877,10 @@ async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 f"تاريخ النشر: {item.published_at.isoformat()}\n"
                 f"{item.summary[:700]}\n{item.url}"
             )
-            for chat_id in app.bot_data["settings"].allowed_chat_ids:
-                await app.bot.send_message(chat_id=chat_id, text=text)
+            await _send_once_per_recipient(
+                app, "news_sent_ids_by_chat", "news_sent_ids",
+                item.item_id, text,
+            )
             sent_ids.add(item.item_id)
         if len(sent_ids) > 1000:
             app.bot_data["news_sent_ids"] = set(list(sent_ids)[-500:])
