@@ -757,7 +757,6 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
                 candles = client.normalize_klines(rows)
                 outcome, detail = evaluate_setup(candles, report, now_ms)
             if outcome != "PENDING":
-                finish_report(report["id"], outcome, detail, now_ms)
                 outcomes.append({**report, "outcome": outcome, "detail": detail})
         except Exception:
             log.exception("Performance review failed for report id=%s", report["id"])
@@ -803,7 +802,20 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
         try:
             await app.bot.send_message(chat_id=chat_id, text="\n".join(lines))
         except Exception:
+            # Keep these rows pending so a later hourly retry can deliver the review.
             log.exception("Could not deliver Holm performance summary to chat %s", chat_id)
+            continue
+        for item in own:
+            try:
+                finish_report(
+                    item["id"], item["outcome"], item["detail"], now_ms
+                )
+            except Exception:
+                # Delivery succeeded; an idempotent retry may duplicate the message,
+                # but must never discard an outcome that was not persisted.
+                log.exception(
+                    "Could not persist delivered performance result id=%s", item["id"]
+                )
 
 
 async def _post_init(app: Application) -> None:
@@ -825,7 +837,7 @@ async def _post_init(app: Application) -> None:
         name="binance-official-upcoming-listing-watch",
     )
     app.job_queue.run_repeating(
-        scheduled_performance_review, interval=86400, first=60,
+        scheduled_performance_review, interval=3600, first=60,
         name="daily-reported-setup-performance-review",
     )
     if app.bot_data["news_client"] is not None:
