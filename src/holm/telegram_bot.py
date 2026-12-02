@@ -259,7 +259,7 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    _, symbol, market_name = _market_identity(result)
+    asset_name, symbol, market_name = _market_identity(result)
     report = [
         f"تحليل Holm متعدد الأطر — {symbol}",
         f"اسم الأصل: {asset_name}",
