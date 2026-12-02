@@ -1,4 +1,4 @@
-from holm.performance import evaluate_setup, due_reports, finish_report, record_report
+from holm.performance import due_reports, evaluate_setup, finish_report, record_report
 
 
 def _report(**changes):
