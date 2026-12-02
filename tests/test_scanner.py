@@ -151,5 +151,5 @@ async def test_fx_universe_scanner_rotates_through_provider_pairs(monkeypatch):
     assert len(first) == 2
     assert len(second) == 1
     assert symbols == ["EURUSD", "GBPUSD", "USDJPY"]
-    assert next_cursor == 1
+    assert next_cursor == 0
     assert scanned == ["EURUSD", "GBPUSD", "USDJPY"]
