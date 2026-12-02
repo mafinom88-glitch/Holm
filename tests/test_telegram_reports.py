@@ -251,8 +251,12 @@ async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
-    frame = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH")
-    result = SimpleNamespace(symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame})
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame}
+    )
 
     with pytest.raises(RuntimeError):
         await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
