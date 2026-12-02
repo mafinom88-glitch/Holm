@@ -23,8 +23,6 @@ read -r -p "Allowed Telegram chat IDs (comma-separated): " CHAT_IDS
   exit 1
 }
 
-read -r -s -p "Twelve Data read-only API key (optional, Enter to skip): " FX_KEY
-printf '\n'
 read -r -s -p "Finnhub read-only news API key (optional, Enter to skip): " NEWS_KEY
 printf '\n'
 
