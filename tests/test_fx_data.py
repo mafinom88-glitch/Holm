@@ -199,3 +199,34 @@ async def test_daily_credit_budget_persists_across_client_restarts(tmp_path):
     restarted.DAILY_CREDIT_BUDGET = 2
     with pytest.raises(FXMarketDataError, match="daily FX API credit budget"):
         restarted._reserve_daily_credit()
+
+
+def test_normalize_values_rejects_invalid_ohlc_and_deduplicates():
+    rows = [
+        {
+            "datetime": "2026-12-01 12:00:00",
+            "open": "1.1", "high": "1.3", "low": "1.0", "close": "1.2",
+        },
+        {
+            "datetime": "2026-12-01 11:00:00",
+            "open": "1.0", "high": "1.2", "low": "0.9", "close": "1.1",
+        },
+        {
+            "datetime": "2026-12-01 12:00:00",
+            "open": "1.15", "high": "1.35", "low": "1.05", "close": "1.25",
+        },
+        {
+            "datetime": "2026-12-01 13:00:00",
+            "open": "1.2", "high": "1.1", "low": "1.0", "close": "1.05",
+        },
+        {
+            "datetime": "2026-12-01 14:00:00",
+            "open": "nan", "high": "1.4", "low": "1.1", "close": "1.3",
+        },
+    ]
+
+    result = TwelveDataClient.normalize_values(rows)
+
+    assert len(result) == 2
+    assert result[0]["timestamp"] < result[1]["timestamp"]
+    assert result[-1]["open"] == 1.15
