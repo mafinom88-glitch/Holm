@@ -159,9 +159,14 @@ def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
     live_price = getattr(item, "live_price", None)
     if not plan or live_price is None:
         return None
-    entry = float(live_price)
-    stop = float(plan["stop_loss"])
-    target = float(plan["take_profit"])
+    try:
+        entry = float(live_price)
+        stop = float(plan["stop_loss"])
+        target = float(plan["take_profit"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(map(lambda value: value > 0 and value < float("inf"), (entry, stop, target))):
+        return None
     if item.direction == "BUY":
         valid_geometry = stop < entry < target
     elif item.direction == "SELL":
@@ -1024,10 +1029,7 @@ async def _post_init(app: Application) -> None:
         scheduled_scan, interval=settings.scan_interval_seconds, first=5,
         name="autonomous-full-crypto-market-watch",
     )
-    app.job_queue.run_repeating(
-        scheduled_listing_scan, interval=600, first=20,
-        name="binance-official-upcoming-listing-watch",
-    )
+    # Listing announcements are intentionally not pushed: Holm alerts are trade-only.
     app.job_queue.run_repeating(
         scheduled_performance_review, interval=3600, first=60,
         name="daily-reported-setup-performance-review",
