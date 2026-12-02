@@ -455,6 +455,13 @@ async def _send_result(
                 if timeframe in record_timeframes
             ]
         )
+        if record_timeframes is not None:
+            heading_positions.sort(
+                key=lambda pair: (
+                    -_entry_readiness_score(frames[pair[1]], pair[1]),
+                    pair[0],
+                )
+            )
         first_position = all_heading_positions[0][0]
         header = report[:first_position].strip()
         if header:
