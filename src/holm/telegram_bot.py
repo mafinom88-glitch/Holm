@@ -149,10 +149,6 @@ def _translate_line(line: str) -> str:
         ("Close broke below prior 19-candle range", "الإغلاق كسر أسفل نطاق الشموع الـ19 السابقة"),
         ("Volume exceeds recent average by 50%", "الحجم تجاوز متوسطه الأخير بنسبة 50%"),
         (
-            "Candle range expands above average (FX range proxy, not volume)",
-            "مدى الشمعة أعلى من المتوسط (بديل تقريبي، وليس حجماً متداولاً)",
-        ),
-        (
             "Possible sell-side liquidity sweep and reclaim",
             "احتمال سحب سيولة بيعية ثم استعادة المستوى",
         ),
@@ -162,10 +158,6 @@ def _translate_line(line: str) -> str:
         ),
         ("No confirmed close beyond the recent range", "لا يوجد إغلاق مؤكد خارج النطاق الأخير"),
         ("No material volume expansion", "لا يوجد ارتفاع واضح في حجم التداول"),
-        (
-            "No material candle-range expansion; FX tick volume unavailable",
-            "لا يوجد اتساع واضح في مدى الشمعة؛ حجم تداول الفوركس غير متاح",
-        ),
         (
             "Swing structure does not fully confirm direction",
             "بنية القمم والقيعان لا تؤكد الاتجاه بالكامل",
