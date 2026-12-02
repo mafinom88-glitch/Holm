@@ -57,3 +57,19 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     frame.plan = {**plan, "take_profit": 105.0}
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert len(sent) == 2
+
+
+def test_invalidation_translation_removes_english_suffix():
+    translated = telegram_bot._translate_line(
+        "15m close above 0.06056 invalidates this setup"
+    )
+    assert translated == "إغلاق فريم 15 دقيقة أعلى 0.06056 يبطل السيناريو"
+    assert "invalidates this setup" not in translated
+
+
+def test_selected_plan_fvg_translation_identifies_entry_zone():
+    translated = telegram_bot._translate_line(
+        "Selected bearish FVG 0.06041-0.06056; used as the entry zone"
+    )
+    assert "0.06041" in translated and "0.06056" in translated
+    assert "نفسها منطقة الدخول" in translated

@@ -24,6 +24,8 @@ def test_opposing_timeframes_keep_independent_opportunities(monkeypatch):
             "direction": direction,
             "entry_low": 100,
             "entry_high": 101,
+            "fvg_low": 100,
+            "fvg_high": 101,
             "stop_loss": 99 if direction == "BUY" else 102,
             "take_profit": 104 if direction == "BUY" else 97,
             "risk_reward": 2.0,
@@ -153,3 +155,35 @@ async def test_fx_universe_scanner_rotates_through_provider_pairs(monkeypatch):
     assert symbols == ["EURUSD", "GBPUSD", "USDJPY"]
     assert next_cursor == 0
     assert scanned == ["EURUSD", "GBPUSD", "USDJPY"]
+
+
+def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
+    import holm.scanner as scanner
+
+    plan = {
+        "direction": "SELL",
+        "entry_low": 0.06041,
+        "entry_high": 0.06056,
+        "fvg_low": 0.06041,
+        "fvg_high": 0.06056,
+        "stop_loss": 0.06104,
+        "take_profit": 0.05915,
+        "risk_reward": 2.0,
+        "entry_condition": "Wait for a retest of the bearish FVG and a bearish close from the zone",
+        "invalidation": "15m close above 0.06056 invalidates this setup",
+        "basis": "15m unfilled FVG",
+    }
+    monkeypatch.setattr(scanner, "build_trade_plan", lambda *args: plan)
+    analyses = {timeframe: _analysis("SELL") for timeframe in ("15m", "1h", "4h", "1d")}
+    analyses["15m"].evidence = [
+        "Candidate bearish FVG 0.06085-0.06101; zone not tested"
+    ]
+    candles = {timeframe: _candles() for timeframe in analyses}
+
+    result = _combine_timeframes("AAAUSDT", "Futures", analyses, candles, 75)
+    frame = result.timeframe_analyses["15m"]
+
+    assert frame.plan["entry_low"] == frame.plan["fvg_low"]
+    assert frame.plan["entry_high"] == frame.plan["fvg_high"]
+    assert not any("0.06085-0.06101" in note for note in frame.evidence)
+    assert any("0.06041-0.06056" in note for note in frame.evidence)

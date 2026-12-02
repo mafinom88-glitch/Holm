@@ -111,6 +111,8 @@ def build_trade_plan(
         "direction": direction,
         "entry_low": entry_low,
         "entry_high": entry_high,
+        "fvg_low": entry_low,
+        "fvg_high": entry_high,
         "stop_loss": stop,
         "take_profit": target,
         "risk_reward": round(risk_reward, 2),
