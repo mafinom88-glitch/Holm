@@ -6,7 +6,6 @@
 - Exclude fiat bases and known tokenized equity/index symbols; this is not an equities scanner.
 - Respect exchange rate limits; handle HTTP 418/429 with backoff and shared cooldown.
 - Normalize timestamps to UTC and validate candle shape, ordering, duplicates, and OHLC consistency.
-- Keep Spot, Forex, XAU/USD, Twelve Data, and MT5 outside the active runtime.
 
 ## News
 - Finnhub is an optional read-only crypto-news adapter.
