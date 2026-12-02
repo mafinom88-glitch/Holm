@@ -54,7 +54,8 @@ def _combine_timeframes(
             if plan is None:
                 status = "NO_SIGNAL"
                 cautions.append(
-                    "No valid timeframe-specific FVG retest plan with structural risk and at least 1.5R"
+                    "No valid timeframe-specific FVG retest plan with structural risk "
+                    "and at least 1.5R"
                 )
             else:
                 status = "ALERT_CANDIDATE"
@@ -88,7 +89,8 @@ def _combine_timeframes(
                   if item.direction in {"BUY", "SELL"}}
     if len(directions) > 1:
         cautions.append(
-            "Different timeframes show opposing opportunities; each setup is evaluated independently"
+            "Different timeframes show opposing opportunities; each setup "
+            "is evaluated independently"
         )
     if not active:
         cautions.append("No timeframe currently has a complete valid setup")
