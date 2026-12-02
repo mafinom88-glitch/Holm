@@ -143,7 +143,7 @@ async def download_klines(
 
     candles = _normalize_rows(rows)
     candles = [c for c in candles if start_ms <= int(c["timestamp"]) < closed_end
-               and int(c["timestamp"]) + duration <= current_ms]
+               and int(c["timestamp"]) + duration <= closed_end]
     gaps = find_gaps(candles, duration)
     manifest = DataManifest(
         symbol=symbol, interval=interval, start_ms=start_ms, end_ms=closed_end,
