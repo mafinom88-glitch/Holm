@@ -561,8 +561,16 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
         },
         direction="BUY", score=90, quality="HIGH",
     )
+    inactive_frames = {
+        timeframe: SimpleNamespace(
+            status="NO_SIGNAL", plan=None, direction="NEUTRAL",
+            score=0, quality="LOW",
+        )
+        for timeframe in ("1h", "4h", "1d")
+    }
     result = SimpleNamespace(
-        symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame},
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={"15m": frame, **inactive_frames},
     )
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
