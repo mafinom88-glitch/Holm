@@ -54,6 +54,7 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     )
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert app.bot_data["pending_symbols"] == {"AAAUSDT"}
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert len(sent) == 1
 
