@@ -120,7 +120,9 @@ def test_each_timeframe_report_shows_entry_decision_prices_and_market_type():
         plan={
             "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
             "take_profit": 104.0, "risk_reward": 2.0,
-            "entry_condition": (\n                "Wait for a retest of the bullish FVG and a bullish close from the zone"\n            ),
+            "entry_condition": (
+                "Wait for a retest of the bullish FVG and a bullish close from the zone"
+            ),
             "invalidation": "15m close below 100 invalidates this setup",
         },
         chart_data=[],
