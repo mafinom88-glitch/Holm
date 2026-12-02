@@ -88,7 +88,6 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     seconds = _TIMEFRAME_SECONDS[timeframe]
     current_ms = int(time.time() * 1000) if now_ms is None else now_ms
     entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
-    latest = candles[-1]
     closed = next(
         (candle for candle in reversed(candles)
          if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms),
@@ -96,6 +95,10 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     )
     if closed is None:
         return "انتظار: يجب إغلاق شمعة مؤكدة على هذا الفريم أولاً."
+    live_price = getattr(item, "live_price", None)
+    if live_price is None:
+        return "انتظار: لم تتوفر قراءة سعر لحظية؛ لا يمكن تأكيد جاهزية الدخول الآن."
+    current_price = float(live_price)
     close = float(closed["close"])
     touched = float(closed["low"]) <= entry_high and float(closed["high"]) >= entry_low
     close_inside = entry_low <= close <= entry_high
@@ -104,7 +107,6 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     confirmed = touched and close_inside and (
         bullish if item.direction == "BUY" else bearish
     )
-    current_price = float(latest["close"])
     price_inside = entry_low <= current_price <= entry_high
     if confirmed and price_inside:
         return (
