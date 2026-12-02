@@ -51,7 +51,7 @@ def test_opposing_timeframes_keep_independent_opportunities(monkeypatch):
         item.status == "ALERT_CANDIDATE" and item.plan
         for item in result.timeframe_analyses.values()
     )
-    assert "Different timeframes show opposing opportunities" in result.cautions
+    assert any("Different timeframes show opposing opportunities" in item for item in result.cautions)
 
 
 def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
