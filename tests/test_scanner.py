@@ -189,7 +189,7 @@ def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
     assert any("0.06041-0.06056" in note for note in frame.evidence)
 
 
-    
+
 def test_closed_candles_excludes_current_open_bar_and_future_bars():
     from holm.scanner import _closed_candles
 
