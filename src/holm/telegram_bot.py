@@ -193,10 +193,10 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                     _translate_line(note) for note in item.cautions[:2]
                 ))
     else:
-        evidence = "\\n".join(
+        evidence = "\n".join(
             f"• {_translate_line(item)}" for item in result.evidence
         ) or "• لا توجد أدلة مؤكدة"
-        cautions = "\\n".join(
+        cautions = "\n".join(
             f"• {_translate_line(item)}" for item in result.cautions
         ) or "• لا توجد"
         report.extend([
@@ -204,9 +204,9 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             f"قوة الإشارة: {result.score}/100 ({_QUALITY_AR.get(result.quality, result.quality)})",
             f"الحالة: {_STATUS_AR.get(result.status, result.status)}",
             "",
-            f"الأدلة الفنية:\\n{evidence}",
+            f"الأدلة الفنية:\n{evidence}",
             "",
-            f"ملاحظات ومخاطر:\\n{cautions}",
+            f"ملاحظات ومخاطر:\n{cautions}",
         ])
     report.extend([
         "",
@@ -214,18 +214,18 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
         "إشارات مغلقة وموثقة).",
     ])
     if news_items:
-        headlines = "\\n".join(
+        headlines = "\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
         )
         report.append(
-            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\\n" + headlines
+            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\n" + headlines
         )
     else:
         report.append("الأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة")
     report.append(
         "Holm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
     )
-    return "\\n".join(report)
+    return "\n".join(report)
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
@@ -236,7 +236,7 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
 async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
     report = _render(result, news_items)
     while len(report) > 3900:
-        split_at = report.rfind("\\n", 0, 3900)
+        split_at = report.rfind("\n", 0, 3900)
         if split_at < 1000:
             split_at = 3900
         await bot.send_message(chat_id=chat_id, text=report[:split_at])
@@ -437,7 +437,8 @@ async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 "إعلان إدراج عملة من Binance:\n"
                 f"{item['title']}\n"
                 f"{item['url']}\n"
-                "تحقق من موعد الإدراج والتفاصيل من الإعلان الرسمي؛ لا تُعامل الخبر وحده كإشارة تداول."
+                "تحقق من موعد الإدراج والتفاصيل من الإعلان الرسمي؛ "
+                "لا تُعامل الخبر وحده كإشارة تداول."
             )
             for chat_id in app.bot_data["settings"].allowed_chat_ids:
                 await app.bot.send_message(chat_id=chat_id, text=message)
