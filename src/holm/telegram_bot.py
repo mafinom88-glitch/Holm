@@ -549,7 +549,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("الرمز غير صالح.")
         return
     try:
-        if len(context.args) > 1:
+        if len(context.args) > 1 and context.args[1].lower() != "futures":
             await update.effective_message.reply_text("Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة.")
             return
         client: BinancePublicClient = context.application.bot_data["market_client"]
