@@ -67,11 +67,9 @@ class BinancePublicClient:
 
     def __init__(
         self,
-        spot_base_url: str = "https://api.binance.com",
         futures_base_url: str = "https://fapi.binance.com",
         timeout: float = 10.0,
     ) -> None:
-        self._spot = spot_base_url.rstrip("/")
         self._futures = futures_base_url.rstrip("/")
         self._timeout = timeout
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
@@ -122,20 +120,11 @@ class BinancePublicClient:
                 raise MarketDataError("Binance returned invalid JSON market data") from exc
         raise MarketDataError("Binance public market-data request exhausted retries")
 
-    async def spot_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
-        return await self._get(
-            self._spot, "/api/v3/klines",
-            {"symbol": symbol.upper(), "interval": interval, "limit": min(max(limit, 1), 1000)},
-        )
-
     async def futures_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
         return await self._get(
             self._futures, "/fapi/v1/klines",
             {"symbol": symbol.upper(), "interval": interval, "limit": min(max(limit, 1), 1500)},
         )
-
-    async def spot_ticker(self, symbol: str) -> dict:
-        return await self._get(self._spot, "/api/v3/ticker/price", {"symbol": symbol.upper()})
 
     async def futures_ticker(self, symbol: str) -> dict:
         return await self._get(
@@ -143,58 +132,25 @@ class BinancePublicClient:
         )
 
     async def tradable_universe(self, force_refresh: bool = False) -> list[tuple[str, str]]:
-        """Return active crypto spot pairs and USD-M perpetuals, excluding fiat-only pairs."""
+        """Return active Binance USD-M perpetual crypto markets only."""
         now = time.monotonic()
-        if (
-            not force_refresh and self._universe_cache
-            and now - self._universe_cache[0] < self.UNIVERSE_CACHE_SECONDS
-        ):
+        if not force_refresh and self._universe_cache and now - self._universe_cache[0] < self.UNIVERSE_CACHE_SECONDS:
             return list(self._universe_cache[1])
-
-        spot_info, futures_info = await asyncio.gather(
-            self._get(self._spot, "/api/v3/exchangeInfo", {}),
-            self._get(self._futures, "/fapi/v1/exchangeInfo", {}),
-            return_exceptions=True,
-        )
-        universe: list[tuple[str, str]] = []
-        if not isinstance(spot_info, Exception):
-            for item in spot_info.get("symbols", []):
-                if (
-                    item.get("status") == "TRADING"
-                    and item.get("isSpotTradingAllowed", False)
-                    and item.get("baseAsset") != item.get("quoteAsset")
-                    and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
-                    and item.get("baseAsset") not in self.FIAT_ASSETS
-                    and not (
-                        item.get("baseAsset") in self.FIAT_ASSETS
-                        and item.get("quoteAsset") in self.FIAT_ASSETS
-                    )
-                ):
-                    universe.append(("spot", str(item["symbol"]).upper()))
-        else:
-            log.warning("Unable to refresh Binance Spot universe: %s", spot_info)
-
-        if not isinstance(futures_info, Exception):
-            for item in futures_info.get("symbols", []):
-                if (
-                    item.get("status") == "TRADING"
-                    and item.get("contractType") == "PERPETUAL"
-                    and item.get("quoteAsset") in self.FUTURES_QUOTE_ASSETS
-                    and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
-                    and item.get("baseAsset") not in self.FIAT_ASSETS
-                    and item.get("baseAsset") != item.get("quoteAsset")
-                ):
-                    universe.append(("futures", str(item["symbol"]).upper()))
-        else:
-            log.warning("Unable to refresh Binance USD-M universe: %s", futures_info)
-
+        payload = await self._get(self._futures, "/fapi/v1/exchangeInfo", {})
+        universe = []
+        for item in payload.get("symbols", []):
+            if (
+                item.get("status") == "TRADING"
+                and item.get("contractType") == "PERPETUAL"
+                and item.get("quoteAsset") in self.FUTURES_QUOTE_ASSETS
+                and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
+                and item.get("baseAsset") not in self.FIAT_ASSETS
+                and item.get("baseAsset") != item.get("quoteAsset")
+            ):
+                universe.append(("futures", str(item["symbol"]).upper()))
         if not universe:
-            raise MarketDataError("Unable to refresh either Binance Spot or USD-M universe")
-
-        # Stable ordering makes round-robin batches deterministic across restarts.
-        universe = sorted(set(universe), key=lambda item: (item[0], item[1]))
-        if not universe:
-            raise MarketDataError("Binance returned no eligible active crypto markets")
+            raise MarketDataError("Binance USD-M returned no eligible active crypto perpetuals")
+        universe = sorted(set(universe), key=lambda item: item[1])
         self._universe_cache = (time.monotonic(), universe)
         return list(universe)
 
