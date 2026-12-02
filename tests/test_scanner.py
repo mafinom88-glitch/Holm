@@ -90,3 +90,39 @@ def test_no_plan_means_no_alert_even_when_score_is_high(monkeypatch):
 
     assert result.status == "NO_SIGNAL"
     assert all(item.status == "NO_SIGNAL" for item in result.timeframe_analyses.values())
+
+
+import pytest
+
+from holm.config import Settings
+
+
+@pytest.mark.asyncio
+async def test_crypto_universe_scanner_rotates_through_batches(monkeypatch):
+    import holm.scanner as scanner
+
+    class FakeClient:
+        async def tradable_universe(self):
+            return [
+                ("spot", "AAAUSDT"), ("spot", "BBBUSDT"),
+                ("futures", "AAAUSDT"), ("futures", "CCCUSDT"),
+            ]
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score, settings, futures=False):
+        scanned.append(("futures" if futures else "spot", symbol))
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
+    first, cursor, universe = await scanner.scan_market_universe_batch(
+        FakeClient(), Settings(), cursor=0, batch_size=2
+    )
+    second, next_cursor, _ = await scanner.scan_market_universe_batch(
+        FakeClient(), Settings(), cursor=cursor, batch_size=2
+    )
+
+    assert len(first) == len(second) == 2
+    assert len(universe) == 4
+    assert next_cursor == 0
+    assert scanned == universe
