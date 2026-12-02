@@ -44,3 +44,10 @@ def test_flat_market_does_not_create_fvg_plan():
         "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0, "volume": 10.0
     } for _ in range(60)]
     assert build_trade_plan("BUY", rows) is None
+
+
+def test_plan_invalidation_uses_its_own_timeframe():
+    plan = build_trade_plan("BUY", trending_candles(), timeframe="15m")
+    assert plan is not None
+    assert plan["invalidation"].startswith("15m close below")
+    assert plan["basis"].startswith("15m ")
