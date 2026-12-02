@@ -7,6 +7,7 @@ from __future__ import annotations
 
 # isort: skip_file
 
+import csv
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
