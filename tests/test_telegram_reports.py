@@ -1,5 +1,8 @@
 from types import SimpleNamespace
 
+import pytest
+
+import holm.telegram_bot as telegram_bot
 from holm.telegram_bot import _render
 
 
@@ -19,12 +22,6 @@ def test_report_is_arabic_and_includes_historical_win_rate_disclaimer():
     assert "الأدلة الفنية" in report
     assert "نسبة النجاح التاريخية: غير متاحة" in report
     assert "لا ينفذ صفقات" in report
-
-
-import pytest
-from types import SimpleNamespace
-
-import holm.telegram_bot as telegram_bot
 
 
 @pytest.mark.asyncio
