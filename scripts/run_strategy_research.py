@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from holm.research_backtest import STRATEGIES, BacktestConfig, walk_forward_backtests
-from holm.research_data import download_funding_rates, download_klines
+from holm.research_data import (
+    INTERVAL_MS,
+    download_funding_rates_archive,
+    download_klines_archive,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -38,11 +42,10 @@ async def _research_symbol(
     args: argparse.Namespace,
     config: BacktestConfig,
 ) -> dict[str, Any]:
-    candles, manifest = await download_klines(
+    candles, manifest = await download_klines_archive(
         symbol, args.interval, args.start_ms, args.end_ms,
         cache_dir=args.cache_dir,
     )
-    funding = await download_funding_rates(symbol, args.start_ms, args.end_ms)
     base: dict[str, Any] = {
         "symbol": symbol,
         "interval": args.interval,
