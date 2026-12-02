@@ -134,7 +134,11 @@ class BinancePublicClient:
     async def tradable_universe(self, force_refresh: bool = False) -> list[tuple[str, str]]:
         """Return active Binance USD-M perpetual crypto markets only."""
         now = time.monotonic()
-        if not force_refresh and self._universe_cache and now - self._universe_cache[0] < self.UNIVERSE_CACHE_SECONDS:
+        if (
+            not force_refresh
+            and self._universe_cache
+            and now - self._universe_cache[0] < self.UNIVERSE_CACHE_SECONDS
+        ):
             return list(self._universe_cache[1])
         payload = await self._get(self._futures, "/fapi/v1/exchangeInfo", {})
         universe = []
