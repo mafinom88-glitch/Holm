@@ -106,7 +106,7 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     current_price = float(latest["close"])
     price_inside = entry_low <= current_price <= entry_high
     if confirmed and price_inside:
-        return "جاهزة الآن وفق آخر شمعة مغلقة؛ السعر ما زال داخل منطقة الدخول. تحقق من السعر لحظة اتخاذ القرار."
+        return (\n            "جاهزة الآن وفق آخر شمعة مغلقة؛ السعر ما زال داخل منطقة الدخول. " \n            "تحقق من السعر لحظة اتخاذ القرار."\n        )
     if not touched:
         return "انتظار: لم تعد الشمعة المغلقة تختبر منطقة الدخول؛ انتظر إعادة الاختبار."
     if not close_inside or not (bullish if item.direction == "BUY" else bearish):
