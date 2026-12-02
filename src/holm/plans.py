@@ -36,7 +36,9 @@ def _recent_fvgs(candles: list[dict], direction: str) -> list[tuple[int, float, 
     return candidates
 
 
-def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
+def build_trade_plan(
+    direction: str, candles: list[dict], timeframe: str = "1h"
+) -> dict | None:
     """Build a conditional FVG retest plan only when structural levels and RR are defensible."""
     if direction not in {"BUY", "SELL"} or len(candles) < 40:
         return None
@@ -81,7 +83,7 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
             target = entry_reference + risk * 2.0
             target_source = "2R measured projection; no confirmed external swing target"
         condition = "Wait for a retest of the bullish FVG and a bullish close from the zone"
-        invalidation = f"1h close below {entry_low:g} invalidates this setup"
+        invalidation = f"{timeframe} close below {entry_low:g} invalidates this setup"
     else:
         structural_stops = [level for level in high_levels if level > entry_high]
         stop = min(structural_stops) if structural_stops else entry_high + atr * 0.5
@@ -99,7 +101,7 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
             target = entry_reference - risk * 2.0
             target_source = "2R measured projection; no confirmed external swing target"
         condition = "Wait for a retest of the bearish FVG and a bearish close from the zone"
-        invalidation = f"1h close above {entry_high:g} invalidates this setup"
+        invalidation = f"{timeframe} close above {entry_high:g} invalidates this setup"
 
     reward = target - entry_reference if direction == "BUY" else entry_reference - target
     risk_reward = reward / risk if risk else 0.0
@@ -115,5 +117,5 @@ def build_trade_plan(direction: str, candles: list[dict]) -> dict | None:
         "target_source": target_source,
         "entry_condition": condition,
         "invalidation": invalidation,
-        "basis": "1h unfilled FVG with confirmed multi-timeframe directional alignment",
+        "basis": f"{timeframe} unfilled FVG with independent timeframe confirmation",
     }

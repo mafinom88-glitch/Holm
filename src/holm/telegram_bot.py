@@ -24,7 +24,12 @@ from holm.scanner import (
 log = logging.getLogger(__name__)
 
 _DIRECTION_AR = {"BUY": "شراء", "SELL": "بيع", "NEUTRAL": "محايد"}
-_QUALITY_AR = {"HIGH": "مرتفعة", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
+_QUALITY_AR = {
+    "HIGH": "مرتفعة", "MEDIUM": "متوسطة", "LOW": "منخفضة",
+    "INSUFFICIENT_DATA": "بيانات غير كافية", "STALE_DATA": "بيانات قديمة",
+    "FUTURE_DATA": "توقيت غير صالح", "DATA_ERROR": "تعذر جلب البيانات",
+    "INVALID_DATA": "بيانات غير صالحة", "NO_DATA": "غير متاح",
+}
 _STATUS_AR = {"ALERT_CANDIDATE": "فرصة محتملة", "NO_SIGNAL": "لا توجد إشارة"}
 _TIMEFRAME_AR = {"15m": "15 دقيقة", "1h": "ساعة", "4h": "4 ساعات", "1d": "يومي"}
 
@@ -132,10 +137,11 @@ def _translate_line(line: str) -> str:
             else "المنطقة لم تُختبر بعد"
         )
         return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
-    if line.startswith("1h close below "):
-        return "إغلاق فريم الساعة أسفل " + line.removeprefix("1h close below ") + " يبطل السيناريو"
-    if line.startswith("1h close above "):
-        return "إغلاق فريم الساعة أعلى " + line.removeprefix("1h close above ") + " يبطل السيناريو"
+    invalidation = re.match(r"^(15m|1h|4h|1d) close (below|above) (.+)$", line)
+    if invalidation:
+        frame = _TIMEFRAME_AR[invalidation.group(1)]
+        relation = "أسفل" if invalidation.group(2) == "below" else "أعلى"
+        return f"إغلاق فريم {frame} {relation} {invalidation.group(3)} يبطل السيناريو"
     if line.startswith("Latest ") and " candle is stale" in line:
         return "بيانات الشموع قديمة: " + line
     if line.startswith("Not enough "):
@@ -144,45 +150,82 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    evidence_lines = [f"• {_translate_line(item)}" for item in result.evidence]
-    evidence = "\n".join(evidence_lines) or "• لا توجد أدلة مؤكدة"
-    cautions = "\n".join(f"• {_translate_line(item)}" for item in result.cautions) or "• لا توجد"
-    direction = _DIRECTION_AR.get(result.direction, result.direction)
-    quality = _QUALITY_AR.get(result.quality, result.quality)
-    status = _STATUS_AR.get(result.status, result.status)
-    report = (
-        f"تحليل Holm للسوق — {result.symbol}\n"
-        f"الاتجاه: {direction}\n"
-        f"قوة الإشارة: {result.score}/100 ({quality})\n"
-        f"الحالة: {status}\n\n"
-        f"الأدلة الفنية:\n{evidence}\n\n"
-        f"ملاحظات ومخاطر:\n{cautions}"
-    )
-    if result.plan:
-        plan = result.plan
-        report += (
-            "\n\nخطة تحليلية مشروطة (ليست أمراً):\n"
-            f"منطقة الدخول المحتملة: {plan['entry_low']:g} – {plan['entry_high']:g}\n"
-            f"وقف الخسارة التحليلي: {plan['stop_loss']:g}\n"
-            f"الهدف التحليلي: {plan['take_profit']:g}\n"
-            f"العائد إلى المخاطرة: {plan['risk_reward']}:1\n"
-            f"أساس تحديد الهدف: {_translate_line(plan['target_source'])}\n"
-            f"شرط التفعيل: {_translate_line(plan['entry_condition'])}\n"
-            f"إبطال السيناريو: {_translate_line(plan['invalidation'])}"
-        )
-    report += (
-        "\n\nنسبة النجاح التاريخية: غير متاحة حالياً "
-        "(لا توجد عينة كافية من نتائج إشارات مغلقة وموثقة)."
-    )
+    report = [f"تحليل Holm متعدد الأطر — {result.symbol}"]
+    timeframe_analyses = getattr(result, "timeframe_analyses", {})
+    if timeframe_analyses:
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            item = timeframe_analyses[timeframe]
+            label = _TIMEFRAME_AR[timeframe]
+            direction = _DIRECTION_AR.get(item.direction, item.direction)
+            status = (
+                "فرصة مشروطة مكتملة التحليل"
+                if item.status == "ALERT_CANDIDATE" and item.plan
+                else "تعذر تقييم هذا الفريم"
+                if item.quality in {
+                    "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
+                    "DATA_ERROR", "INVALID_DATA", "NO_DATA",
+                }
+                else "لا توجد فرصة مكتملة"
+            )
+            report.extend([
+                "",
+                f"━━ {label} ━━",
+                f"الاتجاه: {direction}",
+                f"قوة التحليل: {item.score}/100 ({_QUALITY_AR.get(item.quality, item.quality)})",
+                f"الحالة: {status}",
+            ])
+            if item.evidence:
+                report.append("الأدلة:")
+                report.extend(f"• {_translate_line(note)}" for note in item.evidence[:5])
+            if item.plan:
+                plan = item.plan
+                report.extend([
+                    "الخطة التحليلية المشروطة (ليست أمراً):",
+                    f"منطقة الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
+                    f"وقف الخسارة: {plan['stop_loss']:g}",
+                    f"الهدف: {plan['take_profit']:g}",
+                    f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
+                    f"شرط التفعيل: {_translate_line(plan['entry_condition'])}",
+                    f"إبطال السيناريو: {_translate_line(plan['invalidation'])}",
+                ])
+            if item.cautions:
+                report.append("ملاحظات: " + "؛ ".join(
+                    _translate_line(note) for note in item.cautions[:2]
+                ))
+    else:
+        evidence = "\\n".join(
+            f"• {_translate_line(item)}" for item in result.evidence
+        ) or "• لا توجد أدلة مؤكدة"
+        cautions = "\\n".join(
+            f"• {_translate_line(item)}" for item in result.cautions
+        ) or "• لا توجد"
+        report.extend([
+            f"الاتجاه: {_DIRECTION_AR.get(result.direction, result.direction)}",
+            f"قوة الإشارة: {result.score}/100 ({_QUALITY_AR.get(result.quality, result.quality)})",
+            f"الحالة: {_STATUS_AR.get(result.status, result.status)}",
+            "",
+            f"الأدلة الفنية:\\n{evidence}",
+            "",
+            f"ملاحظات ومخاطر:\\n{cautions}",
+        ])
+    report.extend([
+        "",
+        "نسبة النجاح التاريخية: غير متاحة حالياً (لا توجد عينة كافية من نتائج "
+        "إشارات مغلقة وموثقة).",
+    ])
     if news_items:
-        headlines = "\n".join(
+        headlines = "\\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
         )
-        report += f"\n\nأخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\n{headlines}"
+        report.append(
+            "أخبار موثقة خلال آخر 60 دقيقة (العناوين بلغتها الأصلية):\\n" + headlines
+        )
     else:
-        report += "\n\nالأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة"
-    return report + "\n\nHolm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
-
+        report.append("الأخبار خلال آخر 60 دقيقة: لا توجد عناوين مطابقة وموثقة")
+    report.append(
+        "Holm للقراءة والتحليل فقط؛ لا ينفذ صفقات أو أوامر ولا يضمن النتائج."
+    )
+    return "\\n".join(report)
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
@@ -191,7 +234,14 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
 
 
 async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
-    await bot.send_message(chat_id=chat_id, text=_render(result, news_items))
+    report = _render(result, news_items)
+    while len(report) > 3900:
+        split_at = report.rfind("\\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await bot.send_message(chat_id=chat_id, text=report[:split_at])
+        report = report[split_at:].lstrip()
+    await bot.send_message(chat_id=chat_id, text=report)
     try:
         chart = render_chart(result)
         if chart is not None:
@@ -209,7 +259,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         "Holm يعمل في وضع القراءة فقط. الأوامر: /status، /analyze BTCUSDT [spot|futures]، "
-        "/analyze EURUSD أو /analyze XAUUSD. التحليل يشمل 15 دقيقة وساعة و4 ساعات ويومي. "
+        "/analyze EURUSD أو /analyze XAUUSD. كل فريم يُحلّل بشكل مستقل؛ "
+        "قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
 
@@ -230,7 +281,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "Binance: بيانات السوق العامة Spot/Futures فقط\n"
         f"مزود الفوركس والذهب للقراءة فقط: {fx_state}\n"
         f"مصدر أخبار العملات والفوركس: {news_state}\n"
-        "الأطر الزمنية: 15 دقيقة، ساعة، 4 ساعات، يومي"
+        "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي"
     )
 
 
@@ -285,15 +336,20 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         active: dict[str, str] = app.bot_data["active_alerts"]
         current: dict[str, str] = {}
         for result in results:
-            if result.status != "ALERT_CANDIDATE":
-                continue
-            key = result.symbol
-            current[key] = result.direction
-            if active.get(key) == result.direction:
-                continue
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result, news)
+            frame_results = result.timeframe_analyses or {}
+            for timeframe, frame in frame_results.items():
+                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
+                    continue
+                key = f"{result.symbol}:{timeframe}"
+                current[key] = frame.direction
+            changed = any(
+                active.get(key) != direction for key, direction in current.items()
+                if key.startswith(result.symbol + ":")
+            )
+            if changed:
+                news = _news_for_result(app, result)
+                for chat_id in settings.allowed_chat_ids:
+                    await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_alerts"] = current
     except Exception:
         log.exception("Scheduled crypto scan failed")
@@ -310,15 +366,20 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         active: dict[str, str] = app.bot_data["active_fx_alerts"]
         current: dict[str, str] = {}
         for result in results:
-            if result.status != "ALERT_CANDIDATE":
-                continue
-            key = result.symbol
-            current[key] = result.direction
-            if active.get(key) == result.direction:
-                continue
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result, news)
+            frame_results = result.timeframe_analyses or {}
+            for timeframe, frame in frame_results.items():
+                if frame.status != "ALERT_CANDIDATE" or frame.plan is None:
+                    continue
+                key = f"{result.symbol}:{timeframe}"
+                current[key] = frame.direction
+            changed = any(
+                active.get(key) != direction for key, direction in current.items()
+                if key.startswith(result.symbol + ":")
+            )
+            if changed:
+                news = _news_for_result(app, result)
+                for chat_id in settings.allowed_chat_ids:
+                    await _send_result(app.bot, chat_id, result, news)
         app.bot_data["active_fx_alerts"] = current
     except Exception:
         log.exception("Scheduled FX/XAU scan failed")
