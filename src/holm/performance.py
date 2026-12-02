@@ -102,7 +102,7 @@ def evaluate_setup(
         "4h": 14_400_000, "1d": 86_400_000,
     }[str(report["timeframe"])]
     sent_at_ms = int(report["sent_at_ms"])
-    first_full_bar_ms = (sent_at_ms // timeframe_ms + 1) * timeframe_ms
+    first_full_bar_ms = ((sent_at_ms + timeframe_ms - 1) // timeframe_ms) * timeframe_ms
     bars = [
         candle for candle in candles
         if first_full_bar_ms <= int(candle["timestamp"])
@@ -110,7 +110,7 @@ def evaluate_setup(
     ]
     bars.sort(key=lambda candle: int(candle["timestamp"]))
     if not bars:
-        return "NO_EXIT", "لم تتوفر شموع مغلقة كافية بعد وقت إرسال التقرير"
+        return "PENDING", "بانتظار إغلاق شمعة كاملة بعد إرسال التقرير"
 
     direction = str(report["direction"]).upper()
     entry_low, entry_high = float(report["entry_low"]), float(report["entry_high"])
