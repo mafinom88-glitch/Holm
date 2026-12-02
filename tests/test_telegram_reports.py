@@ -1041,3 +1041,36 @@ async def test_proactive_alerts_honor_configured_minimum_signal_score(monkeypatc
     assert sent == ["PASSUSDT Futures"]
     assert "PASSUSDT Futures:15m" in app.bot_data["active_alerts"]
     assert "BELOWUSDT Futures:15m" not in app.bot_data["active_alerts"]
+
+
+def test_active_alert_state_tracks_current_allowlist_and_filters_legacy_markets():
+    saved = {
+        "123": {
+            "BTCUSDT Futures:15m": "BUY|futures",
+            "ETHUSDT Spot:1h": "BUY|spot",
+        },
+        "999": {"OLDUSDT Futures:1h": "SELL|old-recipient"},
+    }
+    legacy = {"BTCUSDT Futures:15m": "BUY|futures"}
+
+    restored = telegram_bot._restore_active_alerts_by_chat(
+        saved, legacy, {123, 456},
+    )
+
+    assert restored == {
+        "123": {"BTCUSDT Futures:15m": "BUY|futures"},
+        "456": {},
+    }
+
+
+def test_active_alert_state_legacy_migration_seeds_allowlisted_chats():
+    legacy = {"BTCUSDT Futures:15m": "BUY|futures"}
+
+    restored = telegram_bot._restore_active_alerts_by_chat(
+        None, legacy, {123, 456},
+    )
+
+    assert restored == {
+        "123": legacy,
+        "456": legacy,
+    }
