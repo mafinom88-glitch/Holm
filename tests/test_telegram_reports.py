@@ -45,7 +45,9 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
-    frame = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH")
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+    )
     result = SimpleNamespace(
         symbol="AAAUSDT Futures",
         timeframe_analyses={"15m": frame},
@@ -279,7 +281,9 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
-    changed = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH")
+    changed = SimpleNamespace(
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+    )
     unchanged = SimpleNamespace(
         status="ALERT_CANDIDATE",
         plan={**plan, "entry_low": 90.0},
