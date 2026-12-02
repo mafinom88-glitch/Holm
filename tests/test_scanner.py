@@ -1,4 +1,7 @@
+import pytest
+
 from holm.analysis import Analysis
+from holm.config import Settings
 from holm.scanner import _combine_timeframes
 
 
@@ -90,11 +93,6 @@ def test_no_plan_means_no_alert_even_when_score_is_high(monkeypatch):
 
     assert result.status == "NO_SIGNAL"
     assert all(item.status == "NO_SIGNAL" for item in result.timeframe_analyses.values())
-
-
-import pytest
-
-from holm.config import Settings
 
 
 @pytest.mark.asyncio
