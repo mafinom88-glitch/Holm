@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -429,6 +430,28 @@ async def _send_result(
     record_timeframes: set[str] | None = None,
 ) -> None:
     report = _render(result, news_items)
+    # Telegram has no idempotency key. Checkpoint each acknowledged message so
+    # retries resume at the next part; an accepted message with a lost ACK can
+    # still be duplicated (the unavoidable at-least-once ambiguity).
+    checkpoint_enabled = record_timeframes is not None
+    progress_key = f"{chat_id}:{hashlib.sha256(report.encode('utf-8')).hexdigest()}"
+    progress = get_state("alert_delivery_progress", {}) if checkpoint_enabled else {}
+    next_part = int(progress.get(progress_key, 0)) if isinstance(progress, dict) else 0
+    part_index = 0
+
+    async def send_message(**kwargs):
+        nonlocal part_index, next_part, progress
+        current = part_index
+        part_index += 1
+        if checkpoint_enabled and current < next_part:
+            return
+        await bot.send_message(**kwargs)
+        if checkpoint_enabled:
+            if not isinstance(progress, dict):
+                progress = {}
+            progress[progress_key] = current + 1
+            next_part = current + 1
+            set_state("alert_delivery_progress", progress)
     frames = getattr(result, "timeframe_analyses", {}) or {}
     _, symbol, _ = _market_identity(result)
     market = "futures"
@@ -465,7 +488,7 @@ async def _send_result(
         first_position = all_heading_positions[0][0]
         header = report[:first_position].strip()
         if header:
-            await bot.send_message(chat_id=chat_id, text=header)
+            await send_message(chat_id=chat_id, text=header)
 
         footer_markers = (
             "أخبار موثقة خلال آخر 60 دقيقة",
@@ -495,9 +518,9 @@ async def _send_result(
                 split_at = section.rfind("\n", 0, 3900)
                 if split_at < 1000:
                     split_at = 3900
-                await bot.send_message(chat_id=chat_id, text=section[:split_at])
+                await send_message(chat_id=chat_id, text=section[:split_at])
                 section = section[split_at:].lstrip()
-            await bot.send_message(
+            await send_message(
                 chat_id=chat_id, text=section, reply_markup=keyboard
             )
 
@@ -507,17 +530,21 @@ async def _send_result(
                 split_at = footer.rfind("\n", 0, 3900)
                 if split_at < 1000:
                     split_at = 3900
-                await bot.send_message(chat_id=chat_id, text=footer[:split_at])
+                await send_message(chat_id=chat_id, text=footer[:split_at])
                 footer = footer[split_at:].lstrip()
-            await bot.send_message(chat_id=chat_id, text=footer)
+            await send_message(chat_id=chat_id, text=footer)
     else:
         while len(report) > 3900:
             split_at = report.rfind("\n", 0, 3900)
             if split_at < 1000:
                 split_at = 3900
-            await bot.send_message(chat_id=chat_id, text=report[:split_at])
+            await send_message(chat_id=chat_id, text=report[:split_at])
             report = report[split_at:].lstrip()
-        await bot.send_message(chat_id=chat_id, text=report)
+        await send_message(chat_id=chat_id, text=report)
+    # Remove the checkpoint only after every text part has been acknowledged.
+    if checkpoint_enabled:
+        progress.pop(progress_key, None)
+        set_state("alert_delivery_progress", progress)
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
@@ -619,25 +646,29 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def _send_changed_opportunities(
     app: Application, results: list, active_key: str
 ) -> None:
-    """Prioritize ready setups and retain qualifying incomplete setups for rechecks."""
+    """Prioritize changed setups and checkpoint delivery independently per chat."""
     settings: Settings = app.bot_data["settings"]
-    active: dict[str, str] = app.bot_data[active_key]
+    state_key = f"{active_key}_by_chat"
+    if state_key not in app.bot_data:
+        legacy_active = app.bot_data.get(active_key, {})
+        app.bot_data[state_key] = {
+            str(chat_id): dict(legacy_active)
+            for chat_id in settings.allowed_chat_ids
+        }
+    active_by_chat: dict[str, dict[str, str]] = app.bot_data[state_key]
+    legacy_active: dict[str, str] = app.bot_data.setdefault(active_key, {})
     pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
+    prepared: list[
+        tuple[tuple[int, int], object, dict[int, tuple[set[str], dict[str, str]]]]
+    ] = []
 
-    def priority(result) -> tuple[int, int]:
-        candidates = [
-            (_entry_readiness_score(frame, timeframe), frame.score)
-            for timeframe, frame in (result.timeframe_analyses or {}).items()
-            if timeframe in _TIMEFRAME_SECONDS
-            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score > 80
-        ]
-        return max(candidates, default=(0, 0))
-
-    # Notify the most entry-ready candidates first; analysis quality breaks ties.
-    for result in sorted(results, key=priority, reverse=True):
+    # A notification is pending for a recipient only when that recipient has
+    # not confirmed the same fingerprint. This prevents one failed chat from
+    # causing duplicate delivery to chats that already succeeded.
+    for result in results:
         frames = result.timeframe_analyses or {}
-        changed_timeframes: set[str] = set()
-        pending_fingerprints: dict[str, str] = {}
+        per_chat: dict[int, tuple[set[str], dict[str, str]]] = {}
+        changed_priorities: list[tuple[int, int]] = []
         symbol_has_pending = False
         pending_symbol = _market_identity(result)[1]
         preserve_pending = False
@@ -648,20 +679,18 @@ async def _send_changed_opportunities(
         for timeframe in ("15m", "1h", "4h", "1d"):
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
-            # Missing/stale/API-error data must not erase an existing watch.
             if frame is None or frame.quality in transient_quality:
                 preserve_pending = preserve_pending or pending_symbol in pending_symbols
                 continue
-            # The minimum analysis-quality gate is separate from entry readiness.
             if (
                 frame.status != "ALERT_CANDIDATE"
                 or not frame.plan or frame.score <= 80
             ):
-                active.pop(key, None)
+                for chat_state in active_by_chat.values():
+                    chat_state.pop(key, None)
+                legacy_active.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe)
-            # Notify on meaningful readiness milestones without spamming every scan:
-            # WAITING (<90), HIGH (90-99), then READY (100).
             state = (
                 "READY" if readiness == 100
                 else "HIGH" if readiness >= 90
@@ -674,23 +703,52 @@ async def _send_changed_opportunities(
                 "entry_low", "entry_high", "stop_loss", "take_profit", "risk_reward",
             ))
             fingerprint = f"{frame.direction}|{fingerprint}|{state}"
-            if active.get(key) != fingerprint:
-                changed_timeframes.add(timeframe)
-                pending_fingerprints[key] = fingerprint
+            for chat_id in settings.allowed_chat_ids:
+                chat_state = active_by_chat.setdefault(str(chat_id), {})
+                if chat_state.get(key) != fingerprint:
+                    timeframes, fingerprints = per_chat.setdefault(
+                        chat_id, (set(), {})
+                    )
+                    timeframes.add(timeframe)
+                    fingerprints[key] = fingerprint
+                    changed_priorities.append((readiness, frame.score))
         if symbol_has_pending or preserve_pending:
             pending_symbols.add(pending_symbol)
         else:
             pending_symbols.discard(pending_symbol)
-        if changed_timeframes:
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(
-                    app.bot, chat_id, result, news,
-                    record_timeframes=changed_timeframes,
-                )
-            active.update(pending_fingerprints)
+        if per_chat:
+            prepared.append((max(changed_priorities, default=(0, 0)), result, per_chat))
+
+    prepared.sort(key=lambda item: item[0], reverse=True)
+    # Persist removals caused by invalidated/vanished setups even when there
+    # are no new alerts to send (or a later Telegram delivery fails).
+    set_state(state_key, active_by_chat)
+    set_state(active_key, legacy_active)
+    for _, result, per_chat in prepared:
+        news = _news_for_result(app, result)
+        for chat_id in settings.allowed_chat_ids:
+            delivery = per_chat.get(chat_id)
+            if delivery is None:
+                continue
+            changed_timeframes, pending_fingerprints = delivery
+            await _send_result(
+                app.bot, chat_id, result, news,
+                record_timeframes=changed_timeframes,
+            )
+            # Persist immediately after each recipient's complete report succeeds.
+            active_by_chat[str(chat_id)].update(pending_fingerprints)
+            # Keep the legacy in-memory view accurate only when every currently
+            # allowlisted recipient has confirmed this exact fingerprint.
+            for key, fingerprint in pending_fingerprints.items():
+                if all(
+                    active_by_chat.get(str(recipient), {}).get(key) == fingerprint
+                    for recipient in settings.allowed_chat_ids
+                ):
+                    legacy_active[key] = fingerprint
+            set_state(state_key, active_by_chat)
+            set_state(active_key, legacy_active)
+
     app.bot_data["pending_symbols"] = pending_symbols
-    set_state(active_key, active)
     set_state("pending_symbols", sorted(pending_symbols))
 
 
@@ -936,10 +994,26 @@ def build_application(settings: Settings) -> Application:
     )
     saved_markets = get_state("known_market_symbols")
     saved_alerts = get_state("active_alerts", {})
+    saved_by_chat = get_state("active_alerts_by_chat")
     futures_markets, futures_alerts = _futures_only_persisted_state(
         saved_markets, saved_alerts,
     )
-    app.bot_data["active_alerts"] = futures_alerts
+    if isinstance(saved_by_chat, dict):
+        active_by_chat = {}
+        for chat_id, chat_alerts in saved_by_chat.items():
+            if isinstance(chat_alerts, dict):
+                _, filtered = _futures_only_persisted_state(None, chat_alerts)
+                active_by_chat[str(chat_id)] = filtered
+    else:
+        # The legacy shared map was only persisted after every allowlisted chat
+        # succeeded, so it is safe to seed each current recipient during migration.
+        active_by_chat = {
+            str(chat_id): dict(futures_alerts)
+            for chat_id in settings.allowed_chat_ids
+        }
+        set_state("active_alerts_by_chat", active_by_chat)
+    app.bot_data["active_alerts"] = futures_alerts  # legacy compatibility
+    app.bot_data["active_alerts_by_chat"] = active_by_chat
     app.bot_data["pending_symbols"] = set(get_state("pending_symbols", []))
     app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0

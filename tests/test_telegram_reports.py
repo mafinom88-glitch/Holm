@@ -236,6 +236,8 @@ def test_copy_keyboard_can_be_limited_to_one_timeframe():
 
 @pytest.mark.asyncio
 async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+
     async def fail_send(*args, **kwargs):
         raise RuntimeError("temporary Telegram failure")
 
@@ -357,6 +359,8 @@ def test_news_attached_to_report_is_rechecked_for_one_hour_freshness():
 
 @pytest.mark.asyncio
 async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "get_state", lambda key, default=None: default)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
     sent = []
     recorded = []
 
@@ -591,3 +595,335 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
     assert app.bot_data["pending_symbols"] == set()
     assert len(sent) == 3
 
+
+
+@pytest.mark.asyncio
+async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "get_state", lambda key, default=None: default)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent = []
+
+    class FakeBot:
+        async def send_message(self, **kwargs):
+            sent.append(kwargs)
+
+    def make_frame():
+        return SimpleNamespace(
+            direction="BUY",
+            plan={
+                "entry_low": 100.0, "entry_high": 101.0,
+                "stop_loss": 99.0, "take_profit": 104.0,
+            },
+        )
+
+    frames = {
+        "15m": make_frame(),
+        "1h": make_frame(),
+        "4h": make_frame(),
+        "1d": make_frame(),
+    }
+    readiness = {"15m": 90, "1h": 100, "4h": 95, "1d": 80}
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses=frames,
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_render",
+        lambda result, news: (
+            "Holm — BTCUSDT\\n"
+            "━━ 15 دقيقة ━━\\nSECTION_15M\\n"
+            "━━ ساعة ━━\\nSECTION_1H\\n"
+            "━━ 4 ساعات ━━\\nSECTION_4H\\n"
+            "━━ يومي ━━\\nSECTION_1D\\n"
+            "الأخبار خلال آخر 60 دقيقة: لا توجد\\n"
+            "Holm للقراءة والتحليل فقط"
+        ),
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_entry_readiness_score",
+        lambda frame, timeframe: readiness[timeframe],
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+    monkeypatch.setattr(telegram_bot, "record_report", lambda **kwargs: None)
+
+    await telegram_bot._send_result(
+        FakeBot(), 123, result,
+        record_timeframes={"15m", "1h", "4h", "1d"},
+    )
+
+    sections = [
+        message["text"]
+        for message in sent
+        if message.get("reply_markup") is not None
+    ]
+    section_labels = ("SECTION_1H", "SECTION_4H", "SECTION_15M", "SECTION_1D")
+    delivered_order = [
+        next(label for label in section_labels if label in message)
+        for message in sections
+    ]
+    assert delivered_order == list(section_labels)
+
+
+@pytest.mark.asyncio
+async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent_symbols = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent_symbols.append(result.symbol)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(
+        telegram_bot, "_entry_readiness_score",
+        lambda frame, timeframe: frame.readiness,
+    )
+
+    def make_result(symbol, readiness, analysis_score):
+        frame = SimpleNamespace(
+            status="ALERT_CANDIDATE",
+            plan={
+                "entry_low": 100.0, "entry_high": 101.0,
+                "stop_loss": 99.0, "take_profit": 104.0,
+                "risk_reward": 2.0,
+            },
+            direction="BUY",
+            score=analysis_score,
+            quality="HIGH",
+            readiness=readiness,
+        )
+        return SimpleNamespace(
+            symbol=f"{symbol} Futures",
+            timeframe_analyses={"15m": frame},
+        )
+
+    lower = make_result("LOWUSDT", 90, 99)
+    highest = make_result("HIGHUSDT", 100, 82)
+    middle = make_result("MIDUSDT", 95, 90)
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {},
+        },
+    )
+
+    # Deliberately provide the least-ready symbol first. Readiness must win
+    # over input order and analysis score when prioritizing notifications.
+    await telegram_bot._send_changed_opportunities(
+        app, [lower, highest, middle], "active_alerts"
+    )
+
+    assert sent_symbols == [
+        "HIGHUSDT Futures",
+        "MIDUSDT Futures",
+        "LOWUSDT Futures",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent_symbols = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent_symbols.append(result.symbol)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(
+        telegram_bot, "_entry_readiness_score",
+        lambda frame, timeframe: frame.readiness,
+    )
+
+    def make_frame(readiness, plan):
+        return SimpleNamespace(
+            status="ALERT_CANDIDATE", plan=plan, direction="BUY",
+            score=90, quality="HIGH", readiness=readiness,
+        )
+
+    stable_plan = {
+        "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+        "take_profit": 104.0, "risk_reward": 2.0,
+    }
+    changed_plan = {
+        "entry_low": 110.0, "entry_high": 111.0, "stop_loss": 109.0,
+        "take_profit": 114.0, "risk_reward": 2.0,
+    }
+    low_symbol = SimpleNamespace(
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={
+            "15m": make_frame(80, changed_plan),
+            "1h": make_frame(100, stable_plan),
+        },
+    )
+    high_symbol = SimpleNamespace(
+        symbol="BBBUSDT Futures",
+        timeframe_analyses={"15m": make_frame(90, stable_plan)},
+    )
+    stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|2.0|READY"
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {
+                "AAAUSDT Futures:1h": stable_fingerprint,
+            },
+        },
+    )
+
+    await telegram_bot._send_changed_opportunities(
+        app, [low_symbol, high_symbol], "active_alerts"
+    )
+
+    # AAA's 100-readiness 1h setup is unchanged and must not inflate the
+    # priority of its newly changed 80-readiness 15m alert.
+    assert sent_symbols == ["BBBUSDT Futures", "AAAUSDT Futures"]
+
+
+@pytest.mark.asyncio
+async def test_failed_recipient_retries_without_resending_to_successful_chat(monkeypatch):
+    persisted = {}
+    sent = []
+    fail_chat = {"id": 456}
+
+    def fake_set_state(key, value):
+        import copy
+        persisted[key] = copy.deepcopy(value)
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent.append(chat_id)
+        if chat_id == fail_chat["id"]:
+            raise RuntimeError("temporary Telegram failure")
+
+    monkeypatch.setattr(telegram_bot, "set_state", fake_set_state)
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda frame, timeframe: 92)
+
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids=[123, 456]),
+            "active_alerts": {},
+        },
+    )
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+            "take_profit": 104.0, "risk_reward": 2.0,
+        },
+        direction="BUY", score=90, quality="HIGH",
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame}
+    )
+
+    with pytest.raises(RuntimeError, match="temporary Telegram failure"):
+        await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    key = "AAAUSDT Futures:15m"
+    assert key in app.bot_data["active_alerts_by_chat"]["123"]
+    assert key not in app.bot_data["active_alerts_by_chat"]["456"]
+    assert "active_alerts_by_chat" in persisted
+
+    # The first recipient is skipped on retry; only the failed recipient is retried.
+    fail_chat["id"] = None
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert sent == [123, 456, 456]
+    assert key in app.bot_data["active_alerts_by_chat"]["456"]
+    assert app.bot_data["active_alerts"][key].endswith("|HIGH")
+
+
+@pytest.mark.asyncio
+async def test_proactive_report_retry_resumes_after_last_acknowledged_part(monkeypatch):
+    persisted = {}
+    monkeypatch.setattr(
+        telegram_bot, "get_state",
+        lambda key, default=None: persisted.get(key, default),
+    )
+    monkeypatch.setattr(
+        telegram_bot, "set_state",
+        lambda key, value: persisted.__setitem__(key, dict(value)),
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+
+    report = "X" * 8000
+    monkeypatch.setattr(telegram_bot, "_render", lambda result, news: report)
+
+    class FakeBot:
+        def __init__(self):
+            self.calls = []
+            self.fail_once = True
+
+        async def send_message(self, **kwargs):
+            self.calls.append(kwargs["text"])
+            if len(self.calls) == 2 and self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("temporary Telegram failure")
+
+    bot = FakeBot()
+    result = SimpleNamespace(symbol="BTCUSDT Futures", timeframe_analyses={})
+
+    with pytest.raises(RuntimeError, match="temporary Telegram failure"):
+        await telegram_bot._send_result(
+            bot, 123, result, record_timeframes={"15m"}
+        )
+
+    assert len(bot.calls) == 2
+    assert persisted["alert_delivery_progress"]
+
+    await telegram_bot._send_result(
+        bot, 123, result, record_timeframes={"15m"}
+    )
+
+    # First chunk was acknowledged before the failure, so retry sends only
+    # the remaining chunks. The failed chunk itself is retried.
+    assert len(bot.calls) == 4
+    assert bot.calls[1] == bot.calls[2]  # failed chunk is retried
+    assert len(bot.calls[3]) == 200  # final tail is sent; first chunk was skipped
+    assert persisted["alert_delivery_progress"] == {}
+
+
+
+@pytest.mark.asyncio
+async def test_invalidated_alert_removal_is_persisted_without_new_delivery(monkeypatch):
+    persisted = {}
+
+    def fake_set_state(key, value):
+        import copy
+        persisted[key] = copy.deepcopy(value)
+
+    monkeypatch.setattr(telegram_bot, "set_state", fake_set_state)
+
+    key = "AAAUSDT Futures:15m"
+    old_fingerprint = "BUY|100|101|99|104|2|HIGH"
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids=[123]),
+            "active_alerts": {key: old_fingerprint},
+            "active_alerts_by_chat": {"123": {key: old_fingerprint}},
+            "pending_symbols": set(),
+        },
+    )
+    invalid_frame = SimpleNamespace(
+        status="NO_SIGNAL",
+        plan=None,
+        direction="NEUTRAL",
+        score=0,
+        quality="HIGH",
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={"15m": invalid_frame},
+    )
+
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    assert app.bot_data["active_alerts_by_chat"]["123"] == {}
+    assert persisted["active_alerts_by_chat"] == {"123": {}}
+    assert persisted["active_alerts"] == {}
