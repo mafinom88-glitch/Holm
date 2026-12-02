@@ -128,7 +128,7 @@ async def analyze_crypto(
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
     for (timeframe, _, seconds), rows in zip(TIMEFRAMES, rows_by_tf, strict=True):
-        if isinstance(rows, BaseException):
+        if isinstance(rows, Exception):
             analyses[timeframe] = _invalid_frame(
                 symbol, timeframe, "DATA_ERROR", "Market data request failed for this timeframe"
             )
