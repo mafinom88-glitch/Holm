@@ -407,21 +407,54 @@ async def scan_fx_universe_batch(
     client: TwelveDataClient, settings: Settings, cursor: int = 0,
     batch_size: int = 1,
 ) -> tuple[list[Analysis], int, list[str]]:
-    """Scan a rotating slice of all FX pairs supported by the configured provider."""
+    """Scan all provider FX pairs while revisiting core pairs every six scan slots."""
     symbols = await client.available_forex_symbols()
     if not symbols:
         return [], 0, []
     ordered_symbols = _prioritize_universe(symbols, DEFAULT_FX_WATCHLIST)
-    start = cursor % len(ordered_symbols)
+    preferred = [item for item in DEFAULT_FX_WATCHLIST if item in set(symbols)]
+    preferred_set = set(preferred)
+    remainder = [item for item in ordered_symbols if item not in preferred_set]
     count = min(max(batch_size, 1), len(ordered_symbols))
-    batch = [
-        ordered_symbols[(start + offset) % len(ordered_symbols)]
-        for offset in range(count)
-    ]
+
+    # Reserve one in every six scan slots for a core FX/metal pair. The other
+    # five slots keep advancing through the complete provider universe. The
+    # cursor is a durable schedule position, not merely a position in the list.
+    first_priority = ((cursor + 5) // 6) * 6
+    priority_slots = (
+        0 if first_priority >= cursor + count
+        else 1 + (cursor + count - 1 - first_priority) // 6
+    )
+    remainder_slots = count - priority_slots
+    use_weighted_schedule = (
+        preferred and remainder and count < len(ordered_symbols)
+        and len(preferred) >= priority_slots
+        and len(remainder) >= remainder_slots
+    )
+
+    if use_weighted_schedule:
+        batch = []
+        for tick in range(cursor, cursor + count):
+            if tick % 6 == 0:
+                batch.append(preferred[(tick // 6) % len(preferred)])
+            else:
+                remainder_index = tick - ((tick + 5) // 6)
+                batch.append(remainder[remainder_index % len(remainder)])
+        next_cursor = cursor + count
+    else:
+        # Small/test universes may not have enough distinct core and long-tail
+        # symbols for a weighted batch. Retain ordinary round-robin in that case.
+        start = cursor % len(ordered_symbols)
+        batch = [
+            ordered_symbols[(start + offset) % len(ordered_symbols)]
+            for offset in range(count)
+        ]
+        next_cursor = (start + count) % len(ordered_symbols)
+
     results: list[Analysis] = []
     for symbol in batch:
         try:
             results.append(await analyze_fx(client, symbol, settings.min_signal_score))
         except Exception:
             log.exception("Autonomous FX scan failed for %s", symbol)
-    return results, (start + count) % len(symbols), symbols
+    return results, next_cursor, symbols

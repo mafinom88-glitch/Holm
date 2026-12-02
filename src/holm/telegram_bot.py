@@ -847,8 +847,8 @@ async def _post_init(app: Application) -> None:
         name="autonomous-full-crypto-market-watch",
     )
     if app.bot_data["fx_client"] is not None:
-        # One FX symbol costs four timeframe credits. Keep a 10-15 minute
-        # cadence so the Basic plan's daily credit allowance is not exhausted.
+        # One FX symbol costs four timeframe candle requests plus one live quote
+        # (five credits). Keep a 10-15 minute cadence within the daily budget.
         fx_interval = max(600, min(settings.fx_scan_interval_seconds, 900))
         app.job_queue.run_repeating(
             scheduled_fx_scan, interval=fx_interval, first=30,

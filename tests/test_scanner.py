@@ -218,7 +218,7 @@ async def test_fx_scanner_prioritizes_core_pairs_without_dropping_other_pairs(mo
     )
 
     assert len(results) == 2
-    assert scanned == ["EURUSD", "USDJPY"]
+    assert scanned == ["EURUSD", "NZDJPY"]
     assert cursor == 2
     assert returned_universe == universe
 
@@ -277,3 +277,41 @@ def test_closed_candles_keeps_bar_exactly_at_close_boundary():
     ]
 
     assert _closed_candles(candles, 900, now_ms=900_000) == candles[:1]
+
+
+
+@pytest.mark.asyncio
+async def test_fx_scanner_revisits_core_pairs_during_long_universe_rotation(monkeypatch):
+    import holm.scanner as scanner
+
+    long_tail = [
+        "NZDJPY", "AUDCAD", "CADJPY", "CHFJPY", "EURNZD",
+        "GBPAUD", "GBPCAD", "NZDUSD", "EURCAD", "AUDNZD",
+        "CADCHF", "EURGBP", "GBPNZD", "NZDCAD", "EURAUD",
+    ]
+    universe = [
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD",
+        *long_tail,
+    ]
+
+    class FakeClient:
+        async def available_forex_symbols(self):
+            return universe
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score):
+        scanned.append(symbol)
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_fx", fake_analyze)
+    cursor = 0
+    for _ in range(19):
+        results, cursor, _ = await scanner.scan_fx_universe_batch(
+            FakeClient(), Settings(), cursor=cursor, batch_size=1
+        )
+        assert len(results) == 1
+
+    assert scanned[0::6] == ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD"]
+    assert [symbol for index, symbol in enumerate(scanned) if index % 6 != 0] == long_tail
+    assert cursor == 19
