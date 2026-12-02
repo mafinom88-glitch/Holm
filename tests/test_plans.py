@@ -20,6 +20,8 @@ def test_bullish_plan_uses_fvg_and_structural_risk():
     plan = build_trade_plan("BUY", trending_candles())
     assert plan is not None
     assert plan["entry_low"] < plan["entry_high"]
+    assert plan["fvg_low"] == plan["entry_low"]
+    assert plan["fvg_high"] == plan["entry_high"]
     assert plan["stop_loss"] < plan["entry_low"]
     assert plan["take_profit"] > plan["entry_high"]
     assert plan["risk_reward"] >= 1.5
@@ -29,6 +31,8 @@ def test_bearish_plan_uses_fvg_and_structural_risk():
     plan = build_trade_plan("SELL", trending_candles(direction=-1))
     assert plan is not None
     assert plan["entry_low"] < plan["entry_high"]
+    assert plan["fvg_low"] == plan["entry_low"]
+    assert plan["fvg_high"] == plan["entry_high"]
     assert plan["stop_loss"] > plan["entry_high"]
     assert plan["take_profit"] < plan["entry_low"]
     assert plan["risk_reward"] >= 1.5
