@@ -335,7 +335,7 @@ def test_news_attached_to_report_is_rechecked_for_one_hour_freshness():
         ),
         NewsItem(
             "wrong market", "wire", now - timedelta(minutes=5),
-            "https://example.test/fx", category="forex",
+            "https://example.test/fx", category="equities",
         ),
     ]})
     result = SimpleNamespace(symbol="BTCUSDT Futures")
@@ -505,8 +505,8 @@ def test_legacy_forex_state_keys_are_deleted_without_touching_other_state(tmp_pa
 
     db_path = str(tmp_path / "holm.sqlite3")
     set_state("fx_scan_cursor", 45, db_path=db_path)
-    set_state("known_fx_symbols", ["EURUSD", "XAUUSD"], db_path=db_path)
-    set_state("active_fx_alerts", {"EURUSD Forex:1h": "BUY"}, db_path=db_path)
+    set_state("known_fx_symbols", ["OLDPAIR", "OLDPAIR2"], db_path=db_path)
+    set_state("active_fx_alerts", {"OLDPAIR Legacy:1h": "BUY"}, db_path=db_path)
     set_state("crypto_scan_cursor", 123, db_path=db_path)
     set_state("active_alerts", {"BTCUSDT Futures:1h": "BUY"}, db_path=db_path)
 
