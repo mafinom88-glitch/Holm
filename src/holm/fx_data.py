@@ -37,7 +37,6 @@ class TwelveDataClient:
         normalized = normalize_fx_symbol(symbol)
         return f"{normalized[:3]}/{normalized[3:]}"
 
-
     async def available_forex_symbols(self, force_refresh: bool = False) -> list[str]:
         """Return the provider's supported physical FX pairs, refreshed daily."""
         now = time.monotonic()
@@ -80,6 +79,10 @@ class TwelveDataClient:
             except (httpx.HTTPError, ValueError) as exc:
                 raise FXMarketDataError("Twelve Data forex catalog request failed") from exc
 
+            if isinstance(payload, dict) and payload.get("status") == "error":
+                raise FXMarketDataError(
+                    f"Twelve Data forex catalog error: {str(payload.get('message', 'unknown'))[:160]}"
+                )
             entries = payload if isinstance(payload, list) else (
                 payload.get("data", payload.get("values", []))
                 if isinstance(payload, dict) else []
@@ -98,7 +101,8 @@ class TwelveDataClient:
             result = sorted(symbols)
             self._forex_symbols_cache = (time.monotonic(), result)
             return list(result)
-\n    async def time_series(
+
+    async def time_series(
         self, symbol: str, interval: str, outputsize: int = 200
     ) -> list[dict]:
         provider_symbol = self.provider_symbol(symbol)
