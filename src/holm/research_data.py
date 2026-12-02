@@ -412,7 +412,7 @@ async def download_funding_rates_archive(
                 raise HistoricalDataError(
                     f"Missing official Binance Vision funding archive: {month:%Y-%m}"
                 )
-            rows, _checksum = result
+            rows, checksum = result
             if not rows:
                 raise HistoricalDataError(f"Empty funding archive for {month:%Y-%m}")
             header = [name.strip().lower() for name in rows[0]]
@@ -432,6 +432,7 @@ async def download_funding_rates_archive(
                 if start_ms <= timestamp < end_ms:
                     records[timestamp] = {
                         "symbol": symbol, "funding_time": timestamp, "funding_rate": rate,
+                        "source_sha256": checksum,
                     }
     finally:
         if owned_client:
