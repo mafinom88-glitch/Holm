@@ -418,16 +418,30 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
         header = report[:first_position].strip()
         if header:
             await bot.send_message(chat_id=chat_id, text=header)
+
+        footer_markers = (
+            "أخبار موثقة خلال آخر 60 دقيقة",
+            "الأخبار خلال آخر 60 دقيقة:",
+            "Holm للقراءة والتحليل فقط",
+        )
+        footer_positions = [
+            report.find(marker, first_position)
+            for marker in footer_markers
+            if report.find(marker, first_position) >= 0
+        ]
+        footer_start = min(footer_positions) if footer_positions else len(report)
+
         for index, (position, timeframe) in enumerate(heading_positions):
-            end = (
+            next_heading = (
                 heading_positions[index + 1][0]
                 if index + 1 < len(heading_positions)
                 else len(report)
             )
+            end = min(next_heading, footer_start)
             section = report[position:end].strip()
             keyboard = _copy_keyboard(result, (timeframe,))
             while len(section) > 3900:
-                split_at = section.rfind("\\n", 0, 3900)
+                split_at = section.rfind("\n", 0, 3900)
                 if split_at < 1000:
                     split_at = 3900
                 await bot.send_message(chat_id=chat_id, text=section[:split_at])
@@ -435,9 +449,19 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
             await bot.send_message(
                 chat_id=chat_id, text=section, reply_markup=keyboard
             )
+
+        footer = report[footer_start:].strip()
+        if footer:
+            while len(footer) > 3900:
+                split_at = footer.rfind("\n", 0, 3900)
+                if split_at < 1000:
+                    split_at = 3900
+                await bot.send_message(chat_id=chat_id, text=footer[:split_at])
+                footer = footer[split_at:].lstrip()
+            await bot.send_message(chat_id=chat_id, text=footer)
     else:
         while len(report) > 3900:
-            split_at = report.rfind("\\n", 0, 3900)
+            split_at = report.rfind("\n", 0, 3900)
             if split_at < 1000:
                 split_at = 3900
             await bot.send_message(chat_id=chat_id, text=report[:split_at])
