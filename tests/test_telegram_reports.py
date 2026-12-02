@@ -877,6 +877,6 @@ async def test_proactive_report_retry_resumes_after_last_acknowledged_part(monke
     # First chunk was acknowledged before the failure, so retry sends only
     # the remaining chunks. The failed chunk itself is retried.
     assert len(bot.calls) == 4
-    assert bot.calls[0] == bot.calls[2]
-    assert bot.calls[1] == bot.calls[3]
+    assert bot.calls[1] == bot.calls[2]  # failed chunk is retried
+    assert bot.calls[0] != bot.calls[2]  # acknowledged first chunk is skipped
     assert persisted["alert_delivery_progress"] == {}
