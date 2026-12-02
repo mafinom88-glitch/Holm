@@ -1,4 +1,6 @@
-from holm.market_data import BinancePublicClient
+import pytest
+
+from holm.market_data import BinancePublicClient, _AnnouncementLinks
 
 
 def test_normalize_klines():
@@ -16,11 +18,6 @@ def test_scanner_uses_binance_supported_kline_intervals():
     from holm.scanner import TIMEFRAMES
 
     assert [api_interval for _, api_interval, _ in TIMEFRAMES] == ["15m", "1h", "4h", "1d"]
-
-
-import pytest
-
-from holm.market_data import _AnnouncementLinks
 
 
 @pytest.mark.asyncio
