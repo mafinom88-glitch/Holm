@@ -129,3 +129,20 @@ async def test_forex_catalog_discovers_supported_pairs_and_caches(monkeypatch):
     assert symbols == ["EURTRY", "EURUSD", "USDJPY", "XAUUSD"]
     assert await client.available_forex_symbols() == symbols
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_daily_credit_budget_stops_new_provider_requests(monkeypatch):
+    client = TwelveDataClient("test-key")
+    client._daily_request_count = client.DAILY_CREDIT_BUDGET
+    calls = 0
+
+    async def fake_fetch(params):
+        nonlocal calls
+        calls += 1
+        return []
+
+    monkeypatch.setattr(client, "_fetch_time_series", fake_fetch)
+    with pytest.raises(FXMarketDataError, match="daily FX API credit budget"):
+        await client.time_series("EURUSD", "1day")
+    assert calls == 0
