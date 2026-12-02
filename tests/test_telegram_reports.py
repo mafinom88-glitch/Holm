@@ -277,7 +277,7 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
         bot=object(),
         bot_data={
             "settings": SimpleNamespace(allowed_chat_ids={123}),
-            "active_alerts": {"AAAUSDT Spot:1h": "unchanged"},
+            "active_alerts": {"AAAUSDT Spot:1h": "BUY||90.0|101.0|99.0|104.0|2.0"},
         },
     )
     plan = {
