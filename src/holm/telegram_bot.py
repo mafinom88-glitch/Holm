@@ -399,6 +399,16 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
     frames = getattr(result, "timeframe_analyses", {}) or {}
     asset_name, symbol, market_name = _market_identity(result)
     market = "fx" if "Forex" in market_name else ("futures" if "Futures" in market_name else "spot")
+    while len(report) > 3900:
+        split_at = report.rfind("\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await bot.send_message(chat_id=chat_id, text=report[:split_at])
+        report = report[split_at:].lstrip()
+    await bot.send_message(
+        chat_id=chat_id, text=report, reply_markup=_copy_keyboard(result)
+    )
+    # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
         if timeframe in _TIMEFRAME_SECONDS and item.plan:
@@ -410,15 +420,6 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
                 )
             except Exception:
                 log.exception("Could not persist reported setup %s %s", symbol, timeframe)
-    while len(report) > 3900:
-        split_at = report.rfind("\n", 0, 3900)
-        if split_at < 1000:
-            split_at = 3900
-        await bot.send_message(chat_id=chat_id, text=report[:split_at])
-        report = report[split_at:].lstrip()
-    await bot.send_message(
-        chat_id=chat_id, text=report, reply_markup=_copy_keyboard(result)
-    )
     try:
         chart = render_chart(result)
         if chart is not None:
@@ -711,7 +712,8 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
             for item in group:
                 status_ar = {
                     "WIN": "نجحت", "LOSS": "خسرت", "AMBIGUOUS": "غير محسومة (ترتيب الشمعة مجهول)",
-                    "NO_ENTRY": "لم يصل السعر للدخول", "NO_EXIT": "لم يصل لهدف أو وقف خلال فترة القياس",
+                    "NO_ENTRY": "لم يصل السعر للدخول",
+                    "NO_EXIT": "لم يصل لهدف أو وقف خلال فترة القياس",
                 }[item["outcome"]]
                 lines.append(f"• {item['symbol']}: {status_ar}")
         wins = sum(item["outcome"] == "WIN" for item in own)
