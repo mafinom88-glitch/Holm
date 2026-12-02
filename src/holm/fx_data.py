@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from datetime import UTC, datetime
 from math import isfinite
+from pathlib import Path
 
 import httpx
 
@@ -21,12 +23,16 @@ class TwelveDataClient:
     CACHE_TTL_SECONDS = 60.0
     RATE_LIMIT_COOLDOWN_SECONDS = 60.0
     DAILY_CREDIT_BUDGET = 700
+    DEFAULT_CREDIT_DB_PATH = "/data/holm.sqlite3"
 
-    def __init__(self, api_key: str, timeout: float = 12.0) -> None:
+    def __init__(
+        self, api_key: str, timeout: float = 12.0, db_path: str | Path | None = None
+    ) -> None:
         if not api_key.strip():
             raise ValueError("Twelve Data API key is required")
         self._api_key = api_key.strip()
         self._timeout = timeout
+        self._credit_db_path = Path(db_path or self.DEFAULT_CREDIT_DB_PATH)
         self._base_url = "https://api.twelvedata.com"
         self._request_lock = asyncio.Lock()
         self._next_request_at = 0.0
@@ -38,16 +44,59 @@ class TwelveDataClient:
         self._daily_request_count = 0
 
     def _reserve_daily_credit(self) -> None:
-        today = datetime.now(UTC).date()
-        if today != self._daily_request_date:
-            self._daily_request_date = today
+        """Atomically persist provider credit use so restarts cannot reset the daily cap."""
+        today = datetime.now(UTC).date().isoformat()
+        if self._daily_request_date.isoformat() != today:
+            self._daily_request_date = datetime.fromisoformat(today).date()
             self._daily_request_count = 0
         if self._daily_request_count >= self.DAILY_CREDIT_BUDGET:
             raise FXMarketDataError(
                 "Holm reached its conservative daily FX API credit budget; "
                 "scanning resumes after the UTC daily reset"
             )
-        self._daily_request_count += 1
+
+        self._credit_db_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with sqlite3.connect(self._credit_db_path, timeout=15) as connection:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS provider_daily_usage (
+                        provider TEXT NOT NULL,
+                        usage_date TEXT NOT NULL,
+                        request_count INTEGER NOT NULL CHECK(request_count >= 0),
+                        PRIMARY KEY(provider, usage_date)
+                    )
+                    """
+                )
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute(
+                    "SELECT request_count FROM provider_daily_usage "
+                    "WHERE provider = ? AND usage_date = ?",
+                    ("twelve_data", today),
+                ).fetchone()
+                used = int(row[0]) if row else 0
+                if used >= self.DAILY_CREDIT_BUDGET:
+                    raise FXMarketDataError(
+                        "Holm reached its conservative daily FX API credit budget; "
+                        "scanning resumes after the UTC daily reset"
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO provider_daily_usage(provider, usage_date, request_count)
+                    VALUES (?, ?, 1)
+                    ON CONFLICT(provider, usage_date)
+                    DO UPDATE SET request_count = request_count + 1
+                    """,
+                    ("twelve_data", today),
+                )
+                self._daily_request_count = used + 1
+        except FXMarketDataError:
+            raise
+        except sqlite3.Error as exc:
+            raise FXMarketDataError(
+                "Holm could not persist Twelve Data daily credit usage; "
+                "provider request blocked to avoid exceeding the daily budget"
+            ) from exc
 
     @staticmethod
     def provider_symbol(symbol: str) -> str:
