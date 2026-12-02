@@ -56,7 +56,9 @@ async def test_tradable_universe_discovers_active_spot_and_usdm_perpetuals(monke
 
     monkeypatch.setattr(client, "_get", fake_get)
     universe = await client.tradable_universe()
-    assert universe == [\n        ("futures", "ETHUSDT"), ("spot", "BTCEUR"), ("spot", "BTCUSDT")\n    ]
+    assert universe == [
+        ("futures", "ETHUSDT"), ("spot", "BTCEUR"), ("spot", "BTCUSDT")
+    ]
     assert calls == 2
     assert await client.tradable_universe() == universe
     assert calls == 2
