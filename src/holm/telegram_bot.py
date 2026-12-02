@@ -4,7 +4,7 @@ import logging
 import re
 import time
 
-from telegram import Update
+from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
@@ -347,6 +347,46 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
     )
     return "\n".join(report)
 
+def _copy_keyboard(result) -> InlineKeyboardMarkup | None:
+    """Build per-timeframe Telegram buttons that copy the asset and each available price."""
+    frames = getattr(result, "timeframe_analyses", {})
+    if not frames:
+        return None
+    asset_name, symbol, _market_name = _market_identity(result)
+    asset_text = f"{asset_name} ({symbol})"
+    rows = []
+    for timeframe in ("15m", "1h", "4h", "1d"):
+        item = frames.get(timeframe)
+        if item is None:
+            continue
+        label = {"15m": "15د", "1h": "1س", "4h": "4س", "1d": "يومي"}[timeframe]
+        plan = item.plan
+        entry = (
+            f"{plan['entry_low']:g} - {plan['entry_high']:g}"
+            if plan else "غير متاح"
+        )
+        stop = f"{plan['stop_loss']:g}" if plan else "غير متاح"
+        target = f"{plan['take_profit']:g}" if plan else "غير متاح"
+        rows.append([
+            InlineKeyboardButton(
+                f"{label} الأصل", copy_text=CopyTextButton(text=asset_text)
+            ),
+            InlineKeyboardButton(
+                f"{label} الدخول",
+                copy_text=CopyTextButton(text=f"{symbol} | {label} | {entry}"),
+            ),
+            InlineKeyboardButton(
+                f"{label} SL",
+                copy_text=CopyTextButton(text=f"{symbol} | {label} | SL {stop}"),
+            ),
+            InlineKeyboardButton(
+                f"{label} TP",
+                copy_text=CopyTextButton(text=f"{symbol} | {label} | TP {target}"),
+            ),
+        ])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
     category = "forex" if "FX" in result.symbol or "XAU" in result.symbol else "crypto"
@@ -361,7 +401,9 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
             split_at = 3900
         await bot.send_message(chat_id=chat_id, text=report[:split_at])
         report = report[split_at:].lstrip()
-    await bot.send_message(chat_id=chat_id, text=report)
+    await bot.send_message(
+        chat_id=chat_id, text=report, reply_markup=_copy_keyboard(result)
+    )
     try:
         chart = render_chart(result)
         if chart is not None:
