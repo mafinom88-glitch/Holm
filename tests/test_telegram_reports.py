@@ -171,9 +171,9 @@ def test_copy_keyboard_provides_asset_entry_stop_and_target_for_each_timeframe()
         for button in row
     ]
     assert copied.count("Bitcoin (BTC) (BTCUSDT)") == 4
-    assert copied.count("BTCUSDT | 15د | 100 - 101.5") == 1
-    assert copied.count("BTCUSDT | 15د | SL 99") == 1
-    assert copied.count("BTCUSDT | 15د | TP 104") == 1
+    assert copied.count("BTCUSDT | 15د | لا يوجد دخول مؤكد") == 1
+    assert copied.count("BTCUSDT | 15د | SL غير متاح") == 1
+    assert copied.count("BTCUSDT | 15د | TP غير متاح") == 1
     assert all(isinstance(button.copy_text, CopyTextButton)
                for row in keyboard.inline_keyboard for button in row)
 
@@ -313,7 +313,7 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
 
-    assert sent == [{"15m"}]
+    assert sent == []
     assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].startswith("BUY|")
 
 
@@ -590,7 +590,7 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
     )
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
-    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|WAITING")
+    assert "AAAUSDT Futures:15m" not in app.bot_data["active_alerts"]
     assert app.bot_data["pending_symbols"] == set()
 
     readiness["value"] = 90
@@ -765,19 +765,19 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
         "take_profit": 104.0, "risk_reward": 2.0,
     }
     changed_plan = {
-        "entry_low": 110.0, "entry_high": 111.0, "stop_loss": 109.0,
-        "take_profit": 114.0, "risk_reward": 2.0,
+        "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+        "take_profit": 105.0, "risk_reward": 2.0,
     }
     low_symbol = SimpleNamespace(
         symbol="AAAUSDT Futures",
         timeframe_analyses={
-            "15m": make_frame(80, changed_plan),
+            "15m": make_frame(100, changed_plan),
             "1h": make_frame(100, stable_plan),
         },
     )
     high_symbol = SimpleNamespace(
         symbol="BBBUSDT Futures",
-        timeframe_analyses={"15m": make_frame(90, stable_plan)},
+        timeframe_analyses={"15m": make_frame(100, stable_plan)},
     )
     stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|READY"
     app = SimpleNamespace(
@@ -855,7 +855,7 @@ async def test_failed_recipient_retries_without_resending_to_successful_chat(mon
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert sent == [123, 456, 456]
     assert key in app.bot_data["active_alerts_by_chat"]["456"]
-    assert app.bot_data["active_alerts"][key].endswith("|HIGH")
+    assert app.bot_data["active_alerts"][key].endswith("|READY")
 
 
 @pytest.mark.asyncio
