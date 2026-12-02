@@ -183,9 +183,17 @@ async def test_crypto_scanner_prioritizes_core_spot_and_futures_markets(monkeypa
     )
 
     assert len(results) == 2
-    assert scanned == [("spot", "BTCUSDT"), ("futures", "BTCUSDT")]
-    assert cursor == 2
+    assert scanned == [("spot", "BTCUSDT"), ("spot", "ZZZUSDT")]
+    assert cursor == 1
     assert returned_universe == universe
+
+    scanned.clear()
+    results, cursor, _ = await scanner.scan_market_universe_batch(
+        FakeClient(), Settings(), cursor=cursor, batch_size=2
+    )
+    assert len(results) == 2
+    assert scanned == [("futures", "BTCUSDT"), ("futures", "ZZZUSDT")]
+    assert cursor == 2
 
 
 @pytest.mark.asyncio
