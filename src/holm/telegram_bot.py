@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -84,7 +85,7 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     if len(candles) < 2:
         return "انتظار: لا توجد شموع كافية لتأكيد جاهزية الدخول."
     seconds = _TIMEFRAME_SECONDS[timeframe]
-    current_ms = int(__import__("time").time() * 1000) if now_ms is None else now_ms
+    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
     entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
     latest = candles[-1]
     closed = next(
