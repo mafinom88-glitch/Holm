@@ -812,7 +812,7 @@ async def _send_once_per_recipient(
         }
     for chat_id in sorted(settings.allowed_chat_ids):
         chat_key = str(chat_id)
-        sent = per_chat.setdefault(chat_key, [])
+        sent = per_chat.setdefault(chat_key, sorted(legacy_sent))
         if event_key in sent:
             continue
         await app.bot.send_message(chat_id=chat_id, text=message)
