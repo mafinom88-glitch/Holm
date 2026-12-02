@@ -10,6 +10,8 @@ from math import isfinite
 from statistics import mean
 from typing import Callable
 
+from holm.analysis import analyze_candles
+
 Candle = dict[str, int | float]
 SignalRule = Callable[[list[Candle]], int]
 
@@ -117,23 +119,15 @@ def _mean_reversion(h: list[Candle]) -> int:
 
 
 def _holm_baseline(h: list[Candle]) -> int:
-    """Conservative standalone proxy of the production directional mean/breakout/volume score."""
-    direction = _mean_alignment(h)
-    if direction == 0:
+    """Use the actual production candle analyzer at this historical decision point."""
+    result = analyze_candles("RESEARCH", h, min_score=75)
+    if result.status != "ALERT_CANDIDATE":
         return 0
-    score = 20
-    if _breakout(h) == direction:
-        score += 20
-    baseline = mean(float(c["volume"]) for c in h[-21:-1])
-    if baseline > 0 and float(h[-1]["volume"]) > 1.5 * baseline:
-        score += 15
-    # The research baseline intentionally excludes future-confirmed pivots and
-    # unverified OB/FVG interpretations; these are separate candidates.
-    return direction if score >= 40 else 0
+    return 1 if result.direction == "BUY" else -1 if result.direction == "SELL" else 0
 
 
 STRATEGIES: dict[str, SignalRule] = {
-    "holm_baseline_proxy": _holm_baseline,
+    "holm_baseline": _holm_baseline,
     "trend_following": _trend_following,
     "breakout": _breakout,
     "breakout_volume": _volume_breakout,
