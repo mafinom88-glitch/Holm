@@ -17,6 +17,7 @@ class Analysis:
     chart_data: list[dict] = field(default_factory=list, repr=False)
     plan: dict | None = None
     timeframe_analyses: dict[str, Analysis] = field(default_factory=dict, repr=False)
+    live_price: float | None = None
 
 
 def _swing_points(
