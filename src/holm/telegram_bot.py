@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -429,6 +430,28 @@ async def _send_result(
     record_timeframes: set[str] | None = None,
 ) -> None:
     report = _render(result, news_items)
+    # Telegram has no idempotency key. Checkpoint each acknowledged message so
+    # retries resume at the next part; an accepted message with a lost ACK can
+    # still be duplicated (the unavoidable at-least-once ambiguity).
+    checkpoint_enabled = record_timeframes is not None
+    progress_key = f"{chat_id}:{hashlib.sha256(report.encode('utf-8')).hexdigest()}"
+    progress = get_state("alert_delivery_progress", {}) if checkpoint_enabled else {}
+    next_part = int(progress.get(progress_key, 0)) if isinstance(progress, dict) else 0
+    part_index = 0
+
+    async def send_message(**kwargs):
+        nonlocal part_index, next_part, progress
+        current = part_index
+        part_index += 1
+        if checkpoint_enabled and current < next_part:
+            return
+        await send_message(**kwargs)
+        if checkpoint_enabled:
+            if not isinstance(progress, dict):
+                progress = {}
+            progress[progress_key] = current + 1
+            next_part = current + 1
+            set_state("alert_delivery_progress", progress)
     frames = getattr(result, "timeframe_analyses", {}) or {}
     _, symbol, _ = _market_identity(result)
     market = "futures"
@@ -465,7 +488,7 @@ async def _send_result(
         first_position = all_heading_positions[0][0]
         header = report[:first_position].strip()
         if header:
-            await bot.send_message(chat_id=chat_id, text=header)
+            await send_message(chat_id=chat_id, text=header)
 
         footer_markers = (
             "أخبار موثقة خلال آخر 60 دقيقة",
@@ -495,9 +518,9 @@ async def _send_result(
                 split_at = section.rfind("\n", 0, 3900)
                 if split_at < 1000:
                     split_at = 3900
-                await bot.send_message(chat_id=chat_id, text=section[:split_at])
+                await send_message(chat_id=chat_id, text=section[:split_at])
                 section = section[split_at:].lstrip()
-            await bot.send_message(
+            await send_message(
                 chat_id=chat_id, text=section, reply_markup=keyboard
             )
 
@@ -507,17 +530,21 @@ async def _send_result(
                 split_at = footer.rfind("\n", 0, 3900)
                 if split_at < 1000:
                     split_at = 3900
-                await bot.send_message(chat_id=chat_id, text=footer[:split_at])
+                await send_message(chat_id=chat_id, text=footer[:split_at])
                 footer = footer[split_at:].lstrip()
-            await bot.send_message(chat_id=chat_id, text=footer)
+            await send_message(chat_id=chat_id, text=footer)
     else:
         while len(report) > 3900:
             split_at = report.rfind("\n", 0, 3900)
             if split_at < 1000:
                 split_at = 3900
-            await bot.send_message(chat_id=chat_id, text=report[:split_at])
+            await send_message(chat_id=chat_id, text=report[:split_at])
             report = report[split_at:].lstrip()
-        await bot.send_message(chat_id=chat_id, text=report)
+        await send_message(chat_id=chat_id, text=report)
+    # Remove the checkpoint only after every text part has been acknowledged.
+    if checkpoint_enabled:
+        progress.pop(progress_key, None)
+        set_state("alert_delivery_progress", progress)
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
