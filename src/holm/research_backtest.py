@@ -118,6 +118,105 @@ def _mean_reversion(h: list[Candle]) -> int:
     return -1 if z >= 2 else 1 if z <= -2 else 0
 
 
+def _liquidity_sweep_reclaim(h: list[Candle]) -> int:
+    """Standalone sweep/reclaim rule using only the last closed candle."""
+    prior_low = min(float(c["low"]) for c in h[-11:-1])
+    prior_high = max(float(c["high"]) for c in h[-11:-1])
+    last = h[-1]
+    swept_low = float(last["low"]) < prior_low and float(last["close"]) > prior_low
+    swept_high = float(last["high"]) > prior_high and float(last["close"]) < prior_high
+    if swept_low == swept_high:
+        return 0
+    return 1 if swept_low else -1
+
+
+def _displacement_fvg(h: list[Candle]) -> int:
+    """Three-candle FVG with a displacement-sized middle body."""
+    if len(h) < 24:
+        return 0
+    first, impulse, third = h[-3:]
+    prior_bodies = [
+        abs(float(c["close"]) - float(c["open"])) for c in h[-23:-3]
+    ]
+    baseline = mean(prior_bodies)
+    body = abs(float(impulse["close"]) - float(impulse["open"]))
+    if baseline <= 0 or body < baseline * 1.5:
+        return 0
+    bullish = (
+        float(impulse["close"]) > float(impulse["open"])
+        and float(first["high"]) < float(third["low"])
+    )
+    bearish = (
+        float(impulse["close"]) < float(impulse["open"])
+        and float(first["low"]) > float(third["high"])
+    )
+    return 1 if bullish else -1 if bearish else 0
+
+
+def _vwap_reclaim(h: list[Candle]) -> int:
+    """Rolling 24-bar OHLCV VWAP cross; a candle-volume approximation."""
+    if len(h) < 25:
+        return 0
+
+    def vwap(window: list[Candle]) -> float | None:
+        total_volume = sum(float(c["volume"]) for c in window)
+        if total_volume <= 0:
+            return None
+        weighted = sum(
+            ((float(c["high"]) + float(c["low"]) + float(c["close"])) / 3)
+            * float(c["volume"]) for c in window
+        )
+        return weighted / total_volume
+
+    previous_vwap = vwap(h[-25:-1])
+    current_vwap = vwap(h[-24:])
+    if previous_vwap is None or current_vwap is None:
+        return 0
+    previous_close = float(h[-2]["close"])
+    close = float(h[-1]["close"])
+    if previous_close <= previous_vwap and close > current_vwap:
+        return 1
+    if previous_close >= previous_vwap and close < current_vwap:
+        return -1
+    return 0
+
+
+def _volume_profile_approx(h: list[Candle]) -> int:
+    """OHLCV typical-price histogram; explicitly not trade-level Volume Profile."""
+    window = h[-50:]
+    low = min(float(c["low"]) for c in window)
+    high = max(float(c["high"]) for c in window)
+    if high <= low:
+        return 0
+    bins = [0.0] * 24
+    width = (high - low) / len(bins)
+    for candle in window:
+        typical = (
+            float(candle["high"]) + float(candle["low"]) + float(candle["close"])
+        ) / 3
+        index = min(len(bins) - 1, int((typical - low) / width))
+        bins[index] += float(candle["volume"])
+    total = sum(bins)
+    if total <= 0:
+        return 0
+    poc = max(range(len(bins)), key=bins.__getitem__)
+    left = right = poc
+    included = bins[poc]
+    while included < total * 0.70 and (left > 0 or right < len(bins) - 1):
+        left_volume = bins[left - 1] if left > 0 else -1
+        right_volume = bins[right + 1] if right < len(bins) - 1 else -1
+        if right_volume > left_volume:
+            right += 1
+            included += bins[right]
+        else:
+            left -= 1
+            included += bins[left]
+    value_low = low + left * width
+    value_high = low + (right + 1) * width
+    close = float(h[-1]["close"])
+    return 1 if close > value_high else -1 if close < value_low else 0
+
+
 def _holm_baseline(h: list[Candle]) -> int:
     """Use the actual production candle analyzer at this historical decision point."""
     result = analyze_candles("RESEARCH", h, min_score=75)
@@ -132,6 +231,10 @@ STRATEGIES: dict[str, SignalRule] = {
     "breakout": _breakout,
     "breakout_volume": _volume_breakout,
     "mean_reversion_range": _mean_reversion,
+    "liquidity_sweep_reclaim": _liquidity_sweep_reclaim,
+    "displacement_fvg": _displacement_fvg,
+    "vwap_reclaim_ohlcv": _vwap_reclaim,
+    "volume_profile_ohlcv_approx": _volume_profile_approx,
 }
 
 
