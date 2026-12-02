@@ -425,14 +425,25 @@ async def _send_result(
         timeframe: f"━━ {_TIMEFRAME_AR[timeframe]} ━━"
         for timeframe in timeframe_order
     }
-    heading_positions = [
+    all_heading_positions = [
         (report.find(heading), timeframe)
         for timeframe, heading in headings.items()
         if report.find(heading) >= 0
     ]
-    if heading_positions:
-        heading_positions.sort()
-        first_position = heading_positions[0][0]
+    if all_heading_positions:
+        all_heading_positions.sort()
+        # Proactive notifications must contain only the timeframe(s) whose
+        # setup fingerprint changed. Manual /analyze reports remain complete.
+        heading_positions = (
+            all_heading_positions
+            if record_timeframes is None
+            else [
+                (position, timeframe)
+                for position, timeframe in all_heading_positions
+                if timeframe in record_timeframes
+            ]
+        )
+        first_position = all_heading_positions[0][0]
         header = report[:first_position].strip()
         if header:
             await bot.send_message(chat_id=chat_id, text=header)
@@ -449,11 +460,14 @@ async def _send_result(
         ]
         footer_start = min(footer_positions) if footer_positions else len(report)
 
-        for index, (position, timeframe) in enumerate(heading_positions):
-            next_heading = (
-                heading_positions[index + 1][0]
-                if index + 1 < len(heading_positions)
-                else len(report)
+        for position, timeframe in heading_positions:
+            next_heading = next(
+                (
+                    heading_position
+                    for heading_position, _ in all_heading_positions
+                    if heading_position > position
+                ),
+                len(report),
             )
             end = min(next_heading, footer_start)
             section = report[position:end].strip()

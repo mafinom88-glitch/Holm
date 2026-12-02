@@ -350,3 +350,54 @@ def test_news_attached_to_report_is_rechecked_for_one_hour_freshness():
     result = SimpleNamespace(symbol="BTCUSDT Futures")
 
     assert [item.title for item in _news_for_result(app, result)] == ["fresh"]
+
+
+
+@pytest.mark.asyncio
+async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypatch):
+    sent = []
+    recorded = []
+
+    class FakeBot:
+        async def send_message(self, **kwargs):
+            sent.append(kwargs)
+
+    frame = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+        },
+    )
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses={"15m": frame, "1h": frame},
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_render",
+        lambda result, news: (
+            "تحليل Holm متعدد الأطر — BTCUSDT\\n"
+            "━━ 15 دقيقة ━━\\nOLD_15M_SECTION\\n"
+            "━━ ساعة ━━\\nCHANGED_1H_SECTION\\n"
+            "الأخبار خلال آخر 60 دقيقة: لا توجد\\n"
+            "Holm للقراءة والتحليل فقط"
+        ),
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+    monkeypatch.setattr(
+        telegram_bot, "record_report",
+        lambda **kwargs: recorded.append(kwargs["timeframe"]),
+    )
+
+    await telegram_bot._send_result(
+        FakeBot(), 123, result, record_timeframes={"1h"}
+    )
+
+    message_text = "\\n".join(item["text"] for item in sent)
+    keyboard_messages = [item for item in sent if item.get("reply_markup")]
+    assert "CHANGED_1H_SECTION" in message_text
+    assert "OLD_15M_SECTION" not in message_text
+    assert len(keyboard_messages) == 1
+    assert len(keyboard_messages[0]["reply_markup"].inline_keyboard) == 1
+    assert recorded == ["1h"]
