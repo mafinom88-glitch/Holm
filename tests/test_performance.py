@@ -62,3 +62,16 @@ def test_reports_are_due_once_and_completed_records_are_not_returned(tmp_path):
     assert len(due_reports(86_400_000, db_path=db)) == 1
     finish_report(1, "WIN", "target", 86_400_000, db_path=db)
     assert due_reports(172_800_000, db_path=db) == []
+
+
+def test_evaluate_setup_includes_bar_when_report_sent_at_bar_boundary():
+    candles = [
+        {"timestamp": 0, "open": 102, "high": 103, "low": 100, "close": 101},
+        {"timestamp": 900_000, "open": 101, "high": 106, "low": 100, "close": 105},
+    ]
+    report = _report(sent_at_ms=0)
+    assert evaluate_setup(candles, report, 1_800_000)[0] == "WIN"
+
+
+def test_evaluate_setup_waits_when_no_full_candle_has_closed():
+    assert evaluate_setup([], _report(), 86_400_000)[0] == "PENDING"
