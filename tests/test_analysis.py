@@ -1,4 +1,4 @@
-from holm.analysis import analyze_candles
+from holm.analysis import _order_block_candidate, analyze_candles
 
 
 def candles(count=80, trend=1.0):
@@ -40,3 +40,64 @@ def test_invalid_ohlc_is_rejected():
     result = analyze_candles("BTCUSDT", rows)
     assert result.quality == "INVALID_DATA"
     assert result.status == "NO_SIGNAL"
+
+
+def test_directional_unfilled_fvg_contributes_quality_evidence():
+    rows = candles()
+    rows[70]["high"] = rows[70]["close"] + 0.05
+    rows[71]["open"] = rows[70]["close"]
+    rows[71]["close"] = rows[71]["open"] + 1.0
+    rows[71]["high"] = rows[71]["close"] + 0.1
+    rows[71]["low"] = rows[71]["open"] - 0.1
+    rows[72]["low"] = rows[71]["close"] + 0.2
+    rows[72]["high"] = rows[72]["low"] + 0.2
+    rows[72]["open"] = rows[72]["low"] + 0.05
+    rows[72]["close"] = rows[72]["low"] + 0.15
+    result = analyze_candles("BTCUSDT", rows)
+    assert any("Unfilled bullish FVG" in note for note in result.evidence)
+
+
+def test_fvg_filled_to_its_far_edge_does_not_contribute():
+    rows = candles()
+    rows[70]["high"] = rows[70]["close"] + 0.05
+    rows[71]["open"] = rows[70]["close"]
+    rows[71]["close"] = rows[71]["open"] + 1.0
+    rows[71]["high"] = rows[71]["close"] + 0.1
+    rows[71]["low"] = rows[71]["open"] - 0.1
+    rows[72]["low"] = rows[71]["close"] + 0.2
+    rows[72]["high"] = rows[72]["low"] + 0.2
+    rows[72]["open"] = rows[72]["low"] + 0.05
+    rows[72]["close"] = rows[72]["low"] + 0.15
+    rows[-1]["low"] = rows[70]["high"] - 0.01
+    result = analyze_candles("BTCUSDT", rows)
+    assert not any("Unfilled bullish FVG" in note for note in result.evidence)
+
+
+def test_order_block_candidate_requires_strong_displacement():
+    rows = candles()
+    rows[-2]["open"] = rows[-2]["close"] + 0.1
+    rows[-2]["high"] = rows[-2]["open"] + 0.1
+    rows[-2]["low"] = rows[-2]["close"] - 0.1
+    previous_high = max(row["high"] for row in rows[-21:-1])
+    rows[-1]["open"] = previous_high - 0.5
+    rows[-1]["close"] = previous_high + 0.5
+    rows[-1]["high"] = previous_high + 0.6
+    rows[-1]["low"] = previous_high - 0.6
+    result = analyze_candles("BTCUSDT", rows)
+    assert any("Candidate bullish OB" in note for note in result.evidence)
+
+
+
+def test_order_block_evidence_must_match_analysis_direction():
+    rows = candles()
+    rows[-2]["open"] = rows[-2]["close"] + 0.1
+    rows[-2]["high"] = rows[-2]["open"] + 0.1
+    rows[-2]["low"] = rows[-2]["close"] - 0.1
+    previous_high = max(row["high"] for row in rows[-21:-1])
+    rows[-1]["open"] = previous_high - 0.5
+    rows[-1]["close"] = previous_high + 0.5
+    rows[-1]["high"] = previous_high + 0.6
+    rows[-1]["low"] = previous_high - 0.6
+    assert _order_block_candidate(rows, "BUY") is not None
+    assert _order_block_candidate(rows, "SELL") is None
+    assert _order_block_candidate(rows, "NEUTRAL") is None

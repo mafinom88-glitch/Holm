@@ -55,7 +55,42 @@ def _fvg_evidence(candles: list[dict]) -> list[str]:
     return notes[-2:]
 
 
-def _order_block_candidate(candles: list[dict]) -> str | None:
+def _directional_unfilled_fvg(candles: list[dict], direction: str) -> str | None:
+    """Return a directional, unfilled FVG only when its middle candle displaced price."""
+    bodies = [abs(float(c["close"]) - float(c["open"])) for c in candles]
+    start = max(1, len(candles) - 40)
+    for index in range(start, len(candles) - 2):
+        first, impulse, third = candles[index:index + 3]
+        baseline = mean(bodies[max(0, index - 20):index])
+        impulse_body = bodies[index + 1]
+        if baseline <= 0 or impulse_body < baseline * 1.5:
+            continue
+        if direction == "BUY":
+            if float(impulse["close"]) <= float(impulse["open"]):
+                continue
+            lower, upper = float(first["high"]), float(third["low"])
+            if lower >= upper:
+                continue
+            fully_mitigated = any(
+                float(item["low"]) <= lower for item in candles[index + 3:]
+            )
+            if not fully_mitigated:
+                return f"Unfilled bullish FVG {lower:g}-{upper:g} follows bullish displacement"
+        elif direction == "SELL":
+            if float(impulse["close"]) >= float(impulse["open"]):
+                continue
+            lower, upper = float(third["high"]), float(first["low"])
+            if lower >= upper:
+                continue
+            fully_mitigated = any(
+                float(item["high"]) >= upper for item in candles[index + 3:]
+            )
+            if not fully_mitigated:
+                return f"Unfilled bearish FVG {lower:g}-{upper:g} follows bearish displacement"
+    return None
+
+
+def _order_block_candidate(candles: list[dict], direction: str) -> str | None:
     if len(candles) < 25:
         return None
     bodies = [abs(c["close"] - c["open"]) for c in candles]
@@ -67,14 +102,14 @@ def _order_block_candidate(candles: list[dict]) -> str | None:
         return None
     prior_high = max(c["high"] for c in candles[-21:-1])
     prior_low = min(c["low"] for c in candles[-21:-1])
-    if last["close"] > last["open"] and last["close"] > prior_high:
+    if direction == "BUY" and last["close"] > last["open"] and last["close"] > prior_high:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] < candle["open"]:
                 return (
                     f"Candidate bullish OB at {candle['low']:g}-{candle['high']:g} "
                     "before bullish displacement"
                 )
-    if last["close"] < last["open"] and last["close"] < prior_low:
+    if direction == "SELL" and last["close"] < last["open"] and last["close"] < prior_low:
         for candle in reversed(candles[-21:-1]):
             if candle["close"] > candle["open"]:
                 return (
@@ -158,9 +193,14 @@ def analyze_candles(
         if direction == "SELL":
             score += 10
     evidence.extend(_fvg_evidence(candles))
-    ob = _order_block_candidate(candles)
+    directional_fvg = _directional_unfilled_fvg(candles, direction)
+    if directional_fvg:
+        evidence.append(directional_fvg)
+        score += 10
+    ob = _order_block_candidate(candles, direction)
     if ob:
         evidence.append(ob)
+        score += 5
     score = min(score, 100)
     status = "ALERT_CANDIDATE" if direction != "NEUTRAL" and score >= min_score else "NO_SIGNAL"
     quality = "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW"
