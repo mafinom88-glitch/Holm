@@ -100,6 +100,11 @@ class BinancePublicClient:
     async def spot_ticker(self, symbol: str) -> dict:
         return await self._get(self._spot, "/api/v3/ticker/price", {"symbol": symbol.upper()})
 
+    async def futures_ticker(self, symbol: str) -> dict:
+        return await self._get(
+            self._futures, "/fapi/v1/ticker/price", {"symbol": symbol.upper()}
+        )
+
     async def tradable_universe(self, force_refresh: bool = False) -> list[tuple[str, str]]:
         """Return active crypto spot pairs and USD-M perpetuals, excluding fiat-only pairs."""
         now = time.monotonic()
