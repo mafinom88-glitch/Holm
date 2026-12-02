@@ -817,6 +817,27 @@ async def _post_init(app: Application) -> None:
         )
 
 
+def _futures_only_persisted_state(
+    markets: list[Any] | None, alerts: dict[str, Any] | None,
+) -> tuple[set[tuple[str, str]] | None, dict[str, Any]]:
+    """Discard legacy Spot entries when restoring the Futures-only scanner."""
+    futures_markets = None
+    if markets is not None:
+        futures_markets = {
+            (str(item[0]), str(item[1]))
+            for item in markets
+            if isinstance(item, (list, tuple))
+            and len(item) == 2
+            and str(item[0]).lower() == "futures"
+        }
+    futures_alerts = {
+        str(key): value
+        for key, value in (alerts or {}).items()
+        if " Futures:" in str(key) and " Spot:" not in str(key)
+    }
+    return futures_markets, futures_alerts
+
+
 def build_application(settings: Settings) -> Application:
     # HTTPX request URLs for Telegram include the bot token; never log them at INFO.
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -831,13 +852,24 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["news_client"] = (
         FinnhubNewsClient(settings.news_api_key) if settings.news_api_key else None
     )
-    app.bot_data["active_alerts"] = get_state("active_alerts", {})
+    saved_markets = get_state("known_market_symbols")
+    saved_alerts = get_state("active_alerts", {})
+    futures_markets, futures_alerts = _futures_only_persisted_state(
+        saved_markets, saved_alerts,
+    )
+    app.bot_data["active_alerts"] = futures_alerts
     app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0
-    saved_markets = get_state("known_market_symbols")
-    app.bot_data["known_market_symbols"] = (
-        {tuple(item) for item in saved_markets} if saved_markets is not None else None
-    )
+    app.bot_data["known_market_symbols"] = futures_markets
+    # Persist the migration immediately so old Spot fingerprints cannot leak
+    # back into the Futures-only scanner after a later restart.
+    if saved_markets is not None and futures_markets != {
+        tuple(item) for item in saved_markets
+        if isinstance(item, (list, tuple)) and len(item) == 2
+    }:
+        set_state("known_market_symbols", [list(item) for item in sorted(futures_markets)])
+    if futures_alerts != (saved_alerts or {}):
+        set_state("active_alerts", futures_alerts)
     app.bot_data["known_listing_urls"] = set(get_state("known_listing_urls", []))
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set(get_state("news_sent_ids", []))
