@@ -9,6 +9,9 @@ from urllib.parse import urljoin
 import httpx
 
 
+log = __import__("logging").getLogger(__name__)
+
+
 class MarketDataError(RuntimeError):
     pass
 
@@ -123,7 +126,7 @@ class BinancePublicClient:
                 ):
                     universe.append(("spot", str(item["symbol"]).upper()))
         else:
-            raise MarketDataError(f"Unable to refresh Binance Spot universe: {spot_info}")
+            log.warning("Unable to refresh Binance Spot universe: %s", spot_info)
 
         if not isinstance(futures_info, Exception):
             for item in futures_info.get("symbols", []):
@@ -135,7 +138,10 @@ class BinancePublicClient:
                 ):
                     universe.append(("futures", str(item["symbol"]).upper()))
         else:
-            raise MarketDataError(f"Unable to refresh Binance USD-M universe: {futures_info}")
+            log.warning("Unable to refresh Binance USD-M universe: %s", futures_info)
+
+        if not universe:
+            raise MarketDataError("Unable to refresh either Binance Spot or USD-M universe")
 
         # Stable ordering makes round-robin batches deterministic across restarts.
         universe = sorted(set(universe), key=lambda item: (item[0], item[1]))
