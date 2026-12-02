@@ -1014,6 +1014,27 @@ def _futures_only_persisted_state(
     return futures_markets, futures_alerts
 
 
+def _restore_active_alerts_by_chat(
+    saved_by_chat: Any, legacy_alerts: dict[str, Any],
+    allowed_chat_ids: set[int] | list[int],
+) -> dict[str, dict[str, Any]]:
+    """Restore only allowlisted recipients and give new recipients an empty state."""
+    if not isinstance(saved_by_chat, dict):
+        return {
+            str(chat_id): dict(legacy_alerts)
+            for chat_id in allowed_chat_ids
+        }
+    active_by_chat: dict[str, dict[str, Any]] = {}
+    for chat_id in allowed_chat_ids:
+        chat_key = str(chat_id)
+        chat_alerts = saved_by_chat.get(chat_key, {})
+        if not isinstance(chat_alerts, dict):
+            chat_alerts = {}
+        _, filtered = _futures_only_persisted_state(None, chat_alerts)
+        active_by_chat[chat_key] = filtered
+    return active_by_chat
+
+
 def build_application(settings: Settings) -> Application:
     # HTTPX request URLs for Telegram include the bot token; never log them at INFO.
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -1034,19 +1055,10 @@ def build_application(settings: Settings) -> Application:
     futures_markets, futures_alerts = _futures_only_persisted_state(
         saved_markets, saved_alerts,
     )
-    if isinstance(saved_by_chat, dict):
-        active_by_chat = {}
-        for chat_id, chat_alerts in saved_by_chat.items():
-            if isinstance(chat_alerts, dict):
-                _, filtered = _futures_only_persisted_state(None, chat_alerts)
-                active_by_chat[str(chat_id)] = filtered
-    else:
-        # The legacy shared map was only persisted after every allowlisted chat
-        # succeeded, so it is safe to seed each current recipient during migration.
-        active_by_chat = {
-            str(chat_id): dict(futures_alerts)
-            for chat_id in settings.allowed_chat_ids
-        }
+    active_by_chat = _restore_active_alerts_by_chat(
+        saved_by_chat, futures_alerts, settings.allowed_chat_ids,
+    )
+    if active_by_chat != saved_by_chat:
         set_state("active_alerts_by_chat", active_by_chat)
     app.bot_data["active_alerts"] = futures_alerts  # legacy compatibility
     app.bot_data["active_alerts_by_chat"] = active_by_chat
