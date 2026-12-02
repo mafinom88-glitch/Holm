@@ -38,8 +38,8 @@ def test_normalize_values_sets_utc_and_no_fake_volume():
 
 
 @pytest.mark.asyncio
-async def test_identical_concurrent_requests_share_cached_result(monkeypatch):
-    client = TwelveDataClient("test-key")
+async def test_identical_concurrent_requests_share_cached_result(monkeypatch, tmp_path):
+    client = TwelveDataClient("test-key", db_path=tmp_path / "credits.sqlite3")
     calls = 0
     candles = [{"timestamp": 1, "open": 1.0, "high": 2.0, "low": 1.0, "close": 2.0}]
 
@@ -61,8 +61,8 @@ async def test_identical_concurrent_requests_share_cached_result(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_response_enters_cooldown(monkeypatch):
-    client = TwelveDataClient("test-key")
+async def test_rate_limit_response_enters_cooldown(monkeypatch, tmp_path):
+    client = TwelveDataClient("test-key", db_path=tmp_path / "credits.sqlite3")
     calls = 0
 
     async def rate_limited_fetch(params):
@@ -93,8 +93,8 @@ def test_future_daily_candles_are_excluded_without_losing_last_valid_bar():
 
 
 @pytest.mark.asyncio
-async def test_forex_catalog_discovers_supported_pairs_and_caches(monkeypatch):
-    client = TwelveDataClient("test-key")
+async def test_forex_catalog_discovers_supported_pairs_and_caches(monkeypatch, tmp_path):
+    client = TwelveDataClient("test-key", db_path=tmp_path / "credits.sqlite3")
     calls = 0
 
     class FakeResponse:
@@ -132,8 +132,8 @@ async def test_forex_catalog_discovers_supported_pairs_and_caches(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_daily_credit_budget_stops_new_provider_requests(monkeypatch):
-    client = TwelveDataClient("test-key")
+async def test_daily_credit_budget_stops_new_provider_requests(monkeypatch, tmp_path):
+    client = TwelveDataClient("test-key", db_path=tmp_path / "credits.sqlite3")
     client._daily_request_count = client.DAILY_CREDIT_BUDGET
     calls = 0
 
@@ -149,8 +149,8 @@ async def test_daily_credit_budget_stops_new_provider_requests(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_price_fetches_and_caches_live_provider_quote(monkeypatch):
-    client = TwelveDataClient("test-key")
+async def test_price_fetches_and_caches_live_provider_quote(monkeypatch, tmp_path):
+    client = TwelveDataClient("test-key", db_path=tmp_path / "credits.sqlite3")
     calls = 0
 
     class FakeResponse:
@@ -184,3 +184,18 @@ async def test_price_fetches_and_caches_live_provider_quote(monkeypatch):
 
     assert first == second == 1.08321
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_daily_credit_budget_persists_across_client_restarts(tmp_path):
+    database = tmp_path / "holm.sqlite3"
+    first = TwelveDataClient("test-key", db_path=database)
+    first.DAILY_CREDIT_BUDGET = 2
+
+    first._reserve_daily_credit()
+    first._reserve_daily_credit()
+
+    restarted = TwelveDataClient("test-key", db_path=database)
+    restarted.DAILY_CREDIT_BUDGET = 2
+    with pytest.raises(FXMarketDataError, match="daily FX API credit budget"):
+        restarted._reserve_daily_credit()
