@@ -147,6 +147,8 @@ def run_backtest(
     """Run a chronological test; a signal at i can only enter at i+1 open."""
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy: {strategy}")
+    if funding_rates is None:
+        raise ValueError("funding history must be supplied explicitly; missing is not zero")
     if config.fee_bps_per_side < 0 or config.slippage_bps_per_side < 0:
         raise ValueError("fees and slippage cannot be negative")
     if config.stop_atr <= 0 or config.reward_risk <= 0 or config.max_holding_bars < 1:
