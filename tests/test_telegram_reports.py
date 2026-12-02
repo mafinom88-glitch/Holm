@@ -715,3 +715,63 @@ async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monke
         "MIDUSDT Futures",
         "LOWUSDT Futures",
     ]
+
+
+@pytest.mark.asyncio
+async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+    sent_symbols = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent_symbols.append(result.symbol)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(
+        telegram_bot, "_entry_readiness_score",
+        lambda frame, timeframe: frame.readiness,
+    )
+
+    def make_frame(readiness, plan):
+        return SimpleNamespace(
+            status="ALERT_CANDIDATE", plan=plan, direction="BUY",
+            score=90, quality="HIGH", readiness=readiness,
+        )
+
+    stable_plan = {
+        "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+        "take_profit": 104.0, "risk_reward": 2.0,
+    }
+    changed_plan = {
+        "entry_low": 110.0, "entry_high": 111.0, "stop_loss": 109.0,
+        "take_profit": 114.0, "risk_reward": 2.0,
+    }
+    low_symbol = SimpleNamespace(
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={
+            "15m": make_frame(80, changed_plan),
+            "1h": make_frame(100, stable_plan),
+        },
+    )
+    high_symbol = SimpleNamespace(
+        symbol="BBBUSDT Futures",
+        timeframe_analyses={"15m": make_frame(90, stable_plan)},
+    )
+    stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|2.0|READY"
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {
+                "AAAUSDT Futures:1h": stable_fingerprint,
+            },
+        },
+    )
+
+    await telegram_bot._send_changed_opportunities(
+        app, [low_symbol, high_symbol], "active_alerts"
+    )
+
+    # AAA's 100-readiness 1h setup is unchanged and must not inflate the
+    # priority of its newly changed 80-readiness 15m alert.
+    assert sent_symbols == ["BBBUSDT Futures", "AAAUSDT Futures"]
