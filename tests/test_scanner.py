@@ -152,3 +152,47 @@ def test_closed_candles_excludes_open_and_future_bars():
 
     candles = [{'timestamp': 0}, {'timestamp': 900000}, {'timestamp': 1800000}]
     assert _closed_candles(candles, 900, now_ms=1800000) == candles[:2]
+
+
+@pytest.mark.asyncio
+async def test_major_crypto_assets_are_prioritized_before_long_tail(monkeypatch):
+    import holm.scanner as scanner
+
+    class Client:
+        async def tradable_universe(self):
+            # Deliberately alphabetic/unranked provider order.
+            return [
+                ("futures", "AAAUSDT"),
+                ("futures", "BTCUSDT"),
+                ("futures", "ETHUSDT"),
+                ("futures", "BBBUSDT"),
+                ("futures", "SOLUSDT"),
+                ("futures", "CCCUSDT"),
+                ("futures", "BNBUSDT"),
+            ]
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        scanned.append(symbol)
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
+    results, cursor, universe = await scanner.scan_market_universe_batch(
+        Client(), Settings(), 0, 4
+    )
+
+    assert len(results) == 4
+    assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
+    assert set(scanned[2:]).issubset({"AAAUSDT", "BBBUSDT", "CCCUSDT"})
+    assert cursor > 0
+
+
+def test_major_crypto_priority_is_curated_and_futures_only():
+    from holm.scanner import MAJOR_CRYPTO_PRIORITY
+
+    assert MAJOR_CRYPTO_PRIORITY[:5] == (
+        "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"
+    )
+    assert all(symbol.endswith("USDT") for symbol in MAJOR_CRYPTO_PRIORITY)
+    assert len(MAJOR_CRYPTO_PRIORITY) == len(set(MAJOR_CRYPTO_PRIORITY))

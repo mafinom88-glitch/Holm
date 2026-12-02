@@ -562,11 +562,29 @@ async def _send_result(
             except Exception:
                 log.exception("Could not persist reported setup %s %s", symbol, timeframe)
     try:
-        chart = render_chart(result)
+        chart_analysis = result
+        chart_timeframe = "1h"
+        if record_timeframes is not None:
+            chart_candidates = [
+                timeframe for timeframe in record_timeframes
+                if timeframe in frames and getattr(frames[timeframe], "chart_data", None)
+            ]
+            if chart_candidates:
+                chart_timeframe = max(
+                    chart_candidates,
+                    key=lambda timeframe: _entry_readiness_score(
+                        frames[timeframe], timeframe
+                    ),
+                )
+                chart_analysis = frames[chart_timeframe]
+        chart = render_chart(chart_analysis)
         if chart is not None:
             await bot.send_photo(
                 chat_id=chat_id, photo=chart,
-                caption=f"{result.symbol} — مخطط بنية السعر على فريم الساعة"
+                caption=(
+                    f"{result.symbol} — مخطط بنية السعر على فريم "
+                    f"{_TIMEFRAME_AR.get(chart_timeframe, chart_timeframe)}"
+                )
             )
     except Exception:
         log.exception("Chart rendering or delivery failed for %s", result.symbol)

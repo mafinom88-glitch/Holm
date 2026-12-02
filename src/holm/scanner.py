@@ -13,6 +13,15 @@ from holm.plans import build_trade_plan
 
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
+# Curated established large-cap crypto assets. Membership is only a scan priority:
+# Binance exchangeInfo remains the authority for whether a USD-M perpetual is tradable.
+# This list is not a market-cap ranking and never overrides liquidity/data validation.
+MAJOR_CRYPTO_PRIORITY = (
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
+    "DOGEUSDT", "ADAUSDT", "TRXUSDT", "LINKUSDT", "LTCUSDT",
+    "BCHUSDT", "AVAXUSDT", "DOTUSDT", "TONUSDT", "SUIUSDT",
+    "XLMUSDT", "ETCUSDT", "NEARUSDT", "UNIUSDT", "APTUSDT",
+)
 TIMEFRAMES = (
     ("15m", "15m", 900),
     ("1h", "1h", 3600),
@@ -244,7 +253,7 @@ async def scan_market_universe_batch(
     universe = await client.tradable_universe()
     if not universe:
         return [], 0, []
-    priority = [("futures", symbol) for symbol in DEFAULT_CRYPTO_WATCHLIST]
+    priority = [("futures", symbol) for symbol in MAJOR_CRYPTO_PRIORITY]
     ordered_universe = _prioritize_universe(universe, priority)
     preferred = [item for item in priority if item in set(universe)]
     preferred_set = set(preferred)
@@ -258,7 +267,7 @@ async def scan_market_universe_batch(
         # Reserve two of twelve slots for core markets on every cycle. Rotate
         # through the core list independently while the remaining slots keep
         # advancing through the complete long-tail universe.
-        priority_slots = min(2, max(1, count // 6), len(preferred), count - 1)
+        priority_slots = min(2, len(preferred), count - 1)
         remainder_slots = count - priority_slots
         cycle = cursor // remainder_slots
         priority_start = (cycle * priority_slots) % len(preferred)
