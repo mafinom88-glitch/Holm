@@ -711,6 +711,8 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
             rows = await client.futures_klines(report["symbol"], timeframe, limit=500)
             candles = client.normalize_klines(rows)
             outcome, detail = evaluate_setup(candles, report, now_ms)
+            if outcome != "PENDING":
+                outcomes.append({**report, "outcome": outcome, "detail": detail})
         except Exception:
             log.exception("Performance review failed for report id=%s", report["id"])
             # Leave unprocessed rows pending; never mark a data/API failure as a loss.
