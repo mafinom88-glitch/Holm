@@ -373,7 +373,8 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                     f"الهدف: {plan['take_profit']:g}",
                     f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
                     (
-                        "شروط الدخول: تأكدت شمعة الإغلاق وإعادة الاختبار؛ السعر الحالي داخل المنطقة."
+                        "شروط الدخول: تأكدت شمعة الإغلاق وإعادة الاختبار؛ "
+                        "السعر الحالي داخل المنطقة."
                         if confirmed_levels
                         else f"شروط الدخول غير مكتملة: {_translate_line(plan['entry_condition'])}"
                     ),
@@ -441,7 +442,6 @@ def _copy_keyboard(
         if item is None:
             continue
         label = {"15m": "15د", "1h": "1س", "4h": "4س", "1d": "يومي"}[timeframe]
-        plan = item.plan
         levels = _confirmed_trade_levels(item, timeframe)
         entry = f"{levels['entry']:g}" if levels else "لا يوجد دخول مؤكد"
         stop = f"{levels['stop_loss']:g}" if levels else "غير متاح"
