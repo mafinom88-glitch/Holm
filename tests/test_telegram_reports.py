@@ -652,7 +652,9 @@ async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monke
         for message in sent
         if message.get("reply_markup") is not None
     ]
-    assert ["SECTION_1H" in text for text in sections] == [True, False, False, False]
-    assert ["SECTION_4H" in text for text in sections] == [False, True, False, False]
-    assert ["SECTION_15M" in text for text in sections] == [False, False, True, False]
-    assert ["SECTION_1D" in text for text in sections] == [False, False, False, True]
+    section_labels = ("SECTION_1H", "SECTION_4H", "SECTION_15M", "SECTION_1D")
+    delivered_order = [
+        next(label for label in section_labels if label in message)
+        for message in sections
+    ]
+    assert delivered_order == list(section_labels)
