@@ -362,10 +362,13 @@ async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypat
         async def send_message(self, **kwargs):
             sent.append(kwargs)
 
-    frame = SimpleNamespace(plan={
-        "entry_low": 100.0, "entry_high": 101.0,
-        "stop_loss": 99.0, "take_profit": 104.0,
-    })
+    frame = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+        },
+    )
     result = SimpleNamespace(
         symbol="BTCUSDT Futures",
         timeframe_analyses={"15m": frame, "1h": frame},
