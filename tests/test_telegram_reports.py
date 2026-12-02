@@ -458,7 +458,7 @@ async def test_manual_analysis_does_not_analyze_non_perpetual_or_unlisted_symbol
         effective_message=Message(),
     )
     context = SimpleNamespace(
-        args=["BTCUSD_PERP"],
+        args=["ETHUSDT"],
         application=SimpleNamespace(bot_data={
             "settings": SimpleNamespace(allowed_chat_ids={123}, min_signal_score=75),
             "market_client": Client(),
