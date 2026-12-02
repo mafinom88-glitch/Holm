@@ -591,3 +591,68 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
     assert app.bot_data["pending_symbols"] == set()
     assert len(sent) == 3
 
+
+
+@pytest.mark.asyncio
+async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monkeypatch):
+    sent = []
+
+    class FakeBot:
+        async def send_message(self, **kwargs):
+            sent.append(kwargs)
+
+    def make_frame():
+        return SimpleNamespace(
+            direction="BUY",
+            plan={
+                "entry_low": 100.0, "entry_high": 101.0,
+                "stop_loss": 99.0, "take_profit": 104.0,
+            },
+        )
+
+    frames = {
+        "15m": make_frame(),
+        "1h": make_frame(),
+        "4h": make_frame(),
+        "1d": make_frame(),
+    }
+    readiness = {"15m": 90, "1h": 100, "4h": 95, "1d": 80}
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses=frames,
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_render",
+        lambda result, news: (
+            "Holm — BTCUSDT\\n"
+            "━━ 15 دقيقة ━━\\nSECTION_15M\\n"
+            "━━ ساعة ━━\\nSECTION_1H\\n"
+            "━━ 4 ساعات ━━\\nSECTION_4H\\n"
+            "━━ يومي ━━\\nSECTION_1D\\n"
+            "الأخبار خلال آخر 60 دقيقة: لا توجد\\n"
+            "Holm للقراءة والتحليل فقط"
+        ),
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_entry_readiness_score",
+        lambda frame, timeframe: readiness[timeframe],
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+    monkeypatch.setattr(telegram_bot, "record_report", lambda **kwargs: None)
+
+    await telegram_bot._send_result(
+        FakeBot(), 123, result,
+        record_timeframes={"15m", "1h", "4h", "1d"},
+    )
+
+    sections = [
+        message["text"]
+        for message in sent
+        if message.get("reply_markup") is not None
+    ]
+    assert ["SECTION_1H" in text for text in sections] == [True, False, False, False]
+    assert ["SECTION_4H" in text for text in sections] == [False, True, False, False]
+    assert ["SECTION_15M" in text for text in sections] == [False, False, True, False]
+    assert ["SECTION_1D" in text for text in sections] == [False, False, False, True]
