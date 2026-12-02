@@ -255,3 +255,46 @@ async def scan_fx_watchlist(
         except Exception:
             log.exception("FX scan failed for %s", symbol)
     return results
+
+
+async def scan_market_universe_batch(
+    client: BinancePublicClient, settings: Settings, cursor: int = 0,
+    batch_size: int = 12,
+) -> tuple[list[Analysis], int, list[tuple[str, str]]]:
+    """Scan a rotating slice of the complete active Binance crypto universe."""
+    universe = await client.tradable_universe()
+    if not universe:
+        return [], 0, []
+    start = cursor % len(universe)
+    count = min(max(batch_size, 1), len(universe))
+    batch = [universe[(start + offset) % len(universe)] for offset in range(count)]
+    results: list[Analysis] = []
+    for market, symbol in batch:
+        try:
+            results.append(await analyze_crypto(
+                client, symbol, settings.min_signal_score, settings,
+                futures=(market == "futures"),
+            ))
+        except Exception:
+            log.exception("Autonomous scan failed for %s (%s)", symbol, market)
+    return results, (start + count) % len(universe), universe
+
+
+async def scan_fx_universe_batch(
+    client: TwelveDataClient, settings: Settings, cursor: int = 0,
+    batch_size: int = 1,
+) -> tuple[list[Analysis], int, list[str]]:
+    """Scan a rotating slice of all FX pairs supported by the configured provider."""
+    symbols = await client.available_forex_symbols()
+    if not symbols:
+        return [], 0, []
+    start = cursor % len(symbols)
+    count = min(max(batch_size, 1), len(symbols))
+    batch = [symbols[(start + offset) % len(symbols)] for offset in range(count)]
+    results: list[Analysis] = []
+    for symbol in batch:
+        try:
+            results.append(await analyze_fx(client, symbol, settings.min_signal_score))
+        except Exception:
+            log.exception("Autonomous FX scan failed for %s", symbol)
+    return results, (start + count) % len(symbols), symbols
