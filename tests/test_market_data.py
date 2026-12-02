@@ -143,9 +143,21 @@ async def test_universe_excludes_low_volume_and_recently_listed_markets(monkeypa
     client = BinancePublicClient()
     now = int(time.time() * 1000)
     symbols = [
-        {"symbol": "BTCUSDT", "status": "TRADING", "contractType": "PERPETUAL", "baseAsset": "BTC", "quoteAsset": "USDT", "onboardDate": now - 365 * 86_400_000},
-        {"symbol": "SMALLUSDT", "status": "TRADING", "contractType": "PERPETUAL", "baseAsset": "SMALL", "quoteAsset": "USDT", "onboardDate": now - 365 * 86_400_000},
-        {"symbol": "NEWUSDT", "status": "TRADING", "contractType": "PERPETUAL", "baseAsset": "NEW", "quoteAsset": "USDT", "onboardDate": now - 10 * 86_400_000},
+        {
+            "symbol": "BTCUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "BTC", "quoteAsset": "USDT",
+            "onboardDate": now - 365 * 86_400_000,
+        },
+        {
+            "symbol": "SMALLUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "SMALL", "quoteAsset": "USDT",
+            "onboardDate": now - 365 * 86_400_000,
+        },
+        {
+            "symbol": "NEWUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "NEW", "quoteAsset": "USDT",
+            "onboardDate": now - 10 * 86_400_000,
+        },
     ]
 
     async def fake_get(base, path, params):
