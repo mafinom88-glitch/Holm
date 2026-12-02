@@ -4,8 +4,8 @@ import httpx
 import pytest
 
 from holm.research_backtest import (
-    STRATEGIES,
     BacktestConfig,
+    STRATEGIES,
     run_backtest,
     walk_forward_backtests,
 )
