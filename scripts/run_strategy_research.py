@@ -50,7 +50,6 @@ async def _research_symbol(
         "symbol": symbol,
         "interval": args.interval,
         "data_manifest": asdict(manifest),
-        "funding_records": len(funding),
         "validation": {},
         "final_holdout": "reserved_not_evaluated",
     }
@@ -60,14 +59,24 @@ async def _research_symbol(
     if manifest.gaps:
         base["status"] = "DATA_GAPS_REQUIRE_REVIEW"
         return base
-    if not funding:
-        base["status"] = "FUNDING_HISTORY_MISSING_NOT_ZERO"
-        return base
-
     validation_start = int(len(candles) * 0.70)
     validation_end = int(len(candles) * 0.85)
     if validation_start < 50 or validation_end - validation_start < 30:
         base["status"] = "INSUFFICIENT_VALIDATION_WINDOW"
+        return base
+
+    funding_end_ms = (
+        int(candles[validation_end - 1]["timestamp"]) + INTERVAL_MS[args.interval]
+    )
+    funding = await download_funding_rates_archive(
+        symbol, args.start_ms, funding_end_ms
+    )
+    base["funding_records"] = len(funding)
+    base["funding_archive_sha256"] = sorted({
+        str(item["source_sha256"]) for item in funding if "source_sha256" in item
+    })
+    if not funding:
+        base["status"] = "FUNDING_HISTORY_MISSING_NOT_ZERO"
         return base
 
     # The final 15% is not passed to any strategy evaluation in this run.
