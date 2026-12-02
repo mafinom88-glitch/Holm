@@ -25,7 +25,7 @@ def candles(count: int = 56) -> list[dict[str, int | float]]:
 def test_backtest_enters_only_on_bar_after_signal():
     report = run_backtest(
         candles(), "breakout", funding_rates=[],
-        config=BacktestConfig(max_holding_bars=2), funding_rates=[],
+        config=BacktestConfig(max_holding_bars=2),
     )
     assert report.signals >= 1
     assert report.trades
