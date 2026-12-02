@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "holm-market-analyst"
 version = "0.1.0"
-description = "Read-only crypto, FX and gold market analysis with Telegram alerts"
+description = "Read-only Binance USD-M Futures market analysis with Telegram alerts"
 requires-python = ">=3.12"
 dependencies = ["httpx>=0.27,<1", "pydantic>=2.7,<3", "pydantic-settings>=2.2,<3", "python-telegram-bot[job-queue]>=21.7,<23", "matplotlib>=3.8,<4"]
 
