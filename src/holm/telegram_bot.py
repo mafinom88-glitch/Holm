@@ -46,11 +46,6 @@ _ASSET_NAMES = {
     "XRP": "XRP", "ADA": "Cardano", "DOGE": "Dogecoin", "AIA": "AIA",
 }
 _CRYPTO_QUOTES = ("USDT", "USDC", "FDUSD", "BUSD", "TUSD", "BTC", "ETH", "BNB")
-_FIAT_CURRENCIES = frozenset({
-    "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "CNY", "CNH",
-    "HKD", "SGD", "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "ZAR",
-    "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD",
-})
 
 
 def _market_identity(result) -> tuple[str, str, str]:
@@ -555,19 +550,10 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not symbol.isalnum() or len(symbol) > 20:
         await update.effective_message.reply_text("الرمز غير صالح.")
         return
-    if symbol == "XAUUSD" or (
-        len(symbol) == 6
-        and symbol[:3] in _FIAT_CURRENCIES
-        and symbol[3:] in _FIAT_CURRENCIES
-    ):
-        await update.effective_message.reply_text(
-            "الفوركس والذهب خارج نطاق Holm الحالي؛ يدعم عقود Binance USD-M Futures فقط."
-        )
-        return
     try:
         if len(context.args) > 1 and context.args[1].lower() != "futures":
             await update.effective_message.reply_text(
-                "Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة."
+                "صيغة الأمر غير صحيحة. استخدم /analyze BTCUSDT أو /analyze BTCUSDT futures."
             )
             return
         client: BinancePublicClient = context.application.bot_data["market_client"]
