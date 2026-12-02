@@ -5,10 +5,10 @@ no API-key, private-endpoint, order, or execution support.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
+from json import dumps
 from pathlib import Path
 from typing import Any
 
@@ -123,7 +123,7 @@ async def download_klines(
                 raise HistoricalDataError("Binance kline response is not a list")
             if not payload:
                 break
-            checksums.append(hashlib.sha256(response.content).hexdigest())
+            checksums.append(sha256(response.content).hexdigest())
             page = sorted(payload, key=lambda item: int(item[0]))
             fresh = [item for item in page if int(item[0]) >= cursor]
             if not fresh:
@@ -153,7 +153,7 @@ async def download_klines(
         directory.mkdir(parents=True, exist_ok=True)
         stem = f"{symbol}_{interval}_{start_ms}_{closed_end}"
         (directory / f"{stem}.json").write_text(
-            json.dumps(candles, separators=(",", ":"), sort_keys=True), encoding="utf-8"
+            dumps(candles, separators=(",", ":"), sort_keys=True), encoding="utf-8"
         )
         (directory / f"{stem}.manifest.json").write_text(
             json.dumps(asdict(manifest), indent=2), encoding="utf-8"
