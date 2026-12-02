@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from holm.performance import due_reports, evaluate_setup, finish_report, record_report
 
 
