@@ -75,3 +75,86 @@ def test_evaluate_setup_includes_bar_when_report_sent_at_bar_boundary():
 
 def test_evaluate_setup_waits_when_no_full_candle_has_closed():
     assert evaluate_setup([], _report(), 86_400_000)[0] == "PENDING"
+
+
+@pytest.mark.asyncio
+async def test_performance_results_remain_pending_until_summary_delivery(monkeypatch):
+    import holm.telegram_bot as telegram_bot
+
+    report = {
+        "id": 42, "chat_id": 7, "symbol": "BTCUSDT", "market": "spot",
+        "timeframe": "15m", "direction": "BUY",
+    }
+    monkeypatch.setattr(telegram_bot, "due_reports", lambda now_ms: [report])
+    monkeypatch.setattr(
+        telegram_bot, "evaluate_setup", lambda candles, item, now_ms: ("WIN", "target")
+    )
+    finished = []
+    monkeypatch.setattr(
+        telegram_bot, "finish_report",
+        lambda *args, **kwargs: finished.append(args),
+    )
+
+    class MarketClient:
+        async def spot_klines(self, symbol, interval, limit):
+            return []
+
+        @staticmethod
+        def normalize_klines(rows):
+            return []
+
+    class Bot:
+        async def send_message(self, **kwargs):
+            raise RuntimeError("temporary Telegram outage")
+
+    app = SimpleNamespace(
+        bot=Bot(),
+        bot_data={"market_client": MarketClient(), "fx_client": None},
+    )
+    await telegram_bot.scheduled_performance_review(
+        SimpleNamespace(application=app)
+    )
+
+    assert finished == []
+
+
+@pytest.mark.asyncio
+async def test_performance_results_are_finished_after_summary_delivery(monkeypatch):
+    import holm.telegram_bot as telegram_bot
+
+    report = {
+        "id": 43, "chat_id": 7, "symbol": "BTCUSDT", "market": "spot",
+        "timeframe": "15m", "direction": "BUY",
+    }
+    monkeypatch.setattr(telegram_bot, "due_reports", lambda now_ms: [report])
+    monkeypatch.setattr(
+        telegram_bot, "evaluate_setup", lambda candles, item, now_ms: ("WIN", "target")
+    )
+    finished = []
+    monkeypatch.setattr(
+        telegram_bot, "finish_report",
+        lambda *args, **kwargs: finished.append(args),
+    )
+
+    class MarketClient:
+        async def spot_klines(self, symbol, interval, limit):
+            return []
+
+        @staticmethod
+        def normalize_klines(rows):
+            return []
+
+    class Bot:
+        async def send_message(self, **kwargs):
+            assert "نجاح: 1" in kwargs["text"]
+
+    app = SimpleNamespace(
+        bot=Bot(),
+        bot_data={"market_client": MarketClient(), "fx_client": None},
+    )
+    await telegram_bot.scheduled_performance_review(
+        SimpleNamespace(application=app)
+    )
+
+    assert len(finished) == 1
+    assert finished[0][0] == 43
