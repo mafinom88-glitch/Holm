@@ -138,7 +138,7 @@ def _translate_line(line: str) -> str:
         )
         return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
     selected_fvg = re.match(
-        r"^Selected (bullish|bearish) FVG ([\\d.eE+-]+)-([\\d.eE+-]+); used as the entry zone$",
+        r"^Selected (bullish|bearish) FVG ([\d.eE+-]+)-([\d.eE+-]+); used as the entry zone$",
         line,
     )
     if selected_fvg:
@@ -149,7 +149,7 @@ def _translate_line(line: str) -> str:
             "وهي نفسها منطقة الدخول"
         )
     invalidation = re.match(
-        r"^(15m|1h|4h|1d) close (below|above) ([\\d.eE+-]+)"
+        r"^(15m|1h|4h|1d) close (below|above) ([\d.eE+-]+)"
         r"(?: invalidates this setup)?$",
         line,
     )
