@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
+
 import httpx
 import pytest
 
@@ -9,7 +13,13 @@ from holm.research_backtest import (
     run_backtest,
     walk_forward_backtests,
 )
-from holm.research_data import download_funding_rates, download_klines, find_gaps
+from holm.research_data import (
+    download_funding_rates,
+    download_funding_rates_archive,
+    download_klines,
+    download_klines_archive,
+    find_gaps,
+)
 
 
 def candles(count: int = 56) -> list[dict[str, int | float]]:
@@ -200,3 +210,68 @@ async def test_download_excludes_candles_closing_after_requested_end():
     finally:
         await client.aclose()
     assert [item["timestamp"] for item in result] == [0, 3_600_000]
+
+
+
+def _zip_payload(filename: str, content: str) -> tuple[bytes, str]:
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr(filename, content)
+    payload = buffer.getvalue()
+    return payload, sha256(payload).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_official_vision_monthly_klines_checksum_and_closed_rows():
+    payload, digest = _zip_payload(
+        "BTCUSDT-1h-1970-01.csv",
+        "0,1,2,0.5,1.5,10,3599999,10,1,1,1,0\n"
+        "3600000,1.5,2,1,1.8,11,7199999,10,1,1,1,0\n"
+        "7200000,1.8,2.2,1.7,2,12,10799999,10,1,1,1,0\n",
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(".CHECKSUM"):
+            return httpx.Response(200, text=f"{digest} archive.zip")
+        assert "/monthly/klines/BTCUSDT/1h/" in request.url.path
+        return httpx.Response(200, content=payload)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        candles_result, manifest = await download_klines_archive(
+            "BTCUSDT", "1h", 0, 10_800_000, client=client,
+            now_ms=1_706_745_600_000,
+        )
+    finally:
+        await client.aclose()
+    assert [item["timestamp"] for item in candles_result] == [0, 3_600_000, 7_200_000]
+    assert manifest.raw_page_sha256 == (digest,)
+
+
+@pytest.mark.asyncio
+async def test_official_vision_funding_archive_keeps_timestamps_and_checksum():
+    payload, digest = _zip_payload(
+        "BTCUSDT-fundingRate-2023-01.csv",
+        "calc_time,funding_interval_hours,last_funding_rate\n"
+        "1672531200000,8,0.0001\n"
+        "1672560000000,8,-0.0002\n",
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(".CHECKSUM"):
+            return httpx.Response(200, text=f"{digest} archive.zip")
+        assert "/monthly/fundingRate/BTCUSDT/" in request.url.path
+        return httpx.Response(200, content=payload)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        records = await download_funding_rates_archive(
+            "BTCUSDT", 1_672_531_200_000, 1_672_617_600_000,
+            client=client, now_ms=1_706_745_600_000,
+        )
+    finally:
+        await client.aclose()
+    assert [item["funding_time"] for item in records] == [
+        1_672_531_200_000, 1_672_560_000_000,
+    ]
+    assert records[0]["source_sha256"] == digest
