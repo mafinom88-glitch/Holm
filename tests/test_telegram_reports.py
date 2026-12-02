@@ -73,3 +73,70 @@ def test_selected_plan_fvg_translation_identifies_entry_zone():
     )
     assert "0.06041" in translated and "0.06056" in translated
     assert "نفسها منطقة الدخول" in translated
+
+
+
+def test_market_identity_labels_forex_and_binance_markets():
+    forex = SimpleNamespace(symbol="EURUSD FX data feed")
+    spot = SimpleNamespace(symbol="BTCUSDT Spot")
+    futures = SimpleNamespace(symbol="AIAUSDT Futures")
+
+    assert telegram_bot._market_identity(forex) == (
+        "اليورو مقابل الدولار الأمريكي", "EURUSD", "Forex"
+    )
+    assert telegram_bot._market_identity(spot) == (
+        "Bitcoin (BTC)", "BTCUSDT", "Binance Spot"
+    )
+    assert telegram_bot._market_identity(futures) == (
+        "AIA (AIA)", "AIAUSDT", "Binance USD-M Futures"
+    )
+
+
+def test_entry_readiness_requires_closed_confirmation_and_price_in_zone():
+    now_ms = 1_800_000_000_000
+    plan = {"entry_low": 100.0, "entry_high": 101.0}
+    confirmed = {
+        "timestamp": now_ms - 900_000,
+        "open": 100.2, "high": 101.0, "low": 100.0,
+        "close": 100.8, "volume": 10,
+    }
+    item = SimpleNamespace(
+        plan=plan, direction="BUY",
+        chart_data=[dict(confirmed), dict(confirmed)],
+    )
+
+    ready = telegram_bot._entry_readiness(item, "15m", now_ms)
+    assert ready.startswith("جاهزة الآن")
+
+    outside = {**confirmed, "close": 102.0, "high": 102.0}
+    item.chart_data = [dict(confirmed), outside]
+    waiting = telegram_bot._entry_readiness(item, "15m", now_ms)
+    assert "خرج من منطقة الدخول" in waiting
+
+
+def test_each_timeframe_report_shows_entry_decision_prices_and_market_type():
+    frame = SimpleNamespace(
+        direction="BUY", score=80, quality="HIGH", status="ALERT_CANDIDATE",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+            "take_profit": 104.0, "risk_reward": 2.0,
+            "entry_condition": "Wait for a retest of the bullish FVG and a bullish close from the zone",
+            "invalidation": "15m close below 100 invalidates this setup",
+        },
+        chart_data=[],
+        evidence=[], cautions=[],
+    )
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses={key: frame for key in ("15m", "1h", "4h", "1d")},
+    )
+
+    report = _render(result)
+    assert "اسم الأصل: Bitcoin (BTC)" in report
+    assert "السوق: Binance USD-M Futures" in report
+    assert report.count("حالة الدخول:") == 4
+    assert report.count("سعر الدخول: 100 – 101") == 4
+    assert report.count("وقف الخسارة: 99") == 4
+    assert report.count("الهدف: 104") == 4
+    assert report.count("نسبة النجاح التاريخية: غير متاحة") == 4
+    assert "قوة التحليل ليست احتمال ربح" in report
