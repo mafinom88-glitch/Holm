@@ -24,7 +24,12 @@ from holm.scanner import (
 log = logging.getLogger(__name__)
 
 _DIRECTION_AR = {"BUY": "شراء", "SELL": "بيع", "NEUTRAL": "محايد"}
-_QUALITY_AR = {"HIGH": "مرتفعة", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
+_QUALITY_AR = {
+    "HIGH": "مرتفعة", "MEDIUM": "متوسطة", "LOW": "منخفضة",
+    "INSUFFICIENT_DATA": "بيانات غير كافية", "STALE_DATA": "بيانات قديمة",
+    "FUTURE_DATA": "توقيت غير صالح", "DATA_ERROR": "تعذر جلب البيانات",
+    "INVALID_DATA": "بيانات غير صالحة", "NO_DATA": "غير متاح",
+}
 _STATUS_AR = {"ALERT_CANDIDATE": "فرصة محتملة", "NO_SIGNAL": "لا توجد إشارة"}
 _TIMEFRAME_AR = {"15m": "15 دقيقة", "1h": "ساعة", "4h": "4 ساعات", "1d": "يومي"}
 
@@ -154,6 +159,11 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             status = (
                 "فرصة مشروطة مكتملة التحليل"
                 if item.status == "ALERT_CANDIDATE" and item.plan
+                else "تعذر تقييم هذا الفريم"
+                if item.quality in {
+                    "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
+                    "DATA_ERROR", "INVALID_DATA", "NO_DATA",
+                }
                 else "لا توجد فرصة مكتملة"
             )
             report.extend([
