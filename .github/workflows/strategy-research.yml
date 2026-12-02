@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           python scripts/run_strategy_research.py \
-            --symbols BTCUSDT,ETHUSDT,SOLUSDT \
+            --symbols BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT \
             --interval 1h \
             --start-ms 1704067200000 \
             --end-ms 1793491200000 \
