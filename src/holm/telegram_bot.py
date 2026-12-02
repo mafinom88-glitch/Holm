@@ -676,6 +676,7 @@ async def _send_changed_opportunities(
             "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
             "DATA_ERROR", "INVALID_DATA", "NO_DATA",
         }
+        minimum_signal_score = int(getattr(settings, "min_signal_score", 75))
         for timeframe in ("15m", "1h", "4h", "1d"):
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
@@ -684,7 +685,7 @@ async def _send_changed_opportunities(
                 continue
             if (
                 frame.status != "ALERT_CANDIDATE"
-                or not frame.plan or frame.score <= 80
+                or not frame.plan or frame.score < minimum_signal_score
             ):
                 for chat_state in active_by_chat.values():
                     chat_state.pop(key, None)
