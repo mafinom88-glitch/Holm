@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# isort: skip_file
+
 import asyncio
 import html.parser
 import logging
@@ -74,7 +76,7 @@ class BinancePublicClient:
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
 
-    async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> Any:
+    async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> typing.Any:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 response = await client.get(f"{base}{path}", params=params)
