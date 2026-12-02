@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from html.parser import HTMLParser
 from typing import Any
@@ -9,7 +10,7 @@ from urllib.parse import urljoin
 import httpx
 
 
-log = __import__("logging").getLogger(__name__)
+log = logging.getLogger(__name__)
 
 
 class MarketDataError(RuntimeError):
