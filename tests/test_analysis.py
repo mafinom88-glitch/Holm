@@ -75,6 +75,9 @@ def test_fvg_filled_to_its_far_edge_does_not_contribute():
 
 def test_order_block_candidate_requires_strong_displacement():
     rows = candles()
+    rows[-2]["open"] = rows[-2]["close"] + 0.1
+    rows[-2]["high"] = rows[-2]["open"] + 0.1
+    rows[-2]["low"] = rows[-2]["close"] - 0.1
     previous_high = max(row["high"] for row in rows[-21:-1])
     rows[-1]["open"] = previous_high - 0.5
     rows[-1]["close"] = previous_high + 0.5
