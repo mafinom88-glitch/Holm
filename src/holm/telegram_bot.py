@@ -527,6 +527,7 @@ async def _send_result(
                 (position, timeframe)
                 for position, timeframe in all_heading_positions
                 if timeframe in record_timeframes
+                and _confirmed_trade_levels(frames[timeframe], timeframe) is not None
             ]
         )
         if record_timeframes is not None:
