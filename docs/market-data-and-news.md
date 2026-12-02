@@ -18,3 +18,11 @@
 - Reject stale, missing, malformed, or contradictory data.
 - No signal if the provider timestamp cannot be verified.
 - No signal when price history is too short for the selected strategy.
+
+
+## Scan priority for established crypto assets
+- Scan priority is curated, not a live market-cap ranking. BTC, ETH, BNB, SOL and XRP lead the priority tier, followed by other established assets.
+- A priority symbol is scanned only if Binance exchangeInfo confirms an active USD-M PERPETUAL contract quoted in USDT or USDC.
+- Priority never overrides candle freshness, OHLCV validation, analysis score, setup-plan, or risk/reward requirements.
+- The rotating batch continues to cover the wider eligible Futures universe; smaller contracts are not permanently excluded.
+- Do not describe this curated priority list as proof of market capitalization or exchange endorsement.
