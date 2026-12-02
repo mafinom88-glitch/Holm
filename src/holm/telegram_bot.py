@@ -401,7 +401,7 @@ async def _send_result(
 ) -> None:
     report = _render(result, news_items)
     frames = getattr(result, "timeframe_analyses", {}) or {}
-    asset_name, symbol, market_name = _market_identity(result)
+    _, symbol, _ = _market_identity(result)
     market = "futures"
     timeframe_order = ("15m", "1h", "4h", "1d")
     headings = {
