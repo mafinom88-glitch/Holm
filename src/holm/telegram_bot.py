@@ -14,7 +14,12 @@ from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
-    due_reports, evaluate_setup, finish_report, get_state, record_report, set_state,
+    due_reports,
+    evaluate_setup,
+    finish_report,
+    get_state,
+    record_report,
+    set_state,
 )
 from holm.safety import safety_status
 from holm.scanner import (
