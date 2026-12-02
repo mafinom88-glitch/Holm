@@ -20,7 +20,7 @@ For a new server installation, after the first deployment workflow transfers the
 bash ~/Holm/scripts/setup-vps-env.sh
 ```
 
-The script prompts for the Telegram bot token and allowed chat IDs without echoing the token. Twelve Data and Finnhub keys are optional. It writes `~/Holm/.env` with mode 0600. Do not place Binance trading keys in this file.
+The script prompts for the Telegram bot token and allowed chat IDs without echoing the token. Only the Finnhub crypto-news key is optional. It writes `~/Holm/.env` with mode 0600. Do not place Binance trading keys in this file.
 
 ## One-command Termux setup
 
@@ -69,6 +69,6 @@ Do not use broad Docker cleanup commands. The Compose project name scopes Holm o
 
 Before replacing the image, deployment tags the previous image as `holm-market-analyst:rollback`. If the new container does not become healthy, the workflow restores that image and recreates only the Holm service.
 
-## Data-provider caveats
+## Data-provider scope
 
-Twelve Data supplies aggregated market candles; it is not the user's MT5 broker quote feed. Finnhub news is optional and is filtered to the last 60 minutes. Without provider keys, those features remain inactive and Holm reports that data is unavailable.
+Holm uses public Binance USD-M perpetual Futures market data only. Finnhub crypto news is optional and filtered to the last 60 minutes. Binance Spot, Forex, XAU/USD, Twelve Data, and MT5 are not active features.
