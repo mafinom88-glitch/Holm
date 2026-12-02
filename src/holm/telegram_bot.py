@@ -151,9 +151,10 @@ def _translate_line(line: str) -> str:
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
     report = [f"تحليل Holm متعدد الأطر — {result.symbol}"]
-    if result.timeframe_analyses:
+    timeframe_analyses = getattr(result, "timeframe_analyses", {})
+    if timeframe_analyses:
         for timeframe in ("15m", "1h", "4h", "1d"):
-            item = result.timeframe_analyses[timeframe]
+            item = timeframe_analyses[timeframe]
             label = _TIMEFRAME_AR[timeframe]
             direction = _DIRECTION_AR.get(item.direction, item.direction)
             status = (
