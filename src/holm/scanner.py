@@ -327,6 +327,22 @@ async def scan_fx_watchlist(
     return results
 
 
+def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
+    """Put core markets first while preserving the provider order of all others."""
+    available = set(universe)
+    ordered = []
+    seen = set()
+    for item in preferred:
+        if item in available and item not in seen:
+            ordered.append(item)
+            seen.add(item)
+    for item in universe:
+        if item not in seen:
+            ordered.append(item)
+            seen.add(item)
+    return ordered
+
+
 async def scan_market_universe_batch(
     client: BinancePublicClient, settings: Settings, cursor: int = 0,
     batch_size: int = 12,
@@ -335,9 +351,18 @@ async def scan_market_universe_batch(
     universe = await client.tradable_universe()
     if not universe:
         return [], 0, []
-    start = cursor % len(universe)
-    count = min(max(batch_size, 1), len(universe))
-    batch = [universe[(start + offset) % len(universe)] for offset in range(count)]
+    priority = [
+        (market, symbol)
+        for symbol in DEFAULT_CRYPTO_WATCHLIST
+        for market in ("spot", "futures")
+    ]
+    ordered_universe = _prioritize_universe(universe, priority)
+    start = cursor % len(ordered_universe)
+    count = min(max(batch_size, 1), len(ordered_universe))
+    batch = [
+        ordered_universe[(start + offset) % len(ordered_universe)]
+        for offset in range(count)
+    ]
     results: list[Analysis] = []
     for market, symbol in batch:
         try:
@@ -358,9 +383,13 @@ async def scan_fx_universe_batch(
     symbols = await client.available_forex_symbols()
     if not symbols:
         return [], 0, []
-    start = cursor % len(symbols)
-    count = min(max(batch_size, 1), len(symbols))
-    batch = [symbols[(start + offset) % len(symbols)] for offset in range(count)]
+    ordered_symbols = _prioritize_universe(symbols, DEFAULT_FX_WATCHLIST)
+    start = cursor % len(ordered_symbols)
+    count = min(max(batch_size, 1), len(ordered_symbols))
+    batch = [
+        ordered_symbols[(start + offset) % len(ordered_symbols)]
+        for offset in range(count)
+    ]
     results: list[Analysis] = []
     for symbol in batch:
         try:
