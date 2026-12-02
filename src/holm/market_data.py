@@ -95,7 +95,7 @@ class BinancePublicClient:
         return await self._get(self._spot, "/api/v3/ticker/price", {"symbol": symbol.upper()})
 
     async def tradable_universe(self, force_refresh: bool = False) -> list[tuple[str, str]]:
-        """Return all active spot pairs and USD-M perpetuals in supported crypto quotes."""
+        """Return active crypto spot pairs and USD-M perpetuals, excluding fiat-only pairs."""
         now = time.monotonic()
         if (
             not force_refresh and self._universe_cache
