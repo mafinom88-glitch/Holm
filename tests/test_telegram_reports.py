@@ -471,3 +471,30 @@ async def test_manual_analysis_does_not_analyze_non_perpetual_or_unlisted_symbol
     assert analyzed == []
     assert len(replies) == 1
     assert "غير مدرج حالياً" in replies[0]
+
+
+def test_legacy_spot_state_is_filtered_during_futures_migration():
+    markets = [
+        ["futures", "BTCUSDT"],
+        ["spot", "BTCUSDT"],
+        ["spot", "ETHUSDT"],
+        ["futures", "ETHUSDT"],
+        ["forex", "EURUSD"],
+        ["futures", "BTCUSDT"],
+    ]
+    alerts = {
+        "BTCUSDT Futures:1h": "BUY|1",
+        "ETHUSDT Spot:15m": "SELL|2",
+        "EURUSD Forex:1d": "BUY|3",
+    }
+
+    clean_markets, clean_alerts = telegram_bot._futures_only_persisted_state(
+        markets, alerts,
+    )
+
+    assert clean_markets == {
+        ("futures", "BTCUSDT"),
+        ("futures", "ETHUSDT"),
+    }
+    assert clean_alerts == {"BTCUSDT Futures:1h": "BUY|1"}
+
