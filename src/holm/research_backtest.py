@@ -5,10 +5,10 @@ This is research code only and cannot place orders.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import isfinite
 from statistics import mean
-from collections.abc import Callable
 
 from holm.analysis import analyze_candles
 
