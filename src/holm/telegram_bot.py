@@ -619,25 +619,19 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def _send_changed_opportunities(
     app: Application, results: list, active_key: str
 ) -> None:
-    """Prioritize ready setups and retain qualifying incomplete setups for rechecks."""
+    """Prioritize changed setups by their current entry-readiness."""
     settings: Settings = app.bot_data["settings"]
     active: dict[str, str] = app.bot_data[active_key]
     pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
+    prepared: list[tuple[tuple[int, int], object, set[str], dict[str, str]]] = []
 
-    def priority(result) -> tuple[int, int]:
-        candidates = [
-            (_entry_readiness_score(frame, timeframe), frame.score)
-            for timeframe, frame in (result.timeframe_analyses or {}).items()
-            if timeframe in _TIMEFRAME_SECONDS
-            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score > 80
-        ]
-        return max(candidates, default=(0, 0))
-
-    # Notify the most entry-ready candidates first; analysis quality breaks ties.
-    for result in sorted(results, key=priority, reverse=True):
+    # First identify the exact notifications that will be sent. Unchanged
+    # high-readiness setups must not inflate a symbol's notification priority.
+    for result in results:
         frames = result.timeframe_analyses or {}
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
+        changed_priorities: list[tuple[int, int]] = []
         symbol_has_pending = False
         pending_symbol = _market_identity(result)[1]
         preserve_pending = False
@@ -677,18 +671,30 @@ async def _send_changed_opportunities(
             if active.get(key) != fingerprint:
                 changed_timeframes.add(timeframe)
                 pending_fingerprints[key] = fingerprint
+                changed_priorities.append((readiness, frame.score))
         if symbol_has_pending or preserve_pending:
             pending_symbols.add(pending_symbol)
         else:
             pending_symbols.discard(pending_symbol)
         if changed_timeframes:
-            news = _news_for_result(app, result)
-            for chat_id in settings.allowed_chat_ids:
-                await _send_result(
-                    app.bot, chat_id, result, news,
-                    record_timeframes=changed_timeframes,
-                )
-            active.update(pending_fingerprints)
+            prepared.append((
+                max(changed_priorities, default=(0, 0)),
+                result,
+                changed_timeframes,
+                pending_fingerprints,
+            ))
+
+    # Sort only by readiness/quality of changed alerts that will actually be sent.
+    prepared.sort(key=lambda item: item[0], reverse=True)
+    for _, result, changed_timeframes, pending_fingerprints in prepared:
+        news = _news_for_result(app, result)
+        for chat_id in settings.allowed_chat_ids:
+            await _send_result(
+                app.bot, chat_id, result, news,
+                record_timeframes=changed_timeframes,
+            )
+        active.update(pending_fingerprints)
+
     app.bot_data["pending_symbols"] = pending_symbols
     set_state(active_key, active)
     set_state("pending_symbols", sorted(pending_symbols))
