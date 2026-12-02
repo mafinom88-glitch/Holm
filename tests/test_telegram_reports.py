@@ -33,10 +33,13 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
 
     monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
     monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
-    app = SimpleNamespace(bot_data={
-        "settings": SimpleNamespace(allowed_chat_ids={123}),
-        "active_alerts": {},
-    })
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {},
+        },
+    )
     plan = {
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
