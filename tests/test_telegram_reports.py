@@ -968,7 +968,8 @@ async def test_listing_and_news_delivery_retry_only_the_unconfirmed_recipient(mo
         )
 
     assert persisted["known_listing_urls_by_chat"] == {
-        "123": ["https://binance.example/listing"]
+        "123": ["https://binance.example/listing"],
+        "456": [],
     }
     assert "https://binance.example/listing" not in app.bot_data["known_listing_urls"]
 
