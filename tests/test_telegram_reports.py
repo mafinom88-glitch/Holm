@@ -321,3 +321,30 @@ def test_entry_readiness_never_uses_last_candle_as_live_price():
 
     assert "لم تتوفر قراءة سعر لحظية" in result
     assert "جاهزة الآن" not in result
+
+
+def test_news_attached_to_report_is_rechecked_for_one_hour_freshness():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from holm.news import NewsItem
+    from holm.telegram_bot import _news_for_result
+
+    now = datetime.now(UTC)
+    app = SimpleNamespace(bot_data={"news_items": [
+        NewsItem(
+            "fresh", "wire", now - timedelta(minutes=20),
+            "https://example.test/fresh", category="crypto",
+        ),
+        NewsItem(
+            "stale", "wire", now - timedelta(minutes=70),
+            "https://example.test/stale", category="crypto",
+        ),
+        NewsItem(
+            "wrong market", "wire", now - timedelta(minutes=5),
+            "https://example.test/fx", category="forex",
+        ),
+    ]})
+    result = SimpleNamespace(symbol="BTCUSDT Futures")
+
+    assert [item.title for item in _news_for_result(app, result)] == ["fresh"]
