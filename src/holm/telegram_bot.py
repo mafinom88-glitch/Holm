@@ -13,8 +13,8 @@ from holm.config import Settings
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
-    due_reports,
     delete_state,
+    due_reports,
     evaluate_setup,
     finish_report,
     get_state,
