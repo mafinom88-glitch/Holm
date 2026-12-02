@@ -96,7 +96,7 @@ def evaluate_setup(
     candles: list[dict[str, float | int]], report: dict[str, Any],
     now_ms: int,
 ) -> tuple[str, str]:
-    """Evaluate only fully closed candles after report time; ambiguous OHLC ordering is not guessed."""
+    """Evaluate closed candles after report time without guessing ambiguous OHLC order."""
     timeframe_ms = {
         "15m": 900_000, "1h": 3_600_000,
         "4h": 14_400_000, "1d": 86_400_000,
@@ -127,7 +127,10 @@ def evaluate_setup(
             stop_hit = low <= stop if direction == "BUY" else high >= stop
             target_hit = high >= target if direction == "BUY" else low <= target
             if stop_hit or target_hit:
-                return "AMBIGUOUS", "منطقة الدخول ومستوى خروج لُمسا في الشمعة نفسها؛ ترتيب الحركة غير معروف"
+                return (
+                    "AMBIGUOUS",
+                    "منطقة الدخول ومستوى خروج لُمسا في الشمعة نفسها؛ ترتيب الحركة غير معروف",
+                )
             continue
 
         stop_hit = low <= stop if direction == "BUY" else high >= stop
@@ -141,4 +144,7 @@ def evaluate_setup(
 
     if not entered:
         return "NO_ENTRY", "لم يصل السعر إلى منطقة الدخول خلال فترة التقييم"
-    return "NO_EXIT", "تحققت منطقة الدخول لكن لم يصل السعر إلى الهدف أو وقف الخسارة خلال فترة التقييم"
+    return (
+        "NO_EXIT",
+        "تحققت منطقة الدخول لكن لم يصل السعر إلى الهدف أو وقف الخسارة خلال فترة التقييم",
+    )
