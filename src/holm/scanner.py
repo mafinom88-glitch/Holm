@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
+from math import isfinite
 from statistics import mean
 
 from holm.analysis import Analysis, analyze_candles
@@ -31,7 +32,8 @@ TIMEFRAME_ORDER = ("15m", "1h", "4h", "1d")
 
 def _combine_timeframes(
     symbol: str, market: str, analyses: dict[str, Analysis],
-    candles_by_tf: dict[str, list[dict]], min_score: int
+    candles_by_tf: dict[str, list[dict]], min_score: int,
+    live_price: float | None = None,
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
@@ -76,7 +78,8 @@ def _combine_timeframes(
             )
         per_timeframe[timeframe] = Analysis(
             f"{symbol} {timeframe}", result.direction, result.score, result.quality,
-            evidence, cautions, status, candles.copy(), plan
+            evidence, cautions, status, candles.copy(), plan,
+            live_price=live_price,
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
@@ -117,6 +120,7 @@ def _combine_timeframes(
         chart_source.chart_data if chart_source else [],
         primary.plan,
         per_timeframe,
+        live_price=live_price,
     )
 
 
@@ -137,9 +141,28 @@ async def analyze_crypto(
             else client.spot_klines(symbol, interval, 200)
         )
 
-    rows_by_tf = await asyncio.gather(
-        *(fetch(interval) for _, interval, _ in TIMEFRAMES), return_exceptions=True
+    async def fetch_live_price() -> float:
+        ticker = await (
+            client.futures_ticker(symbol) if futures else client.spot_ticker(symbol)
+        )
+        return float(ticker["price"])
+
+    market_results = await asyncio.gather(
+        *(fetch(interval) for _, interval, _ in TIMEFRAMES),
+        fetch_live_price(), return_exceptions=True,
     )
+    rows_by_tf = market_results[:-1]
+    live_price_result = market_results[-1]
+    live_price = None
+    if not isinstance(live_price_result, BaseException):
+        try:
+            candidate_price = float(live_price_result)
+            if isfinite(candidate_price) and candidate_price > 0:
+                live_price = candidate_price
+        except (TypeError, ValueError):
+            pass
+    else:
+        log.warning("Unable to fetch live price for %s: %s", symbol, live_price_result)
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
     for (timeframe, _, seconds), rows in zip(TIMEFRAMES, rows_by_tf, strict=True):
@@ -180,7 +203,9 @@ async def analyze_crypto(
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
     market = "Futures" if futures else "Spot"
-    return _combine_timeframes(symbol, market, analyses, candles_by_tf, min_score)
+    return _combine_timeframes(
+        symbol, market, analyses, candles_by_tf, min_score, live_price
+    )
 
 
 def _closed_candles(
@@ -209,10 +234,26 @@ def _exclude_future_daily_candles(
 async def analyze_fx(
     client: TwelveDataClient, symbol: str, min_score: int = 75
 ) -> Analysis:
-    rows_by_tf = await asyncio.gather(*(
-        client.time_series(symbol, provider_interval, 200)
-        for _, provider_interval, _ in FX_TIMEFRAMES
-    ), return_exceptions=True)
+    market_results = await asyncio.gather(
+        *(
+            client.time_series(symbol, provider_interval, 200)
+            for _, provider_interval, _ in FX_TIMEFRAMES
+        ),
+        client.price(symbol),
+        return_exceptions=True,
+    )
+    rows_by_tf = market_results[:-1]
+    live_price_result = market_results[-1]
+    live_price = None
+    if not isinstance(live_price_result, BaseException):
+        try:
+            candidate_price = float(live_price_result)
+            if isfinite(candidate_price) and candidate_price > 0:
+                live_price = candidate_price
+        except (TypeError, ValueError):
+            pass
+    else:
+        log.warning("Unable to fetch live FX price for %s: %s", symbol, live_price_result)
     analyses: dict[str, Analysis] = {}
     candles_by_tf: dict[str, list[dict]] = {}
     for (timeframe, _, seconds), rows in zip(FX_TIMEFRAMES, rows_by_tf, strict=True):
@@ -255,7 +296,9 @@ async def analyze_fx(
         analyses[timeframe] = analyze_candles(
             symbol, candles, min_score, volume_is_real=False
         )
-    return _combine_timeframes(symbol, "FX data feed", analyses, candles_by_tf, min_score)
+    return _combine_timeframes(
+        symbol, "FX data feed", analyses, candles_by_tf, min_score, live_price
+    )
 
 
 async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> list[Analysis]:

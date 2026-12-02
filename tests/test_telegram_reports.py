@@ -103,6 +103,7 @@ def test_entry_readiness_requires_closed_confirmation_and_price_in_zone():
     item = SimpleNamespace(
         plan=plan, direction="BUY",
         chart_data=[dict(confirmed), dict(confirmed)],
+        live_price=100.5,
     )
 
     ready = telegram_bot._entry_readiness(item, "15m", now_ms)
@@ -110,6 +111,7 @@ def test_entry_readiness_requires_closed_confirmation_and_price_in_zone():
 
     outside = {**confirmed, "close": 102.0, "high": 102.0}
     item.chart_data = [dict(confirmed), outside]
+    item.live_price = 102.0
     waiting = telegram_bot._entry_readiness(item, "15m", now_ms)
     assert "خرج من منطقة الدخول" in waiting
 
@@ -299,3 +301,23 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
 
     assert sent == [{"15m"}]
     assert app.bot_data["active_alerts"]["AAAUSDT Spot:15m"].startswith("BUY|")
+
+
+def test_entry_readiness_never_uses_last_candle_as_live_price():
+    now_ms = 1_800_000_000_000
+    plan = {"entry_low": 100.0, "entry_high": 101.0}
+    closed = {
+        "timestamp": now_ms - 900_000,
+        "open": 100.2, "high": 101.0, "low": 100.0,
+        "close": 100.8, "volume": 10,
+    }
+    item = SimpleNamespace(
+        plan=plan, direction="BUY",
+        chart_data=[dict(closed), dict(closed)],
+        live_price=None,
+    )
+
+    result = telegram_bot._entry_readiness(item, "15m", now_ms)
+
+    assert "لم تتوفر قراءة سعر لحظية" in result
+    assert "جاهزة الآن" not in result

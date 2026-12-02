@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
+from math import isfinite
 
 import httpx
 
@@ -31,6 +32,7 @@ class TwelveDataClient:
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
         self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
+        self._price_cache: dict[str, tuple[float, float]] = {}
         self._forex_symbols_cache: tuple[float, list[str]] | None = None
         self._daily_request_date = datetime.now(UTC).date()
         self._daily_request_count = 0
@@ -164,6 +166,56 @@ class TwelveDataClient:
 
             self._cache[cache_key] = (time.monotonic(), candles)
             return [dict(candle) for candle in candles]
+
+    async def price(self, symbol: str) -> float:
+        """Fetch a fresh provider quote for entry-readiness checks."""
+        provider_symbol = self.provider_symbol(symbol)
+        now = time.monotonic()
+        cached = self._price_cache.get(provider_symbol)
+        if cached and now - cached[0] < 5.0:
+            return cached[1]
+
+        async with self._request_lock:
+            now = time.monotonic()
+            cached = self._price_cache.get(provider_symbol)
+            if cached and now - cached[0] < 5.0:
+                return cached[1]
+            if now < self._cooldown_until:
+                raise FXMarketDataError("Twelve Data rate-limit cooldown is active")
+            delay = self._next_request_at - now
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+            self._reserve_daily_credit()
+            try:
+                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                    response = await client.get(
+                        f"{self._base_url}/price",
+                        params={"symbol": provider_symbol},
+                        headers={"Authorization": f"apikey {self._api_key}"},
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 429:
+                    self._cooldown_until = (
+                        time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS
+                    )
+                    self._next_request_at = self._cooldown_until
+                raise FXMarketDataError(
+                    f"Twelve Data price returned HTTP {exc.response.status_code}"
+                ) from None
+            except (httpx.HTTPError, ValueError) as exc:
+                raise FXMarketDataError("Twelve Data price request or JSON parsing failed") from exc
+            try:
+                value = float(payload["price"])
+            except (KeyError, TypeError, ValueError):
+                raise FXMarketDataError("Twelve Data returned an invalid live price") from None
+            if not isfinite(value) or value <= 0:
+                raise FXMarketDataError("Twelve Data returned a non-positive live price")
+            self._price_cache[provider_symbol] = (time.monotonic(), value)
+            return value
+
 
     async def _fetch_time_series(self, params: dict) -> list[dict]:
         try:
