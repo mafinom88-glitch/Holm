@@ -103,7 +103,7 @@ async def test_binance_rate_limit_retries_after_shared_cooldown(monkeypatch):
     monkeypatch.setattr("holm.market_data.httpx.AsyncClient", FakeAsyncClient)
     monkeypatch.setattr("holm.market_data.asyncio.sleep", fake_sleep)
 
-    assert await client._get("https://api.binance.com", "/api/v3/time", {}) == {
+    assert await client._get("https://fapi.binance.com", "/fapi/v1/time", {}) == {
         "ok": True
     }
     assert calls == 2
