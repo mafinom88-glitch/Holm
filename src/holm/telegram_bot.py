@@ -56,7 +56,10 @@ def _market_identity(result) -> tuple[str, str, str]:
     if not match:
         return raw, raw, "نوع السوق غير محدد"
     normalized = match.group(1).strip().upper()
-    quote = next((q for q in _CRYPTO_QUOTES if normalized.endswith(q) and len(normalized) > len(q)), "")
+    quote = next(
+        (q for q in _CRYPTO_QUOTES if normalized.endswith(q) and len(normalized) > len(q)),
+        "",
+    )
     base = normalized[:-len(quote)] if quote else normalized
     name = _ASSET_NAMES.get(base, base)
     return f"{name} ({base})", normalized, "Binance USD-M Futures"
@@ -550,7 +553,9 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     try:
         if len(context.args) > 1 and context.args[1].lower() != "futures":
-            await update.effective_message.reply_text("Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة.")
+            await update.effective_message.reply_text(
+                "Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة."
+            )
             return
         client: BinancePublicClient = context.application.bot_data["market_client"]
         result = await analyze_crypto(client, symbol, settings.min_signal_score, settings)
