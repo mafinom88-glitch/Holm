@@ -24,8 +24,8 @@ def candles(count: int = 56) -> list[dict[str, int | float]]:
 
 def test_backtest_enters_only_on_bar_after_signal():
     report = run_backtest(
-        candles(), "breakout",
-        config=BacktestConfig(max_holding_bars=2),
+        candles(), "breakout", funding_rates=[],
+        config=BacktestConfig(max_holding_bars=2), funding_rates=[],
     )
     assert report.signals >= 1
     assert report.trades
@@ -37,7 +37,7 @@ def test_same_bar_stop_and_target_is_ambiguous_not_win_or_loss():
     data = candles()
     data[51]["high"] = 120.0
     data[51]["low"] = 90.0
-    report = run_backtest(data, "breakout")
+    report = run_backtest(data, "breakout", funding_rates=[])
     assert report.ambiguous == 1
     assert report.filled == 0
 
@@ -120,11 +120,18 @@ def test_walk_forward_windows_only_count_out_of_sample_signals():
     )
     assert len(reports) == 2
     assert all(
-        all(50 * 60_000 <= trade.signal_time < 60 * 60_000
-            for trade in reports[0].trades)
-        for _ in [0]
+        50 * 60_000 <= trade.signal_time < 60 * 60_000
+        for trade in reports[0].trades
     )
     assert all(
         60 * 60_000 <= trade.signal_time < 69 * 60_000
         for trade in reports[1].trades
     )
+
+
+
+def test_missing_funding_history_is_not_silently_treated_as_zero():
+    import pytest
+
+    with pytest.raises(ValueError, match="funding history must be supplied"):
+        run_backtest(candles(), "breakout")
