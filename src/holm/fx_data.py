@@ -291,22 +291,38 @@ class TwelveDataClient:
 
     @staticmethod
     def normalize_values(values: list[dict]) -> list[dict[str, float | int]]:
-        candles = []
+        """Validate and deduplicate provider OHLC candles before analysis/review."""
+        by_timestamp: dict[int, dict[str, float | int]] = {}
         for item in values:
             try:
                 stamp = datetime.fromisoformat(item["datetime"])
                 if stamp.tzinfo is None:
                     stamp = stamp.replace(tzinfo=UTC)
-                candles.append({
-                    "timestamp": int(stamp.timestamp() * 1000),
-                    "open": float(item["open"]),
-                    "high": float(item["high"]),
-                    "low": float(item["low"]),
-                    "close": float(item["close"]),
-                    # FX providers commonly do not expose consolidated traded volume.
-                    "volume": float(item.get("volume") or 0),
-                })
+                timestamp = int(stamp.timestamp() * 1000)
+                open_price = float(item["open"])
+                high = float(item["high"])
+                low = float(item["low"])
+                close = float(item["close"])
+                # FX providers commonly do not expose consolidated traded volume.
+                volume = float(item.get("volume") or 0)
+                prices = (open_price, high, low, close, volume)
+                if (
+                    timestamp < 0
+                    or not all(isfinite(value) for value in prices)
+                    or high < max(open_price, close)
+                    or low > min(open_price, close)
+                    or high < low
+                    or volume < 0
+                ):
+                    continue
+                by_timestamp[timestamp] = {
+                    "timestamp": timestamp,
+                    "open": open_price,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": volume,
+                }
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-        candles.sort(key=lambda candle: candle["timestamp"])
-        return candles
+        return [by_timestamp[timestamp] for timestamp in sorted(by_timestamp)]
