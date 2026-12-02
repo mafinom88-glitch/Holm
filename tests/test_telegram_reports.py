@@ -45,8 +45,12 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 100}
     frame = SimpleNamespace(
-        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85,
+        quality="HIGH", chart_data=[candle, candle], live_price=100.5,
     )
     result = SimpleNamespace(
         symbol="AAAUSDT Futures",
@@ -54,7 +58,7 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     )
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
-    assert app.bot_data["pending_symbols"] == {"AAAUSDT"}
+    assert app.bot_data["pending_symbols"] == set()
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert len(sent) == 1
 
@@ -134,7 +138,7 @@ def test_each_timeframe_report_shows_entry_decision_prices_and_market_type():
     assert "اسم الأصل: Bitcoin (BTC)" in report
     assert "السوق: Binance USD-M Futures" in report
     assert report.count("حالة الدخول:") == 4
-    assert report.count("سعر الدخول: 100 – 101") == 4
+    assert report.count("سعر الدخول: غير جاهز — منطقة الانتظار 100 – 101") == 4
     assert report.count("وقف الخسارة: 99") == 4
     assert report.count("الهدف: 104") == 4
     assert report.count("نسبة النجاح التاريخية: غير متاحة") == 4
@@ -254,8 +258,12 @@ async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 100}
     frame = SimpleNamespace(
-        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85,
+        quality="HIGH", chart_data=[candle, candle], live_price=100.5,
     )
     result = SimpleNamespace(
         symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame}
@@ -557,6 +565,9 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
             "active_alerts": {},
         },
     )
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 100}
     frame = SimpleNamespace(
         status="ALERT_CANDIDATE",
         plan={
@@ -564,6 +575,7 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
             "take_profit": 104.0, "risk_reward": 2.0,
         },
         direction="BUY", score=90, quality="HIGH",
+        chart_data=[candle, candle], live_price=100.5,
     )
     inactive_frames = {
         timeframe: SimpleNamespace(
@@ -579,21 +591,21 @@ async def test_progressive_readiness_updates_at_90_and_100_without_scan_spam(mon
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|WAITING")
-    assert app.bot_data["pending_symbols"] == {"AAAUSDT"}
+    assert app.bot_data["pending_symbols"] == set()
 
     readiness["value"] = 90
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
-    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|HIGH")
+    assert sent == []
 
     readiness["value"] = 95
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
-    assert len(sent) == 2  # No repeat for every small score change.
+    assert sent == []
 
     readiness["value"] = 100
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
     assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].endswith("|READY")
     assert app.bot_data["pending_symbols"] == set()
-    assert len(sent) == 3
+    assert len(sent) == 1
 
 
 
@@ -607,9 +619,12 @@ async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monke
         async def send_message(self, **kwargs):
             sent.append(kwargs)
 
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 10}
     def make_frame():
         return SimpleNamespace(
-            direction="BUY",
+            direction="BUY", chart_data=[candle, candle], live_price=100.5,
             plan={
                 "entry_low": 100.0, "entry_high": 101.0,
                 "stop_loss": 99.0, "take_profit": 104.0,
@@ -663,7 +678,7 @@ async def test_proactive_timeframe_sections_are_sent_by_readiness_priority(monke
         next(label for label in section_labels if label in message)
         for message in sections
     ]
-    assert delivered_order == list(section_labels)
+    assert delivered_order == ["SECTION_1H"]
 
 
 @pytest.mark.asyncio
@@ -682,6 +697,9 @@ async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monke
     )
 
     def make_result(symbol, readiness, analysis_score):
+        now_ms = int(telegram_bot.time.time() * 1000)
+        candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+                  "low": 100.0, "close": 100.8, "volume": 10}
         frame = SimpleNamespace(
             status="ALERT_CANDIDATE",
             plan={
@@ -689,10 +707,8 @@ async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monke
                 "stop_loss": 99.0, "take_profit": 104.0,
                 "risk_reward": 2.0,
             },
-            direction="BUY",
-            score=analysis_score,
-            quality="HIGH",
-            readiness=readiness,
+            direction="BUY", score=analysis_score, quality="HIGH",
+            readiness=readiness, chart_data=[candle, candle], live_price=100.5,
         )
         return SimpleNamespace(
             symbol=f"{symbol} Futures",
@@ -716,11 +732,7 @@ async def test_proactive_symbols_are_sent_by_highest_entry_readiness_first(monke
         app, [lower, highest, middle], "active_alerts"
     )
 
-    assert sent_symbols == [
-        "HIGHUSDT Futures",
-        "MIDUSDT Futures",
-        "LOWUSDT Futures",
-    ]
+    assert sent_symbols == ["HIGHUSDT Futures"]
 
 
 @pytest.mark.asyncio
@@ -738,10 +750,14 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
         lambda frame, timeframe: frame.readiness,
     )
 
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 10}
     def make_frame(readiness, plan):
         return SimpleNamespace(
             status="ALERT_CANDIDATE", plan=plan, direction="BUY",
             score=90, quality="HIGH", readiness=readiness,
+            chart_data=[candle, candle], live_price=100.5,
         )
 
     stable_plan = {
@@ -763,7 +779,7 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
         symbol="BBBUSDT Futures",
         timeframe_analyses={"15m": make_frame(90, stable_plan)},
     )
-    stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|2.0|READY"
+    stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|READY"
     app = SimpleNamespace(
         bot=object(),
         bot_data={
@@ -801,7 +817,7 @@ async def test_failed_recipient_retries_without_resending_to_successful_chat(mon
     monkeypatch.setattr(telegram_bot, "set_state", fake_set_state)
     monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
     monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
-    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda frame, timeframe: 92)
+    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda frame, timeframe: 100)
 
     app = SimpleNamespace(
         bot=object(),
@@ -810,6 +826,9 @@ async def test_failed_recipient_retries_without_resending_to_successful_chat(mon
             "active_alerts": {},
         },
     )
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 100}
     frame = SimpleNamespace(
         status="ALERT_CANDIDATE",
         plan={
@@ -817,6 +836,7 @@ async def test_failed_recipient_retries_without_resending_to_successful_chat(mon
             "take_profit": 104.0, "risk_reward": 2.0,
         },
         direction="BUY", score=90, quality="HIGH",
+        chart_data=[candle, candle], live_price=100.5,
     )
     result = SimpleNamespace(
         symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame}
@@ -1019,6 +1039,9 @@ async def test_proactive_alerts_honor_configured_minimum_signal_score(monkeypatc
     )
 
     def make_result(symbol, score):
+        now_ms = int(telegram_bot.time.time() * 1000)
+        candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+                  "low": 100.0, "close": 100.8, "volume": 10}
         frame = SimpleNamespace(
             status="ALERT_CANDIDATE",
             plan={
@@ -1026,6 +1049,7 @@ async def test_proactive_alerts_honor_configured_minimum_signal_score(monkeypatc
                 "stop_loss": 99.0, "take_profit": 104.0, "risk_reward": 2.0,
             },
             direction="BUY", score=score, quality="HIGH",
+            chart_data=[candle, candle], live_price=100.5,
         )
         return SimpleNamespace(
             symbol=f"{symbol} Futures",
