@@ -720,6 +720,10 @@ async def _send_changed_opportunities(
             prepared.append((max(changed_priorities, default=(0, 0)), result, per_chat))
 
     prepared.sort(key=lambda item: item[0], reverse=True)
+    # Persist removals caused by invalidated/vanished setups even when there
+    # are no new alerts to send (or a later Telegram delivery fails).
+    set_state(state_key, active_by_chat)
+    set_state(active_key, legacy_active)
     for _, result, per_chat in prepared:
         news = _news_for_result(app, result)
         for chat_id in settings.allowed_chat_ids:
