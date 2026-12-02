@@ -728,7 +728,7 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
             "هذا تقييم تاريخي للخطط المرسلة وليس ضماناً للنتائج أو تنفيذاً للصفقات.",
         ])
         try:
-            await app.bot.send_message(chat_id=chat_id, text="\\n".join(lines))
+            await app.bot.send_message(chat_id=chat_id, text="\n".join(lines))
         except Exception:
             log.exception("Could not deliver Holm performance summary to chat %s", chat_id)
 
