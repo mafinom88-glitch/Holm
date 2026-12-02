@@ -357,12 +357,37 @@ async def scan_market_universe_batch(
         for market in ("spot", "futures")
     ]
     ordered_universe = _prioritize_universe(universe, priority)
-    start = cursor % len(ordered_universe)
+    preferred = [item for item in priority if item in set(universe)]
+    preferred_set = set(preferred)
+    remainder = [item for item in ordered_universe if item not in preferred_set]
     count = min(max(batch_size, 1), len(ordered_universe))
-    batch = [
-        ordered_universe[(start + offset) % len(ordered_universe)]
-        for offset in range(count)
-    ]
+
+    if preferred and remainder and count > 1:
+        # Reserve two of twelve slots for core markets on every cycle. Rotate
+        # through the core list independently while the remaining slots keep
+        # advancing through the complete long-tail universe.
+        priority_slots = min(2, max(1, count // 6), len(preferred), count - 1)
+        remainder_slots = count - priority_slots
+        cycle = cursor // remainder_slots
+        priority_start = (cycle * priority_slots) % len(preferred)
+        remainder_start = cursor % len(remainder)
+        batch = [
+            preferred[(priority_start + offset) % len(preferred)]
+            for offset in range(priority_slots)
+        ]
+        batch.extend(
+            remainder[(remainder_start + offset) % len(remainder)]
+            for offset in range(min(remainder_slots, len(remainder)))
+        )
+        next_cursor = cursor + remainder_slots
+    else:
+        start = cursor % len(ordered_universe)
+        batch = [
+            ordered_universe[(start + offset) % len(ordered_universe)]
+            for offset in range(count)
+        ]
+        next_cursor = (start + count) % len(ordered_universe)
+
     results: list[Analysis] = []
     for market, symbol in batch:
         try:
@@ -372,7 +397,7 @@ async def scan_market_universe_batch(
             ))
         except Exception:
             log.exception("Autonomous scan failed for %s (%s)", symbol, market)
-    return results, (start + count) % len(universe), universe
+    return results, next_cursor, universe
 
 
 async def scan_fx_universe_batch(
