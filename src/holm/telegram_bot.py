@@ -132,10 +132,11 @@ def _translate_line(line: str) -> str:
             else "المنطقة لم تُختبر بعد"
         )
         return f"منطقة فجوة قيمة عادلة (FVG) {side} بين {fvg.group(2)} و{fvg.group(3)}؛ {state}"
-    if line.startswith("1h close below "):
-        return "إغلاق فريم الساعة أسفل " + line.removeprefix("1h close below ") + " يبطل السيناريو"
-    if line.startswith("1h close above "):
-        return "إغلاق فريم الساعة أعلى " + line.removeprefix("1h close above ") + " يبطل السيناريو"
+    invalidation = re.match(r"^(15m|1h|4h|1d) close (below|above) (.+)$", line)
+    if invalidation:
+        frame = _TIMEFRAME_AR[invalidation.group(1)]
+        relation = "أسفل" if invalidation.group(2) == "below" else "أعلى"
+        return f"إغلاق فريم {frame} {relation} {invalidation.group(3)} يبطل السيناريو"
     if line.startswith("Latest ") and " candle is stale" in line:
         return "بيانات الشموع قديمة: " + line
     if line.startswith("Not enough "):
@@ -260,7 +261,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "Binance: بيانات السوق العامة Spot/Futures فقط\n"
         f"مزود الفوركس والذهب للقراءة فقط: {fx_state}\n"
         f"مصدر أخبار العملات والفوركس: {news_state}\n"
-        "الأطر الزمنية: 15 دقيقة، ساعة، 4 ساعات، يومي"
+        "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي"
     )
 
 
