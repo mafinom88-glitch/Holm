@@ -150,6 +150,42 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
     return score
 
 
+ 
+def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
+    """Return entry/SL/TP only when the setup is actionable at the live price."""
+    if _entry_readiness_score(item, timeframe) != 100:
+        return None
+    plan = getattr(item, "plan", None)
+    live_price = getattr(item, "live_price", None)
+    if not plan or live_price is None:
+        return None
+    entry = float(live_price)
+    stop = float(plan["stop_loss"])
+    target = float(plan["take_profit"])
+    if item.direction == "BUY":
+        valid_geometry = stop < entry < target
+    elif item.direction == "SELL":
+        valid_geometry = target < entry < stop
+    else:
+        return None
+    if not valid_geometry:
+        return None
+    risk = abs(entry - stop)
+    reward = abs(target - entry)
+    risk_reward = reward / risk if risk > 0 else 0.0
+    if risk_reward < 1.5:
+        return None
+    return {
+        **plan,
+        "entry": entry,
+        "entry_low": entry,
+        "entry_high": entry,
+        "stop_loss": stop,
+        "take_profit": target,
+        "risk_reward": round(risk_reward, 2),
+    }
+
+
 def _historical_rate_text() -> str:
     return (
         "نسبة النجاح التاريخية: غير متاحة (لا توجد عينة كافية من نتائج "
@@ -293,8 +329,11 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             item = timeframe_analyses[timeframe]
             label = _TIMEFRAME_AR[timeframe]
             direction = _DIRECTION_AR.get(item.direction, item.direction)
+            confirmed_levels = _confirmed_trade_levels(item, timeframe)
             status = (
-                "فرصة مشروطة مكتملة التحليل"
+                "فرصة مؤكدة وجاهزة للدخول الآن"
+                if confirmed_levels
+                else "فرصة قيد الانتظار — لن تُرسل كتنبيه تداول"
                 if item.status == "ALERT_CANDIDATE" and item.plan
                 else "تعذر تقييم هذا الفريم"
                 if item.quality in {
@@ -314,16 +353,25 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                 report.append("الأدلة:")
                 report.extend(f"• {_translate_line(note)}" for note in item.evidence[:5])
             if item.plan:
-                plan = item.plan
+                plan = confirmed_levels or item.plan
+                entry_text = (
+                    f"{plan['entry']:g} (السعر اللحظي)"
+                    if confirmed_levels
+                    else f"غير جاهز — منطقة الانتظار {plan['entry_low']:g} – {plan['entry_high']:g}"
+                )
                 report.extend([
                     "قرار الدخول:",
                     f"اكتمال شروط الدخول: {_entry_readiness_score(item, timeframe)}/100",
                     f"حالة الدخول: {_entry_readiness(item, timeframe)}",
-                    f"سعر الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
+                    f"سعر الدخول: {entry_text}",
                     f"وقف الخسارة: {plan['stop_loss']:g}",
                     f"الهدف: {plan['take_profit']:g}",
                     f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
-                    f"شروط الدخول: {_translate_line(plan['entry_condition'])}",
+                    (
+                        "شروط الدخول: تأكدت شمعة الإغلاق وإعادة الاختبار؛ السعر الحالي داخل المنطقة."
+                        if confirmed_levels
+                        else f"شروط الدخول غير مكتملة: {_translate_line(plan['entry_condition'])}"
+                    ),
                     f"إبطال السيناريو: {_translate_line(plan['invalidation'])}",
                 ])
             else:
@@ -389,12 +437,10 @@ def _copy_keyboard(
             continue
         label = {"15m": "15د", "1h": "1س", "4h": "4س", "1d": "يومي"}[timeframe]
         plan = item.plan
-        entry = (
-            f"{plan['entry_low']:g} - {plan['entry_high']:g}"
-            if plan else "غير متاح"
-        )
-        stop = f"{plan['stop_loss']:g}" if plan else "غير متاح"
-        target = f"{plan['take_profit']:g}" if plan else "غير متاح"
+        levels = _confirmed_trade_levels(item, timeframe)
+        entry = f"{levels['entry']:g}" if levels else "لا يوجد دخول مؤكد"
+        stop = f"{levels['stop_loss']:g}" if levels else "غير متاح"
+        target = f"{levels['take_profit']:g}" if levels else "غير متاح"
         rows.append([
             InlineKeyboardButton(
                 f"{label} الأصل", copy_text=CopyTextButton(text=asset_text)
@@ -548,16 +594,19 @@ async def _send_result(
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
+        confirmed_levels = (
+            _confirmed_trade_levels(item, timeframe)
+            if timeframe in _TIMEFRAME_SECONDS else None
+        )
         if (
-            timeframe in _TIMEFRAME_SECONDS and item.plan
-            and _entry_readiness_score(item, timeframe) == 100
+            confirmed_levels
             and (record_timeframes is None or timeframe in record_timeframes)
         ):
             try:
                 record_report(
                     chat_id=chat_id, symbol=symbol, market=market,
                     timeframe=timeframe, direction=item.direction,
-                    plan=item.plan, sent_at_ms=sent_at_ms,
+                    plan=confirmed_levels, sent_at_ms=sent_at_ms,
                 )
             except Exception:
                 log.exception("Could not persist reported setup %s %s", symbol, timeframe)
@@ -675,7 +724,6 @@ async def _send_changed_opportunities(
         }
     active_by_chat: dict[str, dict[str, str]] = app.bot_data[state_key]
     legacy_active: dict[str, str] = app.bot_data.setdefault(active_key, {})
-    pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
     prepared: list[
         tuple[tuple[int, int], object, dict[int, tuple[set[str], dict[str, str]]]]
     ] = []
@@ -687,9 +735,6 @@ async def _send_changed_opportunities(
         frames = result.timeframe_analyses or {}
         per_chat: dict[int, tuple[set[str], dict[str, str]]] = {}
         changed_priorities: list[tuple[int, int]] = []
-        symbol_has_pending = False
-        pending_symbol = _market_identity(result)[1]
-        preserve_pending = False
         transient_quality = {
             "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
             "DATA_ERROR", "INVALID_DATA", "NO_DATA",
@@ -699,7 +744,6 @@ async def _send_changed_opportunities(
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
             if frame is None or frame.quality in transient_quality:
-                preserve_pending = preserve_pending or pending_symbol in pending_symbols
                 continue
             if (
                 frame.status != "ALERT_CANDIDATE"
@@ -710,18 +754,18 @@ async def _send_changed_opportunities(
                 legacy_active.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe)
-            state = (
-                "READY" if readiness == 100
-                else "HIGH" if readiness >= 90
-                else "WAITING"
-            )
-            if state != "READY":
-                symbol_has_pending = True
+            confirmed_levels = _confirmed_trade_levels(frame, timeframe)
+            if not confirmed_levels:
+                # Pending FVG/retest setups are deliberately not queued or notified.
+                for chat_state in active_by_chat.values():
+                    chat_state.pop(key, None)
+                legacy_active.pop(key, None)
+                continue
             plan = frame.plan
             fingerprint = "|".join(str(plan.get(field, "")) for field in (
-                "entry_low", "entry_high", "stop_loss", "take_profit", "risk_reward",
+                "entry_low", "entry_high", "stop_loss", "take_profit",
             ))
-            fingerprint = f"{frame.direction}|{fingerprint}|{state}"
+            fingerprint = f"{frame.direction}|{fingerprint}|READY"
             for chat_id in settings.allowed_chat_ids:
                 chat_state = active_by_chat.setdefault(str(chat_id), {})
                 if chat_state.get(key) != fingerprint:
@@ -731,10 +775,6 @@ async def _send_changed_opportunities(
                     timeframes.add(timeframe)
                     fingerprints[key] = fingerprint
                     changed_priorities.append((readiness, frame.score))
-        if symbol_has_pending or preserve_pending:
-            pending_symbols.add(pending_symbol)
-        else:
-            pending_symbols.discard(pending_symbol)
         if per_chat:
             prepared.append((max(changed_priorities, default=(0, 0)), result, per_chat))
 
@@ -767,8 +807,8 @@ async def _send_changed_opportunities(
             set_state(state_key, active_by_chat)
             set_state(active_key, legacy_active)
 
-    app.bot_data["pending_symbols"] = pending_symbols
-    set_state("pending_symbols", sorted(pending_symbols))
+    app.bot_data["pending_symbols"] = set()
+    set_state("pending_symbols", [])
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -799,18 +839,6 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                     await app.bot.send_message(chat_id=chat_id, text=message)
             known.update(universe)
             set_state("known_market_symbols", [list(item) for item in sorted(known)])
-        # Re-evaluate every qualifying waiting symbol on each scan cycle,
-        # even when the rotating universe batch would not normally revisit it.
-        pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
-        scanned_symbols = {_market_identity(item)[1] for item in results}
-        for pending_symbol in sorted(pending_symbols - scanned_symbols):
-            try:
-                refreshed = await analyze_crypto(
-                    client, pending_symbol, settings.min_signal_score, settings
-                )
-                results.append(refreshed)
-            except Exception:
-                log.exception("Pending setup recheck failed for %s", pending_symbol)
         await _send_changed_opportunities(app, results, "active_alerts")
     except Exception:
         log.exception("Autonomous full-universe crypto scan failed")
