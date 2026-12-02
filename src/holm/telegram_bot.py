@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from typing import Any
 
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes
