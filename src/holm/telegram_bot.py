@@ -633,7 +633,7 @@ async def _send_changed_opportunities(
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
         symbol_has_pending = False
-        preserve_pending = result.symbol in pending_symbols
+        preserve_pending = False
         transient_quality = {
             "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
             "DATA_ERROR", "INVALID_DATA", "NO_DATA",
