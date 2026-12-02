@@ -145,7 +145,7 @@ async def test_fx_universe_scanner_rotates_through_provider_pairs(monkeypatch):
         FakeClient(), Settings(), cursor=0, batch_size=2
     )
     second, next_cursor, _ = await scanner.scan_fx_universe_batch(
-        FakeClient(), Settings(), cursor=cursor, batch_size=2
+        FakeClient(), Settings(), cursor=cursor, batch_size=1
     )
 
     assert len(first) == 2
