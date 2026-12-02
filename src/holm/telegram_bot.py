@@ -112,10 +112,12 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
         )
     if not touched:
         return "انتظار: لم تعد الشمعة المغلقة تختبر منطقة الدخول؛ انتظر إعادة الاختبار."
+    if not price_inside:
+        return "انتظار: السعر الحالي خرج من منطقة الدخول؛ انتظر إعادة اختبار جديدة ولا تطارد السعر."
     if not close_inside or not (bullish if item.direction == "BUY" else bearish):
         side = "صاعداً" if item.direction == "BUY" else "هابطاً"
         return f"انتظار: نحتاج إغلاقاً {side} مؤكداً داخل منطقة الدخول."
-    return "انتظار: تحقق الإغلاق، لكن السعر الحالي خرج من منطقة الدخول؛ لا تطارد السعر."
+    return "انتظار: لم يكتمل تأكيد الدخول؛ انتظر إغلاقاً جديداً داخل المنطقة."
 
 
 def _historical_rate_text() -> str:
