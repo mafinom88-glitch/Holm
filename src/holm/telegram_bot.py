@@ -660,8 +660,14 @@ async def _send_changed_opportunities(
                 active.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe)
-            state = "READY" if readiness == 100 else "WAITING"
-            if state == "WAITING":
+            # Notify on meaningful readiness milestones without spamming every scan:
+            # WAITING (<90), HIGH (90-99), then READY (100).
+            state = (
+                "READY" if readiness == 100
+                else "HIGH" if readiness >= 90
+                else "WAITING"
+            )
+            if state != "READY":
                 symbol_has_pending = True
             plan = frame.plan
             fingerprint = "|".join(str(plan.get(field, "")) for field in (
