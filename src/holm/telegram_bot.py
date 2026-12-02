@@ -110,6 +110,45 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     return "انتظار: لم يكتمل تأكيد الدخول؛ انتظر إغلاقاً جديداً داخل المنطقة."
 
 
+def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> int:
+    """Score completion of entry conditions, never probability of profit."""
+    plan = item.plan
+    if not plan:
+        return 0
+    score = 10  # A valid, risk-defined plan exists.
+    candles = getattr(item, "chart_data", None) or []
+    if len(candles) < 2:
+        return score
+    seconds = _TIMEFRAME_SECONDS[timeframe]
+    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    closed = next(
+        (candle for candle in reversed(candles)
+         if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms),
+        None,
+    )
+    if closed is None:
+        return score
+    score += 15  # A fully closed confirmation candle is available.
+    live_price = getattr(item, "live_price", None)
+    if live_price is not None:
+        score += 10  # A current Futures price is available.
+    entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    low, high = float(closed["low"]), float(closed["high"])
+    close, open_price = float(closed["close"]), float(closed["open"])
+    touched = low <= entry_high and high >= entry_low
+    if touched:
+        score += 15
+    close_inside = entry_low <= close <= entry_high
+    if close_inside:
+        score += 15
+    directional = close > open_price if item.direction == "BUY" else close < open_price
+    if directional:
+        score += 15
+    if live_price is not None and entry_low <= float(live_price) <= entry_high:
+        score += 20
+    return score
+
+
 def _historical_rate_text() -> str:
     return (
         "نسبة النجاح التاريخية: غير متاحة (لا توجد عينة كافية من نتائج "
@@ -277,6 +316,7 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                 plan = item.plan
                 report.extend([
                     "قرار الدخول:",
+                    f"اكتمال شروط الدخول: {_entry_readiness_score(item, timeframe)}/100",
                     f"حالة الدخول: {_entry_readiness(item, timeframe)}",
                     f"سعر الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
                     f"وقف الخسارة: {plan['stop_loss']:g}",
@@ -415,6 +455,13 @@ async def _send_result(
                 if timeframe in record_timeframes
             ]
         )
+        if record_timeframes is not None:
+            heading_positions.sort(
+                key=lambda pair: (
+                    -_entry_readiness_score(frames[pair[1]], pair[1]),
+                    pair[0],
+                )
+            )
         first_position = all_heading_positions[0][0]
         header = report[:first_position].strip()
         if header:
@@ -476,6 +523,7 @@ async def _send_result(
     for timeframe, item in frames.items():
         if (
             timeframe in _TIMEFRAME_SECONDS and item.plan
+            and _entry_readiness_score(item, timeframe) == 100
             and (record_timeframes is None or timeframe in record_timeframes)
         ):
             try:
@@ -571,37 +619,72 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def _send_changed_opportunities(
     app: Application, results: list, active_key: str
 ) -> None:
+    """Prioritize ready setups and retain qualifying incomplete setups for rechecks."""
     settings: Settings = app.bot_data["settings"]
     active: dict[str, str] = app.bot_data[active_key]
-    for result in results:
+    pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
+
+    def priority(result) -> tuple[int, int]:
+        candidates = [
+            (_entry_readiness_score(frame, timeframe), frame.score)
+            for timeframe, frame in (result.timeframe_analyses or {}).items()
+            if timeframe in _TIMEFRAME_SECONDS
+            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score > 80
+        ]
+        return max(candidates, default=(0, 0))
+
+    # Notify the most entry-ready candidates first; analysis quality breaks ties.
+    for result in sorted(results, key=priority, reverse=True):
         frames = result.timeframe_analyses or {}
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
+        symbol_has_pending = False
+        preserve_pending = False
+        transient_quality = {
+            "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
+            "DATA_ERROR", "INVALID_DATA", "NO_DATA",
+        }
         for timeframe in ("15m", "1h", "4h", "1d"):
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
-            if frame is None or frame.status != "ALERT_CANDIDATE" or not frame.plan:
+            # Missing/stale/API-error data must not erase an existing watch.
+            if frame is None or frame.quality in transient_quality:
+                preserve_pending = preserve_pending or result.symbol in pending_symbols
+                continue
+            # The minimum analysis-quality gate is separate from entry readiness.
+            if (
+                frame.status != "ALERT_CANDIDATE"
+                or not frame.plan or frame.score <= 80
+            ):
                 active.pop(key, None)
                 continue
+            readiness = _entry_readiness_score(frame, timeframe)
+            state = "READY" if readiness == 100 else "WAITING"
+            if state == "WAITING":
+                symbol_has_pending = True
             plan = frame.plan
             fingerprint = "|".join(str(plan.get(field, "")) for field in (
-                "direction", "entry_low", "entry_high", "stop_loss", "take_profit",
-                "risk_reward",
+                "entry_low", "entry_high", "stop_loss", "take_profit", "risk_reward",
             ))
-            fingerprint = f"{frame.direction}|{fingerprint}"
+            fingerprint = f"{frame.direction}|{fingerprint}|{state}"
             if active.get(key) != fingerprint:
                 changed_timeframes.add(timeframe)
                 pending_fingerprints[key] = fingerprint
+        if symbol_has_pending or preserve_pending:
+            pending_symbols.add(result.symbol)
+        else:
+            pending_symbols.discard(result.symbol)
         if changed_timeframes:
             news = _news_for_result(app, result)
-            # Mark a setup as delivered only after every allowlisted chat accepts it.
             for chat_id in settings.allowed_chat_ids:
                 await _send_result(
                     app.bot, chat_id, result, news,
                     record_timeframes=changed_timeframes,
                 )
             active.update(pending_fingerprints)
+    app.bot_data["pending_symbols"] = pending_symbols
     set_state(active_key, active)
+    set_state("pending_symbols", sorted(pending_symbols))
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -632,6 +715,18 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                     await app.bot.send_message(chat_id=chat_id, text=message)
             known.update(universe)
             set_state("known_market_symbols", [list(item) for item in sorted(known)])
+        # Re-evaluate every qualifying waiting symbol on each scan cycle,
+        # even when the rotating universe batch would not normally revisit it.
+        pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
+        scanned_symbols = {item.symbol for item in results}
+        for pending_symbol in sorted(pending_symbols - scanned_symbols):
+            try:
+                refreshed = await analyze_crypto(
+                    client, pending_symbol, settings.min_signal_score, settings
+                )
+                results.append(refreshed)
+            except Exception:
+                log.exception("Pending setup recheck failed for %s", pending_symbol)
         await _send_changed_opportunities(app, results, "active_alerts")
     except Exception:
         log.exception("Autonomous full-universe crypto scan failed")
@@ -838,6 +933,7 @@ def build_application(settings: Settings) -> Application:
         saved_markets, saved_alerts,
     )
     app.bot_data["active_alerts"] = futures_alerts
+    app.bot_data["pending_symbols"] = set(get_state("pending_symbols", []))
     app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0
     app.bot_data["known_market_symbols"] = futures_markets
