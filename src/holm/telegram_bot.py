@@ -633,12 +633,21 @@ async def _send_changed_opportunities(
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
         symbol_has_pending = False
+        preserve_pending = result.symbol in pending_symbols
+        transient_quality = {
+            "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
+            "DATA_ERROR", "INVALID_DATA", "NO_DATA",
+        }
         for timeframe in ("15m", "1h", "4h", "1d"):
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
+            # Missing/stale/API-error data must not erase an existing watch.
+            if frame is None or frame.quality in transient_quality:
+                preserve_pending = preserve_pending or result.symbol in pending_symbols
+                continue
             # The minimum analysis-quality gate is separate from entry readiness.
             if (
-                frame is None or frame.status != "ALERT_CANDIDATE"
+                frame.status != "ALERT_CANDIDATE"
                 or not frame.plan or frame.score < 80
             ):
                 active.pop(key, None)
@@ -655,7 +664,7 @@ async def _send_changed_opportunities(
             if active.get(key) != fingerprint:
                 changed_timeframes.add(timeframe)
                 pending_fingerprints[key] = fingerprint
-        if symbol_has_pending:
+        if symbol_has_pending or preserve_pending:
             pending_symbols.add(result.symbol)
         else:
             pending_symbols.discard(result.symbol)
