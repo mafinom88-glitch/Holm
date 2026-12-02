@@ -234,4 +234,4 @@ def test_copy_keyboard_can_be_limited_to_one_timeframe():
 
     assert keyboard is not None
     assert len(keyboard.inline_keyboard) == 1
-    assert all(button.text.startswith(("1س")) for button in keyboard.inline_keyboard[0])
+    assert all(button.text.startswith("1س") for button in keyboard.inline_keyboard[0])
