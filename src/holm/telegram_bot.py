@@ -763,6 +763,10 @@ async def _post_init(app: Application) -> None:
 
 
 def build_application(settings: Settings) -> Application:
+    # httpx logs full request URLs at INFO; Telegram bot URLs contain the bot token.
+    # Keep transport logs quiet so credentials never enter container logs.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     if not settings.telegram_token or not settings.allowed_chat_ids:
         raise RuntimeError(
             "HOLM_TELEGRAM_TOKEN and allowlisted HOLM_TELEGRAM_CHAT_IDS are required"
