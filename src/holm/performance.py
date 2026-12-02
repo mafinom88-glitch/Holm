@@ -202,3 +202,9 @@ def set_state(key: str, value: Any, *, db_path: str = DEFAULT_DB_PATH) -> None:
             """,
             (key, encoded, int(time.time() * 1000)),
         )
+
+
+def delete_state(key: str, *, db_path: str = DEFAULT_DB_PATH) -> None:
+    """Delete one obsolete state key without touching reports or other state."""
+    with _connect(db_path) as connection:
+        connection.execute("DELETE FROM app_state WHERE key = ?", (key,))

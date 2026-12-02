@@ -14,7 +14,6 @@ Signals are probabilistic analysis, not guarantees or personal financial advice.
 - Timeframes: 15m, 1h, 4h, and 1d.
 - Telegram: interactive analysis commands and automatic Futures alerts.
 - Optional Finnhub crypto news; only headlines published within the previous 60 minutes are shown.
-- Binance Spot, Forex, XAU/USD, Twelve Data, and MT5 are not part of the active application.
 - No web dashboard.
 
 ## Development

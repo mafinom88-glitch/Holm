@@ -85,7 +85,7 @@ def _order_block_candidate(candles: list[dict]) -> str | None:
 
 
 def analyze_candles(
-    symbol: str, candles: list[dict], min_score: int = 75, volume_is_real: bool = True
+    symbol: str, candles: list[dict], min_score: int = 75
 ) -> Analysis:
     """Conservative scoring; no fabricated entry, stop or target prices."""
     if len(candles) < 30:
@@ -127,23 +127,12 @@ def analyze_candles(
         evidence.append("Close broke below prior 19-candle range")
     else:
         cautions.append("No confirmed close beyond the recent range")
-    if volume_is_real:
-        avg_volume = mean(volumes[-21:-1])
-        if avg_volume > 0 and volumes[-1] > avg_volume * 1.5:
-            score += 15
-            evidence.append("Volume exceeds recent average by 50%")
-        else:
-            cautions.append("No material volume expansion")
+    avg_volume = mean(volumes[-21:-1])
+    if avg_volume > 0 and volumes[-1] > avg_volume * 1.5:
+        score += 15
+        evidence.append("Volume exceeds recent average by 50%")
     else:
-        ranges = [high - low for high, low in zip(highs, lows, strict=True)]
-        avg_range = mean(ranges[-21:-1])
-        if avg_range > 0 and ranges[-1] > avg_range * 1.5:
-            score += 15
-            evidence.append(
-                "Candle range expands above average (FX range proxy, not volume)"
-            )
-        else:
-            cautions.append("No material candle-range expansion; FX tick volume unavailable")
+        cautions.append("No material volume expansion")
     window_highs, window_lows = highs[-60:], lows[-60:]
     swing_highs, swing_lows = _swing_points(candles[-60:])
     if len(swing_highs) >= 2 and len(swing_lows) >= 2:

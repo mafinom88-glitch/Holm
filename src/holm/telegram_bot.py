@@ -13,6 +13,7 @@ from holm.config import Settings
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
+    delete_state,
     due_reports,
     evaluate_setup,
     finish_report,
@@ -45,11 +46,6 @@ _ASSET_NAMES = {
     "XRP": "XRP", "ADA": "Cardano", "DOGE": "Dogecoin", "AIA": "AIA",
 }
 _CRYPTO_QUOTES = ("USDT", "USDC", "FDUSD", "BUSD", "TUSD", "BTC", "ETH", "BNB")
-_FIAT_CURRENCIES = frozenset({
-    "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "CNY", "CNH",
-    "HKD", "SGD", "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "ZAR",
-    "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD",
-})
 
 
 def _market_identity(result) -> tuple[str, str, str]:
@@ -153,10 +149,6 @@ def _translate_line(line: str) -> str:
         ("Close broke below prior 19-candle range", "الإغلاق كسر أسفل نطاق الشموع الـ19 السابقة"),
         ("Volume exceeds recent average by 50%", "الحجم تجاوز متوسطه الأخير بنسبة 50%"),
         (
-            "Candle range expands above average (FX range proxy, not volume)",
-            "مدى الشمعة أعلى من المتوسط (بديل تقريبي، وليس حجماً متداولاً)",
-        ),
-        (
             "Possible sell-side liquidity sweep and reclaim",
             "احتمال سحب سيولة بيعية ثم استعادة المستوى",
         ),
@@ -166,10 +158,6 @@ def _translate_line(line: str) -> str:
         ),
         ("No confirmed close beyond the recent range", "لا يوجد إغلاق مؤكد خارج النطاق الأخير"),
         ("No material volume expansion", "لا يوجد ارتفاع واضح في حجم التداول"),
-        (
-            "No material candle-range expansion; FX tick volume unavailable",
-            "لا يوجد اتساع واضح في مدى الشمعة؛ حجم تداول الفوركس غير متاح",
-        ),
         (
             "Swing structure does not fully confirm direction",
             "بنية القمم والقيعان لا تؤكد الاتجاه بالكامل",
@@ -554,19 +542,10 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not symbol.isalnum() or len(symbol) > 20:
         await update.effective_message.reply_text("الرمز غير صالح.")
         return
-    if symbol == "XAUUSD" or (
-        len(symbol) == 6
-        and symbol[:3] in _FIAT_CURRENCIES
-        and symbol[3:] in _FIAT_CURRENCIES
-    ):
-        await update.effective_message.reply_text(
-            "الفوركس والذهب خارج نطاق Holm الحالي؛ يدعم عقود Binance USD-M Futures فقط."
-        )
-        return
     try:
         if len(context.args) > 1 and context.args[1].lower() != "futures":
             await update.effective_message.reply_text(
-                "Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة."
+                "صيغة الأمر غير صحيحة. استخدم /analyze BTCUSDT أو /analyze BTCUSDT futures."
             )
             return
         client: BinancePublicClient = context.application.bot_data["market_client"]
@@ -874,6 +853,9 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["known_listing_urls"] = set(get_state("known_listing_urls", []))
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set(get_state("news_sent_ids", []))
+    # Remove obsolete Forex scanner cursors and alert caches from the Futures-only DB.
+    for legacy_key in ("fx_scan_cursor", "known_fx_symbols", "active_fx_alerts"):
+        delete_state(legacy_key)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
