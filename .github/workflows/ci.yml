@@ -64,15 +64,15 @@ jobs:
           test -n "$HOLM_VPS_KNOWN_HOSTS"
           mkdir -p "$HOME/.ssh"
           chmod 700 "$HOME/.ssh"
-          printf '%s\\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_deploy"
-          printf '%s\\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_deploy"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/holm_deploy" "$HOME/.ssh/known_hosts"
 
       - name: Package source without secrets
         run: |
           set -euo pipefail
-          tar -czf "$RUNNER_TEMP/holm-source.tar.gz" \\
-            --exclude=.git --exclude=.env --exclude=.venv \\
+          tar -czf "$RUNNER_TEMP/holm-source.tar.gz" \
+            --exclude=.git --exclude=.env --exclude=.venv \
             --exclude=__pycache__ --exclude=.pytest_cache .
 
       - name: Transfer and deploy only to ~/Holm
@@ -83,11 +83,11 @@ jobs:
           set -euo pipefail
           test -n "$HOLM_VPS_HOST"
           test -n "$HOLM_VPS_USER"
-          SSH=(ssh -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \\
+          SSH=(ssh -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
-          SCP=(scp -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \\
+          SCP=(scp -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
-          "${SCP[@]}" "$RUNNER_TEMP/holm-source.tar.gz" \\
+          "${SCP[@]}" "$RUNNER_TEMP/holm-source.tar.gz" \
             "$HOLM_VPS_USER@$HOLM_VPS_HOST:/tmp/holm-source.tar.gz"
           "${SSH[@]}" "$HOLM_VPS_USER@$HOLM_VPS_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
