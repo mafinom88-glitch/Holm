@@ -34,6 +34,93 @@ _STATUS_AR = {"ALERT_CANDIDATE": "فرصة محتملة", "NO_SIGNAL": "لا ت�
 _TIMEFRAME_AR = {"15m": "15 دقيقة", "1h": "ساعة", "4h": "4 ساعات", "1d": "يومي"}
 
 
+_TIMEFRAME_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+_ASSET_NAMES = {
+    "BTC": "Bitcoin", "ETH": "Ethereum", "BNB": "BNB", "SOL": "Solana",
+    "XRP": "XRP", "ADA": "Cardano", "DOGE": "Dogecoin", "AIA": "AIA",
+    "EUR": "اليورو", "USD": "الدولار الأمريكي", "GBP": "الجنيه الإسترليني",
+    "JPY": "الين الياباني", "CHF": "الفرنك السويسري", "AUD": "الدولار الأسترالي",
+    "CAD": "الدولار الكندي", "NZD": "الدولار النيوزيلندي",
+    "XAU": "الذهب",
+}
+_CRYPTO_QUOTES = (
+    "USDT", "USDC", "FDUSD", "BUSD", "TUSD", "BTC", "ETH", "BNB",
+    "EUR", "TRY", "BRL", "USD",
+)
+
+
+def _market_identity(result) -> tuple[str, str, str]:
+    """Return a safe display name, exact symbol, and venue label."""
+    raw = str(result.symbol)
+    match = re.match(r"^(.*?)\s+(Spot|Futures|FX data feed)$", raw, re.IGNORECASE)
+    if not match:
+        return raw, raw, "نوع السوق غير محدد"
+    symbol, market = match.group(1).strip(), match.group(2).lower()
+    if market == "fx data feed":
+        normalized = symbol.replace("/", "").upper()
+        if normalized == "XAUUSD":
+            return "الذهب مقابل الدولار الأمريكي", symbol, "Forex / XAUUSD"
+        if len(normalized) == 6:
+            base, quote = normalized[:3], normalized[3:]
+            base_name = _ASSET_NAMES.get(base, base)
+            quote_name = _ASSET_NAMES.get(quote, quote)
+            return f"{base_name} مقابل {quote_name}", symbol, "Forex"
+        return symbol, symbol, "Forex"
+    normalized = symbol.upper()
+    quote = next((q for q in _CRYPTO_QUOTES if normalized.endswith(q)
+                  and len(normalized) > len(q)), "")
+    base = normalized[:-len(quote)] if quote else normalized
+    name = _ASSET_NAMES.get(base, base)
+    venue = "Binance Spot" if market == "spot" else "Binance USD-M Futures"
+    return f"{name} ({base})", normalized, venue
+
+
+def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
+    """Only call an entry ready after a closed confirmation candle and a live in-zone price."""
+    plan = item.plan
+    if not plan:
+        return "لا دخول: لا توجد خطة مكتملة لهذا الفريم."
+    candles = getattr(item, "chart_data", None) or []
+    if len(candles) < 2:
+        return "انتظار: لا توجد شموع كافية لتأكيد جاهزية الدخول."
+    seconds = _TIMEFRAME_SECONDS[timeframe]
+    current_ms = int(__import__("time").time() * 1000) if now_ms is None else now_ms
+    entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    latest = candles[-1]
+    closed = next(
+        (candle for candle in reversed(candles)
+         if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms),
+        None,
+    )
+    if closed is None:
+        return "انتظار: يجب إغلاق شمعة مؤكدة على هذا الفريم أولاً."
+    close = float(closed["close"])
+    touched = float(closed["low"]) <= entry_high and float(closed["high"]) >= entry_low
+    close_inside = entry_low <= close <= entry_high
+    bullish = float(closed["close"]) > float(closed["open"])
+    bearish = float(closed["close"]) < float(closed["open"])
+    confirmed = touched and close_inside and (
+        bullish if item.direction == "BUY" else bearish
+    )
+    current_price = float(latest["close"])
+    price_inside = entry_low <= current_price <= entry_high
+    if confirmed and price_inside:
+        return "جاهزة الآن وفق آخر شمعة مغلقة؛ السعر ما زال داخل منطقة الدخول. تحقق من السعر لحظة اتخاذ القرار."
+    if not touched:
+        return "انتظار: لم تعد الشمعة المغلقة تختبر منطقة الدخول؛ انتظر إعادة الاختبار."
+    if not close_inside or not (bullish if item.direction == "BUY" else bearish):
+        side = "صاعداً" if item.direction == "BUY" else "هابطاً"
+        return f"انتظار: نحتاج إغلاقاً {side} مؤكداً داخل منطقة الدخول."
+    return "انتظار: تحقق الإغلاق، لكن السعر الحالي خرج من منطقة الدخول؛ لا تطارد السعر."
+
+
+def _historical_rate_text() -> str:
+    return (
+        "نسبة النجاح التاريخية: غير متاحة (لا توجد عينة كافية من نتائج "
+        "إشارات مغلقة وموثقة). قوة التحليل ليست احتمال ربح."
+    )
+
+
 def _authorized(update: Update, settings: Settings) -> bool:
     chat = update.effective_chat
     return bool(settings.allowed_chat_ids and chat and chat.id in settings.allowed_chat_ids)
@@ -165,7 +252,13 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    report = [f"تحليل Holm متعدد الأطر — {result.symbol}"]
+    asset_name, symbol, market_name = _market_identity(result)
+    report = [
+        f"تحليل Holm متعدد الأطر — {symbol}",
+        f"اسم الأصل: {asset_name}",
+        f"الرمز: {symbol}",
+        f"السوق: {market_name}",
+    ]
     timeframe_analyses = getattr(result, "timeframe_analyses", {})
     if timeframe_analyses:
         for timeframe in ("15m", "1h", "4h", "1d"):
@@ -195,14 +288,24 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             if item.plan:
                 plan = item.plan
                 report.extend([
-                    "الخطة التحليلية المشروطة (ليست أمراً):",
-                    f"منطقة الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
+                    "قرار الدخول:",
+                    f"حالة الدخول: {_entry_readiness(item, timeframe)}",
+                    f"سعر الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
                     f"وقف الخسارة: {plan['stop_loss']:g}",
                     f"الهدف: {plan['take_profit']:g}",
                     f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
-                    f"شرط التفعيل: {_translate_line(plan['entry_condition'])}",
+                    f"شروط الدخول: {_translate_line(plan['entry_condition'])}",
                     f"إبطال السيناريو: {_translate_line(plan['invalidation'])}",
                 ])
+            else:
+                report.extend([
+                    "قرار الدخول:",
+                    "حالة الدخول: لا دخول حالياً — لا توجد خطة مستوفية للشروط.",
+                    "سعر الدخول: غير متاح",
+                    "وقف الخسارة: غير متاح",
+                    "الهدف: غير متاح",
+                ])
+            report.append(_historical_rate_text())
             if item.cautions:
                 report.append("ملاحظات: " + "؛ ".join(
                     _translate_line(note) for note in item.cautions[:2]
@@ -222,12 +325,8 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             f"الأدلة الفنية:\n{evidence}",
             "",
             f"ملاحظات ومخاطر:\n{cautions}",
+            _historical_rate_text(),
         ])
-    report.extend([
-        "",
-        "نسبة النجاح التاريخية: غير متاحة حالياً (لا توجد عينة كافية من نتائج "
-        "إشارات مغلقة وموثقة).",
-    ])
     if news_items:
         headlines = "\n".join(
             f"• {item.title} ({item.source})" for item in news_items[:3]
