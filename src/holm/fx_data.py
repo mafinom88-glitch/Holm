@@ -35,7 +35,6 @@ class TwelveDataClient:
         self._daily_request_date = datetime.now(UTC).date()
         self._daily_request_count = 0
 
-
     def _reserve_daily_credit(self) -> None:
         today = datetime.now(UTC).date()
         if today != self._daily_request_date:
