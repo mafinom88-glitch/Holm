@@ -58,3 +58,34 @@ async def test_fx_scheduler_never_exceeds_daily_credit_budget() -> None:
     assert fx_job["interval"] == 900
     assert (86_400 // fx_job["interval"]) * 5 == 480
     assert 700 - 480 == 220
+
+
+@pytest.mark.asyncio
+async def test_fx_scheduler_scans_only_one_symbol_even_if_configured_higher(monkeypatch):
+    import holm.telegram_bot as telegram_bot
+
+    captured = {}
+
+    async def fake_scan(client, settings, cursor, batch_size):
+        captured["batch_size"] = batch_size
+        return [], cursor + batch_size, ["EURUSD", "GBPUSD"]
+
+    monkeypatch.setattr(telegram_bot, "scan_fx_universe_batch", fake_scan)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+
+    class FakeApplication:
+        bot_data = {
+            "settings": Settings(_env_file=None, fx_symbols_per_cycle=10),
+            "fx_client": object(),
+            "fx_scan_cursor": 0,
+            "known_fx_symbols": None,
+            "active_fx_alerts": {},
+        }
+
+    class FakeContext:
+        application = FakeApplication()
+
+    await telegram_bot.scheduled_fx_scan(FakeContext())
+
+    assert captured["batch_size"] == 1
+    assert FakeContext.application.bot_data["fx_scan_cursor"] == 1
