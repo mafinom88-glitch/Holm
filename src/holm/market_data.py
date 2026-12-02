@@ -63,7 +63,7 @@ class BinancePublicClient:
         ):
             return list(self._universe_cache[1])
 
-        spot_info, futures_info = await __import__("asyncio").gather(
+        spot_info, futures_info = await asyncio.gather(
             self._get(self._spot, "/api/v3/exchangeInfo", {}),
             self._get(self._futures, "/fapi/v1/exchangeInfo", {}),
             return_exceptions=True,
