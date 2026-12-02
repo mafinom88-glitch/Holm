@@ -884,3 +884,44 @@ async def test_proactive_report_retry_resumes_after_last_acknowledged_part(monke
     assert bot.calls[1] == bot.calls[2]  # failed chunk is retried
     assert len(bot.calls[3]) == 200  # final tail is sent; first chunk was skipped
     assert persisted["alert_delivery_progress"] == {}
+
+
+
+@pytest.mark.asyncio
+async def test_invalidated_alert_removal_is_persisted_without_new_delivery(monkeypatch):
+    persisted = {}
+
+    def fake_set_state(key, value):
+        import copy
+        persisted[key] = copy.deepcopy(value)
+
+    monkeypatch.setattr(telegram_bot, "set_state", fake_set_state)
+
+    key = "AAAUSDT Futures:15m"
+    old_fingerprint = "BUY|100|101|99|104|2|HIGH"
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids=[123]),
+            "active_alerts": {key: old_fingerprint},
+            "active_alerts_by_chat": {"123": {key: old_fingerprint}},
+            "pending_symbols": set(),
+        },
+    )
+    invalid_frame = SimpleNamespace(
+        status="NO_SIGNAL",
+        plan=None,
+        direction="NEUTRAL",
+        score=0,
+        quality="HIGH",
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures",
+        timeframe_analyses={"15m": invalid_frame},
+    )
+
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    assert app.bot_data["active_alerts_by_chat"]["123"] == {}
+    assert persisted["active_alerts_by_chat"] == {"123": {}}
+    assert persisted["active_alerts"] == {}
