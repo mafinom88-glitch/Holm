@@ -348,15 +348,18 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
     )
     return "\n".join(report)
 
-def _copy_keyboard(result) -> InlineKeyboardMarkup | None:
-    """Build per-timeframe Telegram buttons that copy the asset and each available price."""
+def _copy_keyboard(result, timeframes: tuple[str, ...] | None = None) -> InlineKeyboardMarkup | None:
+    """Build copy buttons only for the timeframe section being sent."""
     frames = getattr(result, "timeframe_analyses", {})
     if not frames:
         return None
+    selected = set(timeframes) if timeframes is not None else set(frames)
     asset_name, symbol, _market_name = _market_identity(result)
     asset_text = f"{asset_name} ({symbol})"
     rows = []
     for timeframe in ("15m", "1h", "4h", "1d"):
+        if timeframe not in selected:
+            continue
         item = frames.get(timeframe)
         if item is None:
             continue
@@ -399,15 +402,47 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
     frames = getattr(result, "timeframe_analyses", {}) or {}
     asset_name, symbol, market_name = _market_identity(result)
     market = "fx" if "Forex" in market_name else ("futures" if "Futures" in market_name else "spot")
-    while len(report) > 3900:
-        split_at = report.rfind("\n", 0, 3900)
-        if split_at < 1000:
-            split_at = 3900
-        await bot.send_message(chat_id=chat_id, text=report[:split_at])
-        report = report[split_at:].lstrip()
-    await bot.send_message(
-        chat_id=chat_id, text=report, reply_markup=_copy_keyboard(result)
-    )
+    timeframe_order = ("15m", "1h", "4h", "1d")
+    headings = {
+        timeframe: f"━━ {_TIMEFRAME_AR[timeframe]} ━━"
+        for timeframe in timeframe_order
+    }
+    heading_positions = [
+        (report.find(heading), timeframe)
+        for timeframe, heading in headings.items()
+        if report.find(heading) >= 0
+    ]
+    if heading_positions:
+        heading_positions.sort()
+        first_position = heading_positions[0][0]
+        header = report[:first_position].strip()
+        if header:
+            await bot.send_message(chat_id=chat_id, text=header)
+        for index, (position, timeframe) in enumerate(heading_positions):
+            end = (
+                heading_positions[index + 1][0]
+                if index + 1 < len(heading_positions)
+                else len(report)
+            )
+            section = report[position:end].strip()
+            keyboard = _copy_keyboard(result, (timeframe,))
+            while len(section) > 3900:
+                split_at = section.rfind("\\n", 0, 3900)
+                if split_at < 1000:
+                    split_at = 3900
+                await bot.send_message(chat_id=chat_id, text=section[:split_at])
+                section = section[split_at:].lstrip()
+            await bot.send_message(
+                chat_id=chat_id, text=section, reply_markup=keyboard
+            )
+    else:
+        while len(report) > 3900:
+            split_at = report.rfind("\\n", 0, 3900)
+            if split_at < 1000:
+                split_at = 3900
+            await bot.send_message(chat_id=chat_id, text=report[:split_at])
+            report = report[split_at:].lstrip()
+        await bot.send_message(chat_id=chat_id, text=report)
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
