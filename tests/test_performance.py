@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from holm.performance import due_reports, evaluate_setup, finish_report, record_report
 
 
@@ -75,7 +77,6 @@ def test_evaluate_setup_includes_bar_when_report_sent_at_bar_boundary():
 
 def test_evaluate_setup_waits_when_no_full_candle_has_closed():
     assert evaluate_setup([], _report(), 86_400_000)[0] == "PENDING"
-ort(), 86_400_000)[0] == "PENDING"
 
 
 @pytest.mark.asyncio
