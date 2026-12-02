@@ -8,10 +8,12 @@ from __future__ import annotations
 # isort: skip_file
 
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from json import dumps
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 from typing import Any
 
 import httpx
@@ -212,4 +214,228 @@ async def download_funding_rates(
     finally:
         if owned_client:
             await http.aclose()
+    return [records[key] for key in sorted(records)]
+
+
+VISION_BASE_URL = "https://data.binance.vision"
+
+
+async def _verified_archive_rows(
+    client: httpx.AsyncClient,
+    url: str,
+) -> tuple[list[list[str]], str] | None:
+    """Fetch a Binance Vision ZIP and verify its published SHA-256 companion."""
+    response = await client.get(url)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    checksum_response = await client.get(f"{url}.CHECKSUM")
+    checksum_response.raise_for_status()
+    expected = checksum_response.text.strip().split()[0].lower()
+    actual = sha256(response.content).hexdigest()
+    if expected != actual:
+        raise HistoricalDataError(f"Binance Vision checksum mismatch for {url}")
+    try:
+        with ZipFile(BytesIO(response.content)) as archive:
+            names = [name for name in archive.namelist() if not name.endswith("/")]
+            if len(names) != 1:
+                raise HistoricalDataError(f"Unexpected files in Binance Vision archive: {url}")
+            with archive.open(names[0]) as raw:
+                text_stream = TextIOWrapper(raw, encoding="utf-8-sig")
+                rows = list(csv.reader(text_stream))
+    except BadZipFile as exc:
+        raise HistoricalDataError(f"Invalid Binance Vision ZIP archive: {url}") from exc
+    return rows, actual
+
+
+def _month_starts(start: date, end: date) -> list[date]:
+    cursor = date(start.year, start.month, 1)
+    last = date(end.year, end.month, 1)
+    months = []
+    while cursor <= last:
+        months.append(cursor)
+        cursor = (
+            date(cursor.year + 1, 1, 1)
+            if cursor.month == 12 else date(cursor.year, cursor.month + 1, 1)
+        )
+    return months
+
+
+async def download_klines_archive(
+    symbol: str,
+    interval: str,
+    start_ms: int,
+    end_ms: int,
+    *,
+    cache_dir: str | Path | None = None,
+    base_url: str = VISION_BASE_URL,
+    client: httpx.AsyncClient | None = None,
+    now_ms: int | None = None,
+) -> tuple[list[dict[str, int | float]], DataManifest]:
+    """Load official Binance Vision USD-M monthly/daily kline archives with checksums."""
+    _validate_window(symbol, interval, start_ms, end_ms)
+    duration = INTERVAL_MS[interval]
+    current_ms = now_ms if now_ms is not None else int(
+        datetime.now(UTC).timestamp() * 1000
+    )
+    closed_end = min(end_ms, current_ms - (current_ms % duration))
+    if closed_end <= start_ms:
+        raise HistoricalDataError("requested window contains no fully closed candles")
+    start_date = datetime.fromtimestamp(start_ms / 1000, UTC).date()
+    end_date = min(
+        datetime.fromtimestamp((closed_end - 1) / 1000, UTC).date(),
+        datetime.fromtimestamp(current_ms / 1000, UTC).date() - timedelta(days=1),
+    )
+    if end_date < start_date:
+        raise HistoricalDataError("no complete Binance Vision daily archive in requested range")
+
+    owned_client = client is None
+    http = client or httpx.AsyncClient(timeout=45.0)
+    rows: list[list[str]] = []
+    checksums: list[str] = []
+    try:
+        today = datetime.fromtimestamp(current_ms / 1000, UTC).date()
+        previous_month = (date(today.year, today.month, 1) - timedelta(days=1))
+        daily_cutoff = date(previous_month.year, previous_month.month, 1)
+        for month in _month_starts(start_date, end_date):
+            month_end = (
+                date(month.year + 1, 1, 1) - timedelta(days=1)
+                if month.month == 12
+                else date(month.year, month.month + 1, 1) - timedelta(days=1)
+            )
+            monthly_url = (
+                f"{base_url.rstrip('/')}/data/futures/um/monthly/klines/"
+                f"{symbol}/{interval}/{symbol}-{interval}-{month:%Y-%m}.zip"
+            )
+            monthly_result = None
+            if month < daily_cutoff:
+                monthly_result = await _verified_archive_rows(http, monthly_url)
+            if monthly_result is not None:
+                month_rows, checksum = monthly_result
+                checksums.append(checksum)
+                rows.extend(
+                    row for row in month_rows
+                    if row and row[0].strip().isdigit()
+                )
+                continue
+
+            first_day = max(start_date, month)
+            last_day = min(end_date, month_end)
+            day = first_day
+            while day <= last_day:
+                daily_url = (
+                    f"{base_url.rstrip('/')}/data/futures/um/daily/klines/"
+                    f"{symbol}/{interval}/{symbol}-{interval}-{day:%Y-%m-%d}.zip"
+                )
+                daily_result = await _verified_archive_rows(http, daily_url)
+                if daily_result is not None:
+                    day_rows, checksum = daily_result
+                    checksums.append(checksum)
+                    rows.extend(
+                        row for row in day_rows
+                        if row and row[0].strip().isdigit()
+                    )
+                day += timedelta(days=1)
+    finally:
+        if owned_client:
+            await http.aclose()
+
+    if not rows:
+        raise HistoricalDataError("Binance Vision returned no USD-M Futures klines")
+    candles = _normalize_rows(rows)
+    candles = [
+        candle for candle in candles
+        if start_ms <= int(candle["timestamp"]) < closed_end
+        and int(candle["timestamp"]) + duration <= closed_end
+    ]
+    if not candles:
+        raise HistoricalDataError("no closed candles remained after archive filtering")
+    gaps = find_gaps(candles, duration)
+    manifest = DataManifest(
+        symbol=symbol, interval=interval, start_ms=start_ms, end_ms=closed_end,
+        retrieved_at=datetime.now(UTC).isoformat(), candle_count=len(candles),
+        raw_page_sha256=tuple(checksums), gaps=tuple(gaps),
+    )
+    if cache_dir is not None:
+        directory = Path(cache_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        stem = f"{symbol}_{interval}_{start_ms}_{closed_end}"
+        (directory / f"{stem}.json").write_text(
+            dumps(candles, separators=(",", ":"), sort_keys=True), encoding="utf-8"
+        )
+        (directory / f"{stem}.manifest.json").write_text(
+            dumps(asdict(manifest), indent=2), encoding="utf-8"
+        )
+    return candles, manifest
+
+
+async def download_funding_rates_archive(
+    symbol: str,
+    start_ms: int,
+    end_ms: int,
+    *,
+    base_url: str = VISION_BASE_URL,
+    client: httpx.AsyncClient | None = None,
+    now_ms: int | None = None,
+) -> list[dict[str, int | float | str]]:
+    """Load completed-month USD-M funding archives; incomplete months are never zero-filled."""
+    _validate_window(symbol, "1h", start_ms, end_ms)
+    current_ms = now_ms if now_ms is not None else int(
+        datetime.now(UTC).timestamp() * 1000
+    )
+    current_month_start = date(
+        datetime.fromtimestamp(current_ms / 1000, UTC).year,
+        datetime.fromtimestamp(current_ms / 1000, UTC).month,
+        1,
+    )
+    current_month_ms = int(datetime(
+        current_month_start.year, current_month_start.month, 1, tzinfo=UTC
+    ).timestamp() * 1000)
+    if end_ms > current_month_ms:
+        raise HistoricalDataError(
+            "Binance Vision funding archives cover completed months only; "
+            "requested end reaches an unpublished month"
+        )
+    start_date = datetime.fromtimestamp(start_ms / 1000, UTC).date()
+    end_date = datetime.fromtimestamp((end_ms - 1) / 1000, UTC).date()
+    owned_client = client is None
+    http = client or httpx.AsyncClient(timeout=45.0)
+    records: dict[int, dict[str, int | float | str]] = {}
+    try:
+        for month in _month_starts(start_date, end_date):
+            url = (
+                f"{base_url.rstrip('/')}/data/futures/um/monthly/fundingRate/"
+                f"{symbol}/{symbol}-fundingRate-{month:%Y-%m}.zip"
+            )
+            result = await _verified_archive_rows(http, url)
+            if result is None:
+                raise HistoricalDataError(
+                    f"Missing official Binance Vision funding archive: {month:%Y-%m}"
+                )
+            rows, _checksum = result
+            if not rows:
+                raise HistoricalDataError(f"Empty funding archive for {month:%Y-%m}")
+            header = [name.strip().lower() for name in rows[0]]
+            required = {"calc_time", "last_funding_rate"}
+            if not required.issubset(header):
+                raise HistoricalDataError(
+                    f"Unexpected funding CSV schema for {month:%Y-%m}: {header}"
+                )
+            for row in rows[1:]:
+                if len(row) < len(header):
+                    raise HistoricalDataError("Funding archive row has missing columns")
+                item = dict(zip(header, row, strict=True))
+                timestamp = int(item["calc_time"])
+                rate = float(item["last_funding_rate"])
+                if not isfinite(rate):
+                    raise HistoricalDataError("Funding archive contains non-finite rate")
+                if start_ms <= timestamp < end_ms:
+                    records[timestamp] = {
+                        "symbol": symbol, "funding_time": timestamp, "funding_rate": rate,
+                    }
+    finally:
+        if owned_client:
+            await http.aclose()
+    if not records:
+        raise HistoricalDataError("No timestamped funding records found in requested range")
     return [records[key] for key in sorted(records)]
