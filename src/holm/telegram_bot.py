@@ -617,7 +617,18 @@ async def _send_changed_opportunities(
     settings: Settings = app.bot_data["settings"]
     active: dict[str, str] = app.bot_data[active_key]
     pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
-    for result in results:
+
+    def priority(result) -> tuple[int, int]:
+        candidates = [
+            ( _entry_readiness_score(frame, timeframe), frame.score )
+            for timeframe, frame in (result.timeframe_analyses or {}).items()
+            if timeframe in _TIMEFRAME_SECONDS
+            and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score >= 80
+        ]
+        return max(candidates, default=(0, 0))
+
+    # Notify the most entry-ready candidates first; analysis quality breaks ties.
+    for result in sorted(results, key=priority, reverse=True):
         frames = result.timeframe_analyses or {}
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
