@@ -157,6 +157,64 @@ async def test_fx_universe_scanner_rotates_through_provider_pairs(monkeypatch):
     assert scanned == ["EURUSD", "GBPUSD", "USDJPY"]
 
 
+@pytest.mark.asyncio
+async def test_crypto_scanner_prioritizes_core_spot_and_futures_markets(monkeypatch):
+    import holm.scanner as scanner
+
+    universe = [
+        ("spot", "ZZZUSDT"), ("futures", "ZZZUSDT"),
+        ("spot", "BTCUSDT"), ("futures", "BTCUSDT"),
+        ("spot", "ETHUSDT"), ("futures", "ETHUSDT"),
+    ]
+
+    class FakeClient:
+        async def tradable_universe(self):
+            return universe
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score, settings, futures=False):
+        scanned.append(("futures" if futures else "spot", symbol))
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
+    results, cursor, returned_universe = await scanner.scan_market_universe_batch(
+        FakeClient(), Settings(), cursor=0, batch_size=2
+    )
+
+    assert len(results) == 2
+    assert scanned == [("spot", "BTCUSDT"), ("futures", "BTCUSDT")]
+    assert cursor == 2
+    assert returned_universe == universe
+
+
+@pytest.mark.asyncio
+async def test_fx_scanner_prioritizes_core_pairs_without_dropping_other_pairs(monkeypatch):
+    import holm.scanner as scanner
+
+    universe = ["NZDJPY", "USDJPY", "EURUSD", "AUDCAD"]
+
+    class FakeClient:
+        async def available_forex_symbols(self):
+            return universe
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score):
+        scanned.append(symbol)
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_fx", fake_analyze)
+    results, cursor, returned_universe = await scanner.scan_fx_universe_batch(
+        FakeClient(), Settings(), cursor=0, batch_size=2
+    )
+
+    assert len(results) == 2
+    assert scanned == ["EURUSD", "USDJPY"]
+    assert cursor == 2
+    assert returned_universe == universe
+
+
 def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
     import holm.scanner as scanner
 
@@ -189,7 +247,7 @@ def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
     assert any("0.06041-0.06056" in note for note in frame.evidence)
 
 
-    
+
 def test_closed_candles_excludes_current_open_bar_and_future_bars():
     from holm.scanner import _closed_candles
 
