@@ -19,6 +19,7 @@ class TwelveDataClient:
     REQUEST_INTERVAL_SECONDS = 8.2
     CACHE_TTL_SECONDS = 60.0
     RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+    DAILY_CREDIT_BUDGET = 700
 
     def __init__(self, api_key: str, timeout: float = 12.0) -> None:
         if not api_key.strip():
@@ -31,6 +32,21 @@ class TwelveDataClient:
         self._cooldown_until = 0.0
         self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
         self._forex_symbols_cache: tuple[float, list[str]] | None = None
+        self._daily_request_date = datetime.now(UTC).date()
+        self._daily_request_count = 0
+
+
+    def _reserve_daily_credit(self) -> None:
+        today = datetime.now(UTC).date()
+        if today != self._daily_request_date:
+            self._daily_request_date = today
+            self._daily_request_count = 0
+        if self._daily_request_count >= self.DAILY_CREDIT_BUDGET:
+            raise FXMarketDataError(
+                "Holm reached its conservative daily FX API credit budget; "
+                "scanning resumes after the UTC daily reset"
+            )
+        self._daily_request_count += 1
 
     @staticmethod
     def provider_symbol(symbol: str) -> str:
@@ -59,6 +75,7 @@ class TwelveDataClient:
             if delay > 0:
                 await asyncio.sleep(delay)
             self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+            self._reserve_daily_credit()
             try:
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
                     response = await client.get(
@@ -134,6 +151,7 @@ class TwelveDataClient:
             if delay > 0:
                 await asyncio.sleep(delay)
             self._next_request_at = time.monotonic() + self.REQUEST_INTERVAL_SECONDS
+            self._reserve_daily_credit()
 
             try:
                 candles = await self._fetch_time_series(params)
