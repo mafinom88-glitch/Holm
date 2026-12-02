@@ -9,8 +9,6 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
 from holm.config import Settings
-from holm.fx import is_fx_symbol
-from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
@@ -23,10 +21,7 @@ from holm.performance import (
 )
 from holm.safety import safety_status
 from holm.scanner import (
-    DEFAULT_FX_WATCHLIST,
     analyze_crypto,
-    analyze_fx,
-    scan_fx_universe_batch,
     scan_market_universe_batch,
 )
 
@@ -47,10 +42,6 @@ _TIMEFRAME_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 _ASSET_NAMES = {
     "BTC": "Bitcoin", "ETH": "Ethereum", "BNB": "BNB", "SOL": "Solana",
     "XRP": "XRP", "ADA": "Cardano", "DOGE": "Dogecoin", "AIA": "AIA",
-    "EUR": "اليورو", "USD": "الدولار الأمريكي", "GBP": "الجنيه الإسترليني",
-    "JPY": "الين الياباني", "CHF": "الفرنك السويسري", "AUD": "الدولار الأسترالي",
-    "CAD": "الدولار الكندي", "NZD": "الدولار النيوزيلندي",
-    "XAU": "الذهب",
 }
 _CRYPTO_QUOTES = (
     "USDT", "USDC", "FDUSD", "BUSD", "TUSD", "BTC", "ETH", "BNB",
@@ -61,27 +52,14 @@ _CRYPTO_QUOTES = (
 def _market_identity(result) -> tuple[str, str, str]:
     """Return a safe display name, exact symbol, and venue label."""
     raw = str(result.symbol)
-    match = re.match(r"^(.*?)\s+(Spot|Futures|FX data feed)$", raw, re.IGNORECASE)
+    match = re.match(r"^(.*?)\s+Futures$", raw, re.IGNORECASE)
     if not match:
         return raw, raw, "نوع السوق غير محدد"
-    symbol, market = match.group(1).strip(), match.group(2).lower()
-    if market == "fx data feed":
-        normalized = symbol.replace("/", "").upper()
-        if normalized == "XAUUSD":
-            return "الذهب مقابل الدولار الأمريكي", symbol, "Forex / XAUUSD"
-        if len(normalized) == 6:
-            base, quote = normalized[:3], normalized[3:]
-            base_name = _ASSET_NAMES.get(base, base)
-            quote_name = _ASSET_NAMES.get(quote, quote)
-            return f"{base_name} مقابل {quote_name}", symbol, "Forex"
-        return symbol, symbol, "Forex"
-    normalized = symbol.upper()
-    quote = next((q for q in _CRYPTO_QUOTES if normalized.endswith(q)
-                  and len(normalized) > len(q)), "")
+    normalized = match.group(1).strip().upper()
+    quote = next((q for q in _CRYPTO_QUOTES if normalized.endswith(q) and len(normalized) > len(q)), "")
     base = normalized[:-len(quote)] if quote else normalized
     name = _ASSET_NAMES.get(base, base)
-    venue = "Binance Spot" if market == "spot" else "Binance USD-M Futures"
-    return f"{name} ({base})", normalized, venue
+    return f"{name} ({base})", normalized, "Binance USD-M Futures"
 
 
 def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
@@ -404,7 +382,7 @@ def _copy_keyboard(
 
 def _news_for_result(app: Application, result) -> list[NewsItem]:
     items: list[NewsItem] = app.bot_data.get("news_items", [])
-    category = "forex" if "FX" in result.symbol or "XAU" in result.symbol else "crypto"
+    category = "crypto"
     # Revalidate at report time: cached news may have aged past the one-hour limit.
     return [
         item for item in fresh_news(items)
@@ -419,7 +397,7 @@ async def _send_result(
     report = _render(result, news_items)
     frames = getattr(result, "timeframe_analyses", {}) or {}
     asset_name, symbol, market_name = _market_identity(result)
-    market = "fx" if "Forex" in market_name else ("futures" if "Futures" in market_name else "spot")
+    market = "futures"
     timeframe_order = ("15m", "1h", "4h", "1d")
     headings = {
         timeframe: f"━━ {_TIMEFRAME_AR[timeframe]} ━━"
@@ -530,8 +508,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _authorized(update, settings):
         return
     await update.effective_message.reply_text(
-        "Holm يعمل في وضع القراءة فقط. الأوامر: /status، /analyze BTCUSDT [spot|futures]، "
-        "/analyze EURUSD أو /analyze XAUUSD. كل فريم يُحلّل بشكل مستقل؛ "
+        "Holm يعمل في وضع القراءة فقط على Binance USD-M Futures. الأوامر: "
+        "/status، /analyze BTCUSDT. كل فريم يُحلّل بشكل مستقل؛ "
         "قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
@@ -543,20 +521,17 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     app = context.application
     state = safety_status()
-    fx_state = "مُعدّ" if app.bot_data["fx_client"] else "غير مُعدّ"
     news_state = "مُعدّ" if app.bot_data["news_client"] else "غير مُعدّ"
     await update.effective_message.reply_text(
         "حالة Holm: قراءة فقط (READ_ONLY)\n"
         f"تنفيذ الصفقات: {'مفعّل' if state['order_execution'] else 'معطّل'}\n"
         f"السحب: {'مفعّل' if state['withdrawals'] else 'معطّل'}\n"
         f"التحويلات: {'مفعّلة' if state['transfers'] else 'معطّلة'}\n"
-        "Binance: بيانات السوق العامة Spot/Futures فقط\n"
-        f"مزود الفوركس والذهب للقراءة فقط: {fx_state}\n"
-        f"مصدر أخبار العملات والفوركس: {news_state}\n"
+        "Binance: بيانات USD-M Futures العامة فقط\n"
+        f"مصدر أخبار العملات الرقمية: {news_state}\n"
         "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي\n"
-        "مراقبة تلقائية: مسح دوّار لجميع أزواج Binance Spot وUSD-M الدائمة\n"
+        "مراقبة تلقائية: مسح دوّار لعقود Binance USD-M Futures الدائمة فقط\n"
         f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
-        f"عدد أزواج الفوركس المكتشفة: {app.bot_data.get('fx_universe_size', 'جارٍ الاكتشاف')}"
     )
 
 
@@ -566,7 +541,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not context.args:
         await update.effective_message.reply_text(
-            "طريقة الاستخدام: /analyze BTCUSDT [spot|futures] أو /analyze EURUSD أو /analyze XAUUSD"
+            "طريقة الاستخدام: /analyze BTCUSDT — Binance USD-M Futures فقط."
         )
         return
     symbol = context.args[0].upper().replace("/", "")
@@ -574,23 +549,11 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text("الرمز غير صالح.")
         return
     try:
-        if symbol in DEFAULT_FX_WATCHLIST or is_fx_symbol(symbol):
-            fx_client: TwelveDataClient | None = context.application.bot_data["fx_client"]
-            if fx_client is None:
-                await update.effective_message.reply_text(
-                    "مفتاح بيانات الفوركس والذهب غير مُعدّ. لن يتم اختلاق أسعار أو إشارات."
-                )
-                return
-            result = await analyze_fx(fx_client, symbol, settings.min_signal_score)
-        else:
-            market = context.args[1].lower() if len(context.args) > 1 else "spot"
-            if market not in {"spot", "futures"}:
-                await update.effective_message.reply_text("السوق يجب أن يكون spot أو futures.")
-                return
-            client: BinancePublicClient = context.application.bot_data["market_client"]
-            result = await analyze_crypto(
-                client, symbol, settings.min_signal_score, settings, futures=(market == "futures")
-            )
+        if len(context.args) > 1:
+            await update.effective_message.reply_text("Holm يدعم Binance USD-M Futures فقط؛ Spot وForex والذهب غير مدعومة.")
+            return
+        client: BinancePublicClient = context.application.bot_data["market_client"]
+        result = await analyze_crypto(client, symbol, settings.min_signal_score, settings)
     except Exception:
         log.exception("On-demand analysis failed for %s", symbol)
         await update.effective_message.reply_text(
@@ -671,41 +634,6 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Autonomous full-universe crypto scan failed")
 
 
-async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
-    app = context.application
-    settings: Settings = app.bot_data["settings"]
-    client: TwelveDataClient | None = app.bot_data["fx_client"]
-    if client is None:
-        return
-    try:
-        # The 15-minute cadence is budgeted for exactly one symbol:
-        # four timeframe candles plus one live quote (5 credits per cycle).
-        # Do not let a larger environment setting consume the 220-credit reserve.
-        results, cursor, symbols = await scan_fx_universe_batch(
-            client, settings, app.bot_data["fx_scan_cursor"], 1,
-        )
-        app.bot_data["fx_scan_cursor"] = cursor
-        set_state("fx_scan_cursor", cursor)
-        app.bot_data["fx_universe_size"] = len(symbols)
-        known: set[str] | None = app.bot_data["known_fx_symbols"]
-        if known is None:
-            app.bot_data["known_fx_symbols"] = set(symbols)
-            set_state("known_fx_symbols", sorted(symbols))
-        else:
-            for symbol in sorted(set(symbols) - known):
-                message = (
-                    f"زوج فوركس جديد أصبح متاحاً لدى مزود البيانات: {symbol}\n"
-                    "سيُضاف تلقائياً إلى دورة المسح."
-                )
-                for chat_id in settings.allowed_chat_ids:
-                    await app.bot.send_message(chat_id=chat_id, text=message)
-            known.update(symbols)
-            set_state("known_fx_symbols", sorted(known))
-        await _send_changed_opportunities(app, results, "active_fx_alerts")
-    except Exception:
-        log.exception("Autonomous full-universe FX scan failed")
-
-
 async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     app = context.application
     client: BinancePublicClient = app.bot_data["market_client"]
@@ -767,7 +695,7 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
     app = context.application
     now_ms = int(time.time() * 1000)
     try:
-        reports = due_reports(now_ms)
+        reports = [row for row in due_reports(now_ms) if row["market"] == "futures"]
     except Exception:
         log.exception("Could not load due Holm performance reports")
         return
@@ -777,25 +705,12 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
     for report in reports:
         try:
             timeframe = report["timeframe"]
-            if report["market"] == "fx":
-                client: TwelveDataClient | None = app.bot_data["fx_client"]
-                if client is None:
-                    continue
-                else:
-                    interval = {"15m": "15min", "1h": "1h", "4h": "4h", "1d": "1day"}[timeframe]
-                    candles = await client.time_series(report["symbol"], interval, outputsize=500)
-                    outcome, detail = evaluate_setup(candles, report, now_ms)
-            else:
-                client: BinancePublicClient = app.bot_data["market_client"]
-                interval = timeframe
-                if report["market"] == "futures":
-                    rows = await client.futures_klines(report["symbol"], interval, limit=500)
-                else:
-                    rows = await client.spot_klines(report["symbol"], interval, limit=500)
-                candles = client.normalize_klines(rows)
-                outcome, detail = evaluate_setup(candles, report, now_ms)
-            if outcome != "PENDING":
-                outcomes.append({**report, "outcome": outcome, "detail": detail})
+            if report["market"] != "futures":
+                continue
+            client: BinancePublicClient = app.bot_data["market_client"]
+            rows = await client.futures_klines(report["symbol"], timeframe, limit=500)
+            candles = client.normalize_klines(rows)
+            outcome, detail = evaluate_setup(candles, report, now_ms)
         except Exception:
             log.exception("Performance review failed for report id=%s", report["id"])
             # Leave unprocessed rows pending; never mark a data/API failure as a loss.
@@ -862,16 +777,6 @@ async def _post_init(app: Application) -> None:
         scheduled_scan, interval=settings.scan_interval_seconds, first=5,
         name="autonomous-full-crypto-market-watch",
     )
-    if app.bot_data["fx_client"] is not None:
-        # One FX symbol costs five credits. A 15-minute cadence yields at most
-        # 96 scheduled scans (480 credits/day), preserving 220 credits for
-        # manual analyses, catalog refreshes, and performance reviews.
-        # Never shorten this interval: 10 minutes could consume 720 credits/day.
-        fx_interval = 900
-        app.job_queue.run_repeating(
-            scheduled_fx_scan, interval=fx_interval, first=30,
-            name="autonomous-full-fx-and-gold-market-watch",
-        )
     app.job_queue.run_repeating(
         scheduled_listing_scan, interval=600, first=20,
         name="binance-official-upcoming-listing-watch",
@@ -883,7 +788,7 @@ async def _post_init(app: Application) -> None:
     if app.bot_data["news_client"] is not None:
         app.job_queue.run_repeating(
             scheduled_news_scan, interval=settings.news_scan_interval_seconds, first=15,
-            name="fresh-crypto-forex-news"
+            name="fresh-crypto-news"
         )
 
 
@@ -897,27 +802,17 @@ def build_application(settings: Settings) -> Application:
         )
     app = Application.builder().token(settings.telegram_token).post_init(_post_init).build()
     app.bot_data["settings"] = settings
-    app.bot_data["market_client"] = BinancePublicClient(
-        settings.binance_base_url, settings.binance_futures_base_url
-    )
-    app.bot_data["fx_client"] = (
-        TwelveDataClient(settings.fx_api_key) if settings.fx_api_key else None
-    )
+    app.bot_data["market_client"] = BinancePublicClient(settings.binance_futures_base_url)
     app.bot_data["news_client"] = (
         FinnhubNewsClient(settings.news_api_key) if settings.news_api_key else None
     )
     app.bot_data["active_alerts"] = get_state("active_alerts", {})
-    app.bot_data["active_fx_alerts"] = get_state("active_fx_alerts", {})
     app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
-    app.bot_data["fx_scan_cursor"] = int(get_state("fx_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0
-    app.bot_data["fx_universe_size"] = 0
     saved_markets = get_state("known_market_symbols")
     app.bot_data["known_market_symbols"] = (
         {tuple(item) for item in saved_markets} if saved_markets is not None else None
     )
-    saved_fx = get_state("known_fx_symbols")
-    app.bot_data["known_fx_symbols"] = set(saved_fx) if saved_fx is not None else None
     app.bot_data["known_listing_urls"] = set(get_state("known_listing_urls", []))
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set(get_state("news_sent_ids", []))
