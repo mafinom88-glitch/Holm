@@ -399,7 +399,10 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
     return [item for item in items if item.category == category]
 
 
-async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
+async def _send_result(
+    bot, chat_id: int, result, news_items: list[NewsItem] | None = None,
+    record_timeframes: set[str] | None = None,
+) -> None:
     report = _render(result, news_items)
     frames = getattr(result, "timeframe_analyses", {}) or {}
     asset_name, symbol, market_name = _market_identity(result)
@@ -472,7 +475,10 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
-        if timeframe in _TIMEFRAME_SECONDS and item.plan:
+        if (
+            timeframe in _TIMEFRAME_SECONDS and item.plan
+            and (record_timeframes is None or timeframe in record_timeframes)
+        ):
             try:
                 record_report(
                     chat_id=chat_id, symbol=symbol, market=market,
@@ -576,7 +582,8 @@ async def _send_changed_opportunities(
     active: dict[str, str] = app.bot_data[active_key]
     for result in results:
         frames = result.timeframe_analyses or {}
-        changed = False
+        changed_timeframes: set[str] = set()
+        pending_fingerprints: dict[str, str] = {}
         for timeframe in ("15m", "1h", "4h", "1d"):
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
@@ -590,12 +597,17 @@ async def _send_changed_opportunities(
             ))
             fingerprint = f"{frame.direction}|{fingerprint}"
             if active.get(key) != fingerprint:
-                changed = True
-                active[key] = fingerprint
-        if changed:
+                changed_timeframes.add(timeframe)
+                pending_fingerprints[key] = fingerprint
+        if changed_timeframes:
             news = _news_for_result(app, result)
+            # Mark a setup as delivered only after every allowlisted chat accepts it.
             for chat_id in settings.allowed_chat_ids:
-                await _send_result(app.bot, chat_id, result, news)
+                await _send_result(
+                    app.bot, chat_id, result, news,
+                    record_timeframes=changed_timeframes,
+                )
+            active.update(pending_fingerprints)
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -824,6 +836,9 @@ async def _post_init(app: Application) -> None:
 
 
 def build_application(settings: Settings) -> Application:
+    # HTTPX request URLs for Telegram include the bot token; never log them at INFO.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     if not settings.telegram_token or not settings.allowed_chat_ids:
         raise RuntimeError(
             "HOLM_TELEGRAM_TOKEN and allowlisted HOLM_TELEGRAM_CHAT_IDS are required"
