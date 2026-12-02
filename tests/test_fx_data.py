@@ -90,3 +90,42 @@ def test_future_daily_candles_are_excluded_without_losing_last_valid_bar():
 
     assert _exclude_future_daily_candles(candles, now_ms) == candles[:1]
     assert _exclude_future_daily_candles(candles[1:], now_ms) == []
+
+
+@pytest.mark.asyncio
+async def test_forex_catalog_discovers_supported_pairs_and_caches(monkeypatch):
+    client = TwelveDataClient("test-key")
+    calls = 0
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [
+                {"symbol": "EUR/USD"},
+                {"symbol": "USD/JPY"},
+                {"symbol": "EUR/TRY"},
+                {"symbol": "ABC/XYZ"},
+            ]}
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return FakeResponse()
+
+    monkeypatch.setattr("holm.fx_data.httpx.AsyncClient", FakeAsyncClient)
+    symbols = await client.available_forex_symbols()
+    assert symbols == ["EURTRY", "EURUSD", "USDJPY", "XAUUSD"]
+    assert await client.available_forex_symbols() == symbols
+    assert calls == 1
