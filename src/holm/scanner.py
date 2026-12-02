@@ -212,7 +212,9 @@ async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> lis
     results: list[Analysis] = []
     for symbol in DEFAULT_CRYPTO_WATCHLIST:
         try:
-            results.append(await analyze_crypto(client, symbol, settings.min_signal_score, settings))
+            results.append(await analyze_crypto(
+                client, symbol, settings.min_signal_score, settings
+            ))
         except Exception:
             log.exception("Futures market scan failed for %s", symbol)
     return results
