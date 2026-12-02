@@ -61,9 +61,22 @@ def _combine_timeframes(
                 status = "ALERT_CANDIDATE"
         else:
             status = "NO_SIGNAL"
+        evidence = list(result.evidence)
+        if plan and "fvg_low" in plan and "fvg_high" in plan:
+            # Report the exact FVG used to construct this timeframe's entry zone,
+            # not a different unfilled FVG found by the general evidence scanner.
+            evidence = [
+                note for note in evidence
+                if not note.startswith(("Candidate bullish FVG ", "Candidate bearish FVG "))
+            ]
+            side = "bullish" if result.direction == "BUY" else "bearish"
+            evidence.append(
+                f"Selected {side} FVG {plan['fvg_low']:g}-{plan['fvg_high']:g}; "
+                "used as the entry zone"
+            )
         per_timeframe[timeframe] = Analysis(
             f"{symbol} {timeframe}", result.direction, result.score, result.quality,
-            list(result.evidence), cautions, status, candles.copy(), plan
+            evidence, cautions, status, candles.copy(), plan
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
