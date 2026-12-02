@@ -74,7 +74,7 @@ def _normalize_rows(rows: list[list[Any]]) -> list[dict[str, int | float]]:
 def find_gaps(candles: list[dict[str, int | float]], interval_ms: int) -> list[tuple[int, int]]:
     """Return missing timestamp ranges as (first_missing, last_missing)."""
     gaps = []
-    for previous, current in zip(candles, candles[1:]):
+    for previous, current in zip(candles, candles[1:], strict=False):
         delta = int(current["timestamp"]) - int(previous["timestamp"])
         if delta > interval_ms:
             gaps.append((int(previous["timestamp"]) + interval_ms,
