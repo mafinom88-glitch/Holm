@@ -36,7 +36,9 @@ def _recent_fvgs(candles: list[dict], direction: str) -> list[tuple[int, float, 
     return candidates
 
 
-def build_trade_plan(\n    direction: str, candles: list[dict], timeframe: str = "1h"\n) -> dict | None:
+def build_trade_plan(
+    direction: str, candles: list[dict], timeframe: str = "1h"
+) -> dict | None:
     """Build a conditional FVG retest plan only when structural levels and RR are defensible."""
     if direction not in {"BUY", "SELL"} or len(candles) < 40:
         return None
