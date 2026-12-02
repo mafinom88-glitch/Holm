@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import html.parser
 import logging
+import math
 import time
 import typing
 import urllib.parse
@@ -75,15 +76,51 @@ class BinancePublicClient:
         self._timeout = timeout
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
+        self._request_semaphore = asyncio.Semaphore(6)
+        self._cooldown_until = 0.0
 
     async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> typing.Any:
-        try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.get(f"{base}{path}", params=params)
-                response.raise_for_status()
-                return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise MarketDataError(f"Public market-data request failed: {exc}") from exc
+        """Bound public API concurrency and retry transient/rate-limit failures safely."""
+        for attempt in range(3):
+            try:
+                async with self._request_semaphore:
+                    cooldown = self._cooldown_until - time.monotonic()
+                    if cooldown > 0:
+                        await asyncio.sleep(cooldown)
+                    async with httpx.AsyncClient(timeout=self._timeout) as client:
+                        response = await client.get(f"{base}{path}", params=params)
+                        response.raise_for_status()
+                        return response.json()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status in {418, 429}:
+                    try:
+                        retry_after = float(exc.response.headers.get("Retry-After", "0"))
+                    except (TypeError, ValueError):
+                        retry_after = 0.0
+                    delay = max(retry_after, min(2 ** attempt, 30))
+                    self._cooldown_until = max(
+                        self._cooldown_until, time.monotonic() + delay
+                    )
+                    if attempt < 2:
+                        continue
+                    raise MarketDataError(
+                        f"Binance public API rate limit response HTTP {status}"
+                    ) from None
+                if 500 <= status < 600 and attempt < 2:
+                    await asyncio.sleep(min(2 ** attempt, 8))
+                    continue
+                raise MarketDataError(
+                    f"Binance public market-data endpoint returned HTTP {status}"
+                ) from None
+            except httpx.HTTPError as exc:
+                if attempt < 2:
+                    await asyncio.sleep(min(2 ** attempt, 8))
+                    continue
+                raise MarketDataError("Binance public market-data network request failed") from exc
+            except ValueError as exc:
+                raise MarketDataError("Binance returned invalid JSON market data") from exc
+        raise MarketDataError("Binance public market-data request exhausted retries")
 
     async def spot_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
         return await self._get(
@@ -127,6 +164,7 @@ class BinancePublicClient:
                     and item.get("isSpotTradingAllowed", False)
                     and item.get("baseAsset") != item.get("quoteAsset")
                     and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
+                    and item.get("baseAsset") not in self.FIAT_ASSETS
                     and not (
                         item.get("baseAsset") in self.FIAT_ASSETS
                         and item.get("quoteAsset") in self.FIAT_ASSETS
@@ -142,6 +180,8 @@ class BinancePublicClient:
                     item.get("status") == "TRADING"
                     and item.get("contractType") == "PERPETUAL"
                     and item.get("quoteAsset") in self.FUTURES_QUOTE_ASSETS
+                    and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
+                    and item.get("baseAsset") not in self.FIAT_ASSETS
                     and item.get("baseAsset") != item.get("quoteAsset")
                 ):
                     universe.append(("futures", str(item["symbol"]).upper()))
@@ -200,12 +240,32 @@ class BinancePublicClient:
 
     @staticmethod
     def normalize_klines(rows: list) -> list[dict[str, float | int]]:
-        normalized = []
+        """Validate, sort and deduplicate exchange candles before analysis."""
+        by_timestamp: dict[int, dict[str, float | int]] = {}
         for row in rows:
-            if len(row) < 6:
+            try:
+                if len(row) < 6:
+                    continue
+                timestamp = int(row[0])
+                open_price, high, low, close, volume = map(float, row[1:6])
+                values = (open_price, high, low, close, volume)
+                if (
+                    timestamp < 0
+                    or not all(math.isfinite(value) for value in values)
+                    or high < max(open_price, close)
+                    or low > min(open_price, close)
+                    or high < low
+                    or volume < 0
+                ):
+                    continue
+                by_timestamp[timestamp] = {
+                    "timestamp": timestamp,
+                    "open": open_price,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": volume,
+                }
+            except (TypeError, ValueError, OverflowError):
                 continue
-            normalized.append({
-                "timestamp": int(row[0]), "open": float(row[1]), "high": float(row[2]),
-                "low": float(row[3]), "close": float(row[4]), "volume": float(row[5]),
-            })
-        return normalized
+        return [by_timestamp[timestamp] for timestamp in sorted(by_timestamp)]
