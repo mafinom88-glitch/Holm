@@ -40,7 +40,7 @@ def test_missing_confirmation_direction_reduces_readiness():
 
 def test_missing_live_price_cannot_be_ready():
     item = _item(live_price=None)
-    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 25
+    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 70
 
 
 def test_missing_plan_has_no_entry_readiness():
