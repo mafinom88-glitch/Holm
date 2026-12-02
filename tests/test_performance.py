@@ -7,7 +7,7 @@ from holm.performance import due_reports, evaluate_setup, finish_report, record_
 
 def _report(**changes):
     base = {
-        "id": 1, "chat_id": 7, "symbol": "BTCUSDT", "market": "spot",
+        "id": 1, "chat_id": 7, "symbol": "BTCUSDT", "market": "futures",
         "timeframe": "15m", "direction": "BUY", "entry_low": 100.0,
         "entry_high": 101.0, "stop_loss": 98.0, "take_profit": 105.0,
         "sent_at_ms": 0,
@@ -58,7 +58,7 @@ def test_evaluate_setup_marks_both_exit_levels_same_bar_ambiguous():
 def test_reports_are_due_once_and_completed_records_are_not_returned(tmp_path):
     db = str(tmp_path / "holm.sqlite3")
     record_report(
-        chat_id=7, symbol="BTCUSDT", market="spot", timeframe="15m",
+        chat_id=7, symbol="BTCUSDT", market="futures", timeframe="15m",
         direction="BUY",
         plan={"entry_low": 100, "entry_high": 101, "stop_loss": 98, "take_profit": 105},
         sent_at_ms=0, db_path=db,
@@ -86,7 +86,7 @@ async def test_performance_results_remain_pending_until_summary_delivery(monkeyp
     import holm.telegram_bot as telegram_bot
 
     report = {
-        "id": 42, "chat_id": 7, "symbol": "BTCUSDT", "market": "spot",
+        "id": 42, "chat_id": 7, "symbol": "BTCUSDT", "market": "futures",
         "timeframe": "15m", "direction": "BUY",
     }
     monkeypatch.setattr(telegram_bot, "due_reports", lambda now_ms: [report])
@@ -100,7 +100,7 @@ async def test_performance_results_remain_pending_until_summary_delivery(monkeyp
     )
 
     class MarketClient:
-        async def spot_klines(self, symbol, interval, limit):
+        async def futures_klines(self, symbol, interval, limit):
             return []
 
         @staticmethod
@@ -113,7 +113,7 @@ async def test_performance_results_remain_pending_until_summary_delivery(monkeyp
 
     app = SimpleNamespace(
         bot=Bot(),
-        bot_data={"market_client": MarketClient(), "fx_client": None},
+        bot_data={"market_client": MarketClient()},
     )
     await telegram_bot.scheduled_performance_review(
         SimpleNamespace(application=app)
@@ -127,7 +127,7 @@ async def test_performance_results_are_finished_after_summary_delivery(monkeypat
     import holm.telegram_bot as telegram_bot
 
     report = {
-        "id": 43, "chat_id": 7, "symbol": "BTCUSDT", "market": "spot",
+        "id": 43, "chat_id": 7, "symbol": "BTCUSDT", "market": "futures",
         "timeframe": "15m", "direction": "BUY",
     }
     monkeypatch.setattr(telegram_bot, "due_reports", lambda now_ms: [report])
@@ -141,7 +141,7 @@ async def test_performance_results_are_finished_after_summary_delivery(monkeypat
     )
 
     class MarketClient:
-        async def spot_klines(self, symbol, interval, limit):
+        async def futures_klines(self, symbol, interval, limit):
             return []
 
         @staticmethod
@@ -154,7 +154,7 @@ async def test_performance_results_are_finished_after_summary_delivery(monkeypat
 
     app = SimpleNamespace(
         bot=Bot(),
-        bot_data={"market_client": MarketClient(), "fx_client": None},
+        bot_data={"market_client": MarketClient()},
     )
     await telegram_bot.scheduled_performance_review(
         SimpleNamespace(application=app)

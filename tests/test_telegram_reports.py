@@ -8,7 +8,7 @@ from holm.telegram_bot import _render
 
 def test_report_is_arabic_and_includes_historical_win_rate_disclaimer():
     result = SimpleNamespace(
-        symbol="BTCUSDT Spot",
+        symbol="BTCUSDT Futures",
         direction="BUY",
         score=82,
         quality="HIGH",
@@ -47,7 +47,7 @@ async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     }
     frame = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY")
     result = SimpleNamespace(
-        symbol="AAAUSDT Spot",
+        symbol="AAAUSDT Futures",
         timeframe_analyses={"15m": frame},
     )
 
@@ -77,17 +77,8 @@ def test_selected_plan_fvg_translation_identifies_entry_zone():
 
 
 
-def test_market_identity_labels_forex_and_binance_markets():
-    forex = SimpleNamespace(symbol="EURUSD FX data feed")
-    spot = SimpleNamespace(symbol="BTCUSDT Spot")
+def test_market_identity_labels_only_binance_usdm_futures():
     futures = SimpleNamespace(symbol="AIAUSDT Futures")
-
-    assert telegram_bot._market_identity(forex) == (
-        "اليورو مقابل الدولار الأمريكي", "EURUSD", "Forex"
-    )
-    assert telegram_bot._market_identity(spot) == (
-        "Bitcoin (BTC)", "BTCUSDT", "Binance Spot"
-    )
     assert telegram_bot._market_identity(futures) == (
         "AIA (AIA)", "AIAUSDT", "Binance USD-M Futures"
     )
@@ -259,7 +250,7 @@ async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch
         "take_profit": 104.0, "risk_reward": 2.0,
     }
     frame = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY")
-    result = SimpleNamespace(symbol="AAAUSDT Spot", timeframe_analyses={"15m": frame})
+    result = SimpleNamespace(symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame})
 
     with pytest.raises(RuntimeError):
         await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
@@ -281,7 +272,7 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
         bot=object(),
         bot_data={
             "settings": SimpleNamespace(allowed_chat_ids={123}),
-            "active_alerts": {"AAAUSDT Spot:1h": "BUY||90.0|101.0|99.0|104.0|2.0"},
+            "active_alerts": {"AAAUSDT Futures:1h": "BUY||90.0|101.0|99.0|104.0|2.0"},
         },
     )
     plan = {
@@ -295,14 +286,14 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
         direction="BUY",
     )
     result = SimpleNamespace(
-        symbol="AAAUSDT Spot",
+        symbol="AAAUSDT Futures",
         timeframe_analyses={"15m": changed, "1h": unchanged},
     )
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
 
     assert sent == [{"15m"}]
-    assert app.bot_data["active_alerts"]["AAAUSDT Spot:15m"].startswith("BUY|")
+    assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].startswith("BUY|")
 
 
 def test_entry_readiness_never_uses_last_candle_as_live_price():

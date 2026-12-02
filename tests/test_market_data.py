@@ -21,55 +21,24 @@ def test_scanner_uses_binance_supported_kline_intervals():
 
 
 @pytest.mark.asyncio
-async def test_tradable_universe_discovers_active_spot_and_usdm_perpetuals(monkeypatch):
+async def test_tradable_universe_discovers_only_active_usdm_perpetuals(monkeypatch):
     client = BinancePublicClient()
-    calls = 0
-
+    calls = []
     async def fake_get(base, path, params):
-        nonlocal calls
-        calls += 1
-        if path == "/api/v3/exchangeInfo":
-            return {"symbols": [
-                {
-                    "symbol": "BTCUSDT", "status": "TRADING",
-                    "isSpotTradingAllowed": True, "baseAsset": "BTC", "quoteAsset": "USDT",
-                },
-                {
-                    "symbol": "PAUSEDUSDT", "status": "BREAK",
-                    "isSpotTradingAllowed": True, "baseAsset": "PAUSED", "quoteAsset": "USDT",
-                },
-                {
-                    "symbol": "BTCEUR", "status": "TRADING",
-                    "isSpotTradingAllowed": True, "baseAsset": "BTC", "quoteAsset": "EUR",
-                },
-            ]}
+        calls.append((base, path))
         return {"symbols": [
-            {
-                "symbol": "ETHUSDT", "status": "TRADING",
-                "contractType": "PERPETUAL", "baseAsset": "ETH", "quoteAsset": "USDT",
-            },
-            {
-                "symbol": "BTCUSDT_ quarterly", "status": "TRADING",
-                "contractType": "CURRENT_QUARTER", "baseAsset": "BTC", "quoteAsset": "USDT",
-            },
-            {
-                "symbol": "EURUSDT", "status": "TRADING",
-                "contractType": "PERPETUAL", "baseAsset": "EUR", "quoteAsset": "USDT",
-            },
-            {
-                "symbol": "NVDAUSDT", "status": "TRADING",
-                "contractType": "PERPETUAL", "baseAsset": "NVDA", "quoteAsset": "USDT",
-            },
+            {"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"BTC","quoteAsset":"USDT"},
+            {"symbol":"ETHUSDC","status":"TRADING","contractType":"PERPETUAL","baseAsset":"ETH","quoteAsset":"USDC"},
+            {"symbol":"BTCUSDT_260626","status":"TRADING","contractType":"CURRENT_QUARTER","baseAsset":"BTC","quoteAsset":"USDT"},
+            {"symbol":"EURUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"EUR","quoteAsset":"USDT"},
+            {"symbol":"NVDAUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"NVDA","quoteAsset":"USDT"},
         ]}
-
     monkeypatch.setattr(client, "_get", fake_get)
     universe = await client.tradable_universe()
-    assert universe == [
-        ("futures", "ETHUSDT"), ("spot", "BTCEUR"), ("spot", "BTCUSDT")
-    ]
-    assert calls == 2
+    assert universe == [("futures","BTCUSDT"),("futures","ETHUSDC")]
+    assert calls == [(client._futures,"/fapi/v1/exchangeInfo")]
     assert await client.tradable_universe() == universe
-    assert calls == 2
+    assert len(calls) == 1
 
 
 def test_binance_listing_parser_extracts_official_article_links():
@@ -134,7 +103,7 @@ async def test_binance_rate_limit_retries_after_shared_cooldown(monkeypatch):
     monkeypatch.setattr("holm.market_data.httpx.AsyncClient", FakeAsyncClient)
     monkeypatch.setattr("holm.market_data.asyncio.sleep", fake_sleep)
 
-    assert await client._get("https://api.binance.com", "/api/v3/time", {}) == {
+    assert await client._get("https://fapi.binance.com", "/fapi/v1/time", {}) == {
         "ok": True
     }
     assert calls == 2

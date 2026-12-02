@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -93,9 +92,7 @@ class FinnhubNewsClient:
         return self.normalize_payload(payload, category)
 
     async def latest(self) -> list[NewsItem]:
-        categories = await asyncio.gather(
-            self._category("crypto"), self._category("forex")
-        )
+        categories = [await self._category("crypto")]
         deduplicated = {
             item.item_id or item.url or item.title: item
             for group in categories for item in group
