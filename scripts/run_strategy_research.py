@@ -10,7 +10,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any
 
-from holm.research_backtest import BacktestConfig, STRATEGIES, walk_forward_backtests
+from holm.research_backtest import STRATEGIES, BacktestConfig, walk_forward_backtests
 from holm.research_data import download_funding_rates, download_klines
 
 
