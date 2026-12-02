@@ -175,3 +175,63 @@ def test_copy_keyboard_provides_asset_entry_stop_and_target_for_each_timeframe()
     assert copied.count("BTCUSDT | 15د | TP 104") == 1
     assert all(isinstance(button.copy_text, CopyTextButton)
                for row in keyboard.inline_keyboard for button in row)
+
+
+@pytest.mark.asyncio
+async def test_send_result_places_each_timeframes_copy_buttons_under_its_own_section(monkeypatch):
+    sent = []
+
+    class FakeBot:
+        async def send_message(self, **kwargs):
+            sent.append(kwargs)
+
+    frame = SimpleNamespace(plan=None)
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses={key: frame for key in ("15m", "1h")},
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "_render",
+        lambda result, news: (
+            "تحليل Holm متعدد الأطر — BTCUSDT\\n"
+            "━━ 15 دقيقة ━━\\nتقرير 15 دقيقة\\n"
+            "━━ ساعة ━━\\nتقرير الساعة\\n"
+            "الأخبار خلال آخر 60 دقيقة: لا توجد\\n"
+            "Holm للقراءة والتحليل فقط"
+        ),
+    )
+    monkeypatch.setattr(telegram_bot, "render_chart", lambda result: None)
+
+    await telegram_bot._send_result(FakeBot(), 123, result)
+
+    messages_with_keyboard = [message for message in sent if message.get("reply_markup")]
+    assert len(messages_with_keyboard) == 2
+    assert "15 دقيقة" in messages_with_keyboard[0]["text"]
+    assert "تقرير 15 دقيقة" in messages_with_keyboard[0]["text"]
+    assert "ساعة" not in messages_with_keyboard[0]["text"]
+    assert len(messages_with_keyboard[0]["reply_markup"].inline_keyboard) == 1
+    assert len(messages_with_keyboard[1]["reply_markup"].inline_keyboard) == 1
+    assert "تقرير الساعة" in messages_with_keyboard[1]["text"]
+    assert "15 دقيقة" not in messages_with_keyboard[1]["text"]
+    assert sent[-1]["text"].startswith("الأخبار خلال آخر 60 دقيقة:")
+    assert "Holm للقراءة والتحليل فقط" in sent[-1]["text"]
+
+
+def test_copy_keyboard_can_be_limited_to_one_timeframe():
+    frame = SimpleNamespace(
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+        }
+    )
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures",
+        timeframe_analyses={key: frame for key in ("15m", "1h", "4h", "1d")},
+    )
+
+    keyboard = telegram_bot._copy_keyboard(result, ("1h",))
+
+    assert keyboard is not None
+    assert len(keyboard.inline_keyboard) == 1
+    assert all(button.text.startswith(("1س")) for button in keyboard.inline_keyboard[0])
