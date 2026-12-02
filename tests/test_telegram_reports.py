@@ -28,7 +28,7 @@ def test_report_is_arabic_and_includes_historical_win_rate_disclaimer():
 async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     sent = []
 
-    async def fake_send_result(bot, chat_id, result, news):
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
         sent.append((chat_id, result.symbol))
 
     monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
@@ -235,3 +235,67 @@ def test_copy_keyboard_can_be_limited_to_one_timeframe():
     assert keyboard is not None
     assert len(keyboard.inline_keyboard) == 1
     assert all(button.text.startswith("1س") for button in keyboard.inline_keyboard[0])
+
+
+@pytest.mark.asyncio
+async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch):
+    async def fail_send(*args, **kwargs):
+        raise RuntimeError("temporary Telegram failure")
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fail_send)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {},
+        },
+    )
+    plan = {
+        "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+        "take_profit": 104.0, "risk_reward": 2.0,
+    }
+    frame = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY")
+    result = SimpleNamespace(symbol="AAAUSDT Spot", timeframe_analyses={"15m": frame})
+
+    with pytest.raises(RuntimeError):
+        await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    assert app.bot_data["active_alerts"] == {}
+
+
+@pytest.mark.asyncio
+async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
+    sent = []
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent.append(record_timeframes)
+
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123}),
+            "active_alerts": {"AAAUSDT Spot:1h": "BUY||90.0|101.0|99.0|104.0|2.0"},
+        },
+    )
+    plan = {
+        "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+        "take_profit": 104.0, "risk_reward": 2.0,
+    }
+    changed = SimpleNamespace(status="ALERT_CANDIDATE", plan=plan, direction="BUY")
+    unchanged = SimpleNamespace(
+        status="ALERT_CANDIDATE",
+        plan={**plan, "entry_low": 90.0},
+        direction="BUY",
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Spot",
+        timeframe_analyses={"15m": changed, "1h": unchanged},
+    )
+
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    assert sent == [{"15m"}]
+    assert app.bot_data["active_alerts"]["AAAUSDT Spot:15m"].startswith("BUY|")

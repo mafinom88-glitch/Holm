@@ -187,3 +187,27 @@ def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
     assert frame.plan["entry_high"] == frame.plan["fvg_high"]
     assert not any("0.06085-0.06101" in note for note in frame.evidence)
     assert any("0.06041-0.06056" in note for note in frame.evidence)
+
+
+    
+def test_closed_candles_excludes_current_open_bar_and_future_bars():
+    from holm.scanner import _closed_candles
+
+    candles = [
+        {"timestamp": 0, "close": 10},
+        {"timestamp": 900_000, "close": 11},
+        {"timestamp": 1_800_000, "close": 12},
+    ]
+
+    assert _closed_candles(candles, 900, now_ms=1_800_000) == candles[:2]
+
+
+def test_closed_candles_keeps_bar_exactly_at_close_boundary():
+    from holm.scanner import _closed_candles
+
+    candles = [
+        {"timestamp": 0, "close": 10},
+        {"timestamp": 900_000, "close": 11},
+    ]
+
+    assert _closed_candles(candles, 900, now_ms=900_000) == candles[:1]
