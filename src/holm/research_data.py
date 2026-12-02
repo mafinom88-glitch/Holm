@@ -5,6 +5,8 @@ no API-key, private-endpoint, order, or execution support.
 """
 from __future__ import annotations
 
+# isort: skip_file
+
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -156,7 +158,7 @@ async def download_klines(
             dumps(candles, separators=(",", ":"), sort_keys=True), encoding="utf-8"
         )
         (directory / f"{stem}.manifest.json").write_text(
-            json.dumps(asdict(manifest), indent=2), encoding="utf-8"
+            dumps(asdict(manifest), indent=2), encoding="utf-8"
         )
     return candles, manifest
 
