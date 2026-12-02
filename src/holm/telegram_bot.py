@@ -247,7 +247,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         "Holm يعمل في وضع القراءة فقط. الأوامر: /status، /analyze BTCUSDT [spot|futures]، "
-        "/analyze EURUSD أو /analyze XAUUSD. كل فريم يُحلّل بشكل مستقل؛ قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
+        "/analyze EURUSD أو /analyze XAUUSD. كل فريم يُحلّل بشكل مستقل؛ "
+        "قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
 
