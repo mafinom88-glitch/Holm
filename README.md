@@ -24,4 +24,4 @@ Required runtime configuration is documented in `.env.example`. Secrets must be 
 
 ## Deployment
 
-See [docs/deployment.md](docs/deployment.md) for the gated, Holm-only VPS deployment and server operations. Automatic deployment remains disabled until dedicated SSH secrets, verified host keys, and the server-side `.env` are configured. Holm must never modify Atlas services, containers, volumes, or data.
+See [docs/deployment.md](docs/deployment.md) for the gated, Holm-only VPS deployment and server operations. This repository currently has its deployment gate enabled; GitHub Actions deploys only the exact commit after Holm CI succeeds. Initial setup still requires dedicated SSH secrets, verified host keys, and the server-side `.env`. Holm must never modify Atlas services, containers, volumes, or data.
