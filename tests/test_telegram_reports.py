@@ -28,7 +28,7 @@ def test_report_is_arabic_and_includes_historical_win_rate_disclaimer():
 async def test_proactive_alerts_send_once_per_setup_change(monkeypatch):
     sent = []
 
-    async def fake_send_result(bot, chat_id, result, news):
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
         sent.append((chat_id, result.symbol))
 
     monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
