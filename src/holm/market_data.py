@@ -45,8 +45,16 @@ class BinancePublicClient:
     """Unauthenticated Binance public endpoints; deliberately has no API-key support."""
 
     UNIVERSE_CACHE_SECONDS = 300
-    SPOT_QUOTE_ASSETS = frozenset({
-        "USDT", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BTC", "ETH", "BNB",
+    FIAT_ASSETS = frozenset({
+        "USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "CNY", "CNH",
+        "HKD", "SGD", "NOK", "SEK", "DKK", "PLN", "CZK", "HUF", "TRY", "ZAR",
+        "MXN", "BRL", "INR", "KRW", "THB", "AED", "SAR", "ILS", "TWD",
+    })
+    # Exclude well-known tokenized equity/index tickers; Holm is not an equities scanner.
+    NON_CRYPTO_BASE_ASSETS = frozenset({
+        "AAPL", "AMZN", "AVGO", "BABA", "COIN", "CRCL", "GOOGL", "HOOD",
+        "INTC", "META", "MSFT", "MSTR", "NFLX", "NVDA", "ORCL", "PLTR",
+        "QQQ", "SPY", "TSLA",
     })
     FUTURES_QUOTE_ASSETS = frozenset({"USDT", "USDC"})
 
@@ -106,8 +114,12 @@ class BinancePublicClient:
                 if (
                     item.get("status") == "TRADING"
                     and item.get("isSpotTradingAllowed", False)
-                    and item.get("quoteAsset") in self.SPOT_QUOTE_ASSETS
                     and item.get("baseAsset") != item.get("quoteAsset")
+                    and item.get("baseAsset") not in self.NON_CRYPTO_BASE_ASSETS
+                    and not (
+                        item.get("baseAsset") in self.FIAT_ASSETS
+                        and item.get("quoteAsset") in self.FIAT_ASSETS
+                    )
                 ):
                     universe.append(("spot", str(item["symbol"]).upper()))
         else:
