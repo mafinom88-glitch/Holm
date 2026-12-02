@@ -481,9 +481,9 @@ async def _post_init(app: Application) -> None:
         name="autonomous-full-crypto-market-watch",
     )
     if app.bot_data["fx_client"] is not None:
-        # Four FX timeframe calls take about 33 seconds at the Basic-plan-safe
-        # 8.2-second request spacing. Never schedule this faster than 35 seconds.
-        fx_interval = max(35, min(settings.fx_scan_interval_seconds, 40))
+        # One FX symbol costs four timeframe credits. Keep a 10-15 minute
+        # cadence so the Basic plan's daily credit allowance is not exhausted.
+        fx_interval = max(600, min(settings.fx_scan_interval_seconds, 900))
         app.job_queue.run_repeating(
             scheduled_fx_scan, interval=fx_interval, first=30,
             name="autonomous-full-fx-and-gold-market-watch",
