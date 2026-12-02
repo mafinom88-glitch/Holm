@@ -81,7 +81,8 @@ class TwelveDataClient:
 
             if isinstance(payload, dict) and payload.get("status") == "error":
                 raise FXMarketDataError(
-                    f"Twelve Data forex catalog error: {str(payload.get('message', 'unknown'))[:160]}"
+                    "Twelve Data forex catalog error: "
+                    f"{str(payload.get('message', 'unknown'))[:160]}"
                 )
             entries = payload if isinstance(payload, list) else (
                 payload.get("data", payload.get("values", []))
