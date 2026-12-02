@@ -664,9 +664,11 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     if client is None:
         return
     try:
+        # The 15-minute cadence is budgeted for exactly one symbol:
+        # four timeframe candles plus one live quote (5 credits per cycle).
+        # Do not let a larger environment setting consume the 220-credit reserve.
         results, cursor, symbols = await scan_fx_universe_batch(
-            client, settings, app.bot_data["fx_scan_cursor"],
-            settings.fx_symbols_per_cycle,
+            client, settings, app.bot_data["fx_scan_cursor"], 1,
         )
         app.bot_data["fx_scan_cursor"] = cursor
         set_state("fx_scan_cursor", cursor)
