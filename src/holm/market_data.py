@@ -10,6 +10,34 @@ class MarketDataError(RuntimeError):
     pass
 
 
+class _AnnouncementLinks(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[dict[str, str]] = []
+        self._href = ""
+        self._parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self._href = dict(attrs).get("href") or ""
+            self._parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._href:
+            self._parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._href:
+            title = " ".join(" ".join(self._parts).split())
+            if title and "/support/announcement/" in self._href:
+                self.links.append({
+                    "title": title,
+                    "url": urljoin("https://www.binance.com", self._href),
+                })
+            self._href = ""
+            self._parts = []
+
+
 class BinancePublicClient:
     """Unauthenticated Binance public endpoints; deliberately has no API-key support."""
 
@@ -29,6 +57,7 @@ class BinancePublicClient:
         self._futures = futures_base_url.rstrip("/")
         self._timeout = timeout
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
+        self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
 
     async def _get(self, base: str, path: str, params: dict[str, Any]) -> Any:
         try:
@@ -99,6 +128,46 @@ class BinancePublicClient:
             raise MarketDataError("Binance returned no eligible active crypto markets")
         self._universe_cache = (time.monotonic(), universe)
         return list(universe)
+
+    async def upcoming_crypto_listings(
+        self, force_refresh: bool = False
+    ) -> list[dict[str, str]]:
+        """Read upcoming crypto listing notices from Binance's official listing category."""
+        now = time.monotonic()
+        if (
+            not force_refresh and self._listing_cache
+            and now - self._listing_cache[0] < 600
+        ):
+            return [dict(item) for item in self._listing_cache[1]]
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.get(
+                    "https://www.binance.com/en/support/announcement/list/48"
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise MarketDataError("Unable to read Binance official listing notices") from exc
+
+        parser = _AnnouncementLinks()
+        parser.feed(response.text)
+        upcoming = []
+        for item in parser.links:
+            title = item["title"]
+            normalized = title.casefold()
+            if not any(term in normalized for term in (
+                "will list", "will launch", "will add new trading pairs",
+                "new cryptocurrency listing",
+            )):
+                continue
+            if any(term in normalized for term in (
+                "bstocks", "stock", "tradfi", "collateral", "options",
+            )):
+                continue
+            upcoming.append(item)
+        unique = {item["url"]: item for item in upcoming}
+        result = list(unique.values())[:30]
+        self._listing_cache = (time.monotonic(), result)
+        return [dict(item) for item in result]
 
     @staticmethod
     def normalize_klines(rows: list) -> list[dict[str, float | int]]:
