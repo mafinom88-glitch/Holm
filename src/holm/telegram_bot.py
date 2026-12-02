@@ -348,7 +348,9 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
     )
     return "\n".join(report)
 
-def _copy_keyboard(result, timeframes: tuple[str, ...] | None = None) -> InlineKeyboardMarkup | None:
+def _copy_keyboard(
+    result, timeframes: tuple[str, ...] | None = None
+) -> InlineKeyboardMarkup | None:
     """Build copy buttons only for the timeframe section being sent."""
     frames = getattr(result, "timeframe_analyses", {})
     if not frames:
