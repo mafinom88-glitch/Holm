@@ -622,9 +622,14 @@ async def _send_changed_opportunities(
     """Prioritize changed setups and checkpoint delivery independently per chat."""
     settings: Settings = app.bot_data["settings"]
     state_key = f"{active_key}_by_chat"
-    active_by_chat: dict[str, dict[str, str]] = app.bot_data.setdefault(
-        state_key, {}
-    )
+    if state_key not in app.bot_data:
+        legacy_active = app.bot_data.get(active_key, {})
+        app.bot_data[state_key] = {
+            str(chat_id): dict(legacy_active)
+            for chat_id in settings.allowed_chat_ids
+        }
+    active_by_chat: dict[str, dict[str, str]] = app.bot_data[state_key]
+    legacy_active: dict[str, str] = app.bot_data.setdefault(active_key, {})
     pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
     prepared: list[
         tuple[tuple[int, int], object, dict[int, tuple[set[str], dict[str, str]]]]
@@ -656,6 +661,7 @@ async def _send_changed_opportunities(
             ):
                 for chat_state in active_by_chat.values():
                     chat_state.pop(key, None)
+                legacy_active.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe)
             state = (
@@ -700,7 +706,16 @@ async def _send_changed_opportunities(
             )
             # Persist immediately after each recipient's complete report succeeds.
             active_by_chat[str(chat_id)].update(pending_fingerprints)
+            # Keep the legacy in-memory view accurate only when every currently
+            # allowlisted recipient has confirmed this exact fingerprint.
+            for key, fingerprint in pending_fingerprints.items():
+                if all(
+                    active_by_chat.get(str(recipient), {}).get(key) == fingerprint
+                    for recipient in settings.allowed_chat_ids
+                ):
+                    legacy_active[key] = fingerprint
             set_state(state_key, active_by_chat)
+            set_state(active_key, legacy_active)
 
     app.bot_data["pending_symbols"] = pending_symbols
     set_state("pending_symbols", sorted(pending_symbols))
