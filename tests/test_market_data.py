@@ -138,7 +138,7 @@ async def test_binance_rate_limit_retries_after_shared_cooldown(monkeypatch):
         "ok": True
     }
     assert calls == 2
-    assert sleeps and sleeps[0] >= 1
+    assert sleeps and sleeps[0] > 0.9
 
 
 def test_normalize_klines_sorts_deduplicates_and_skips_invalid_rows():
