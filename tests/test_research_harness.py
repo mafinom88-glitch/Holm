@@ -3,7 +3,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from holm.research_backtest import BacktestConfig, run_backtest, walk_forward_backtests
+from holm.research_backtest import (
+    STRATEGIES,
+    BacktestConfig,
+    run_backtest,
+    walk_forward_backtests,
+)
 from holm.research_data import download_funding_rates, download_klines, find_gaps
 
 
@@ -133,3 +138,43 @@ def test_walk_forward_windows_only_count_out_of_sample_signals():
 def test_missing_funding_history_is_not_silently_treated_as_zero():
     with pytest.raises(ValueError, match="funding history must be supplied"):
         run_backtest(candles(), "breakout")
+
+
+
+def test_standalone_ict_sweep_reclaim_rule():
+    data = candles(30)
+    data[-1]["low"] = 98.0
+    data[-1]["close"] = 100.0
+    assert STRATEGIES["liquidity_sweep_reclaim"](data) == 1
+
+
+def test_displacement_fvg_rule_requires_gap_and_large_impulse():
+    data = [
+        {"timestamp": i, "open": 100.0, "high": 100.2,
+         "low": 99.9, "close": 100.1, "volume": 10.0}
+        for i in range(24)
+    ]
+    data[-2].update({"open": 100.0, "high": 101.1, "low": 99.9, "close": 101.0})
+    data[-1].update({"open": 101.0, "high": 101.3, "low": 100.5, "close": 101.2})
+    assert STRATEGIES["displacement_fvg"](data) == 1
+
+
+def test_vwap_reclaim_rule_uses_closed_ohlcv_window():
+    data = [
+        {"timestamp": i, "open": 100.0, "high": 100.2,
+         "low": 99.8, "close": 100.0, "volume": 10.0}
+        for i in range(25)
+    ]
+    data[-1].update({"open": 101.5, "high": 102.2, "low": 101.4, "close": 102.0})
+    assert STRATEGIES["vwap_reclaim_ohlcv"](data) == 1
+
+
+def test_volume_profile_approximation_is_separately_named():
+    data = [
+        {"timestamp": i, "open": 100.0, "high": 100.2,
+         "low": 99.8, "close": 100.0, "volume": 100.0}
+        for i in range(50)
+    ]
+    data[-1].update({"open": 110.0, "high": 111.0, "low": 109.0, "close": 110.5,
+                     "volume": 1.0})
+    assert STRATEGIES["volume_profile_ohlcv_approx"](data) == 1
