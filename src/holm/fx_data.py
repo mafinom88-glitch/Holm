@@ -29,7 +29,8 @@ class TwelveDataClient:
         self._request_lock = asyncio.Lock()
         self._next_request_at = 0.0
         self._cooldown_until = 0.0
-        self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}\n        self._forex_symbols_cache: tuple[float, list[str]] | None = None
+        self._cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
+        self._forex_symbols_cache: tuple[float, list[str]] | None = None
 
     @staticmethod
     def provider_symbol(symbol: str) -> str:
