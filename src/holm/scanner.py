@@ -267,7 +267,7 @@ async def scan_market_universe_batch(
         # Reserve two of twelve slots for core markets on every cycle. Rotate
         # through the core list independently while the remaining slots keep
         # advancing through the complete long-tail universe.
-        priority_slots = min(2, max(1, count // 6), len(preferred), count - 1)
+        priority_slots = min(2, len(preferred), count - 1)
         remainder_slots = count - priority_slots
         cycle = cursor // remainder_slots
         priority_start = (cycle * priority_slots) % len(preferred)
