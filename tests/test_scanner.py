@@ -1,4 +1,5 @@
 import pytest
+
 from holm.analysis import Analysis
 from holm.config import Settings
 from holm.scanner import _combine_timeframes
@@ -9,69 +10,145 @@ def _analysis(direction='BUY', score=80):
 
 
 def _candles():
-    return [{'open':100,'high':102,'low':99,'close':101,'volume':10} for _ in range(50)]
+    return [
+        {'open': 100, 'high': 102, 'low': 99, 'close': 101, 'volume': 10}
+        for _ in range(50)
+    ]
 
 
 def test_opposing_timeframes_keep_independent_opportunities(monkeypatch):
     import holm.scanner as scanner
+
     def fake_plan(direction, candles, timeframe):
-        return {'direction':direction,'entry_low':100,'entry_high':101,'fvg_low':100,'fvg_high':101,'stop_loss':99 if direction=='BUY' else 102,'take_profit':104 if direction=='BUY' else 97,'risk_reward':2.0,'target_source':'test','entry_condition':'test','invalidation':f'{timeframe} close invalidates','basis':timeframe}
-    monkeypatch.setattr(scanner,'build_trade_plan',fake_plan)
-    frames=('15m','1h','4h','1d')
-    analyses={'15m':_analysis('BUY'),'1h':_analysis('SELL'),'4h':_analysis('SELL'),'1d':_analysis('BUY')}
-    result=_combine_timeframes('BTCUSDT','Futures',analyses,{k:_candles() for k in frames},75)
-    assert result.status=='ALERT_CANDIDATE'
-    assert [result.timeframe_analyses[k].direction for k in frames]==['BUY','SELL','SELL','BUY']
-    assert any('Different timeframes show opposing opportunities' in x for x in result.cautions)
+        return {
+            'direction': direction,
+            'entry_low': 100,
+            'entry_high': 101,
+            'fvg_low': 100,
+            'fvg_high': 101,
+            'stop_loss': 99 if direction == 'BUY' else 102,
+            'take_profit': 104 if direction == 'BUY' else 97,
+            'risk_reward': 2.0,
+            'target_source': 'test',
+            'entry_condition': 'test',
+            'invalidation': f'{timeframe} close invalidates',
+            'basis': timeframe,
+        }
+
+    monkeypatch.setattr(scanner, 'build_trade_plan', fake_plan)
+    frames = ('15m', '1h', '4h', '1d')
+    analyses = {
+        '15m': _analysis('BUY'),
+        '1h': _analysis('SELL'),
+        '4h': _analysis('SELL'),
+        '1d': _analysis('BUY'),
+    }
+    result = _combine_timeframes(
+        'BTCUSDT', 'Futures', analyses, {key: _candles() for key in frames}, 75
+    )
+    assert result.status == 'ALERT_CANDIDATE'
+    assert [result.timeframe_analyses[key].direction for key in frames] == [
+        'BUY', 'SELL', 'SELL', 'BUY'
+    ]
+    assert any(
+        'Different timeframes show opposing opportunities' in item
+        for item in result.cautions
+    )
 
 
 def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
     import holm.scanner as scanner
-    monkeypatch.setattr(scanner,'build_trade_plan',lambda d,c,t:{'direction':d,'basis':t})
-    analyses={'15m':_analysis('BUY'),'1h':_analysis('SELL'),'4h':_analysis('SELL')}
-    result=_combine_timeframes('BTCUSDT','Futures',analyses,{k:_candles() for k in analyses},75)
-    assert result.timeframe_analyses['1d'].status=='NO_DATA'
-    assert result.status=='ALERT_CANDIDATE'
+
+    monkeypatch.setattr(
+        scanner, 'build_trade_plan', lambda direction, candles, timeframe: {
+            'direction': direction, 'basis': timeframe
+        }
+    )
+    analyses = {
+        '15m': _analysis('BUY'),
+        '1h': _analysis('SELL'),
+        '4h': _analysis('SELL'),
+    }
+    result = _combine_timeframes(
+        'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
+    )
+    assert result.timeframe_analyses['1d'].status == 'NO_DATA'
+    assert result.status == 'ALERT_CANDIDATE'
 
 
 def test_no_plan_means_no_alert_even_when_score_is_high(monkeypatch):
     import holm.scanner as scanner
-    monkeypatch.setattr(scanner,'build_trade_plan',lambda *args:None)
-    analyses={k:_analysis() for k in ('15m','1h','4h','1d')}
-    result=_combine_timeframes('BTCUSDT','Futures',analyses,{k:_candles() for k in analyses},75)
-    assert result.status=='NO_SIGNAL'
+
+    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args: None)
+    analyses = {key: _analysis() for key in ('15m', '1h', '4h', '1d')}
+    result = _combine_timeframes(
+        'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
+    )
+    assert result.status == 'NO_SIGNAL'
 
 
 @pytest.mark.asyncio
 async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
     import holm.scanner as scanner
+
     class Client:
-        async def tradable_universe(self): return [('futures','AAAUSDT'),('futures','BBBUSDT'),('futures','CCCUSDT')]
-    scanned=[]
-    async def fake_analyze(client,symbol,min_score,settings):
+        async def tradable_universe(self):
+            return [
+                ('futures', 'AAAUSDT'),
+                ('futures', 'BBBUSDT'),
+                ('futures', 'CCCUSDT'),
+            ]
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score, settings):
         scanned.append(symbol)
         return _analysis()
-    monkeypatch.setattr(scanner,'analyze_crypto',fake_analyze)
-    first,cursor,universe=await scanner.scan_market_universe_batch(Client(),Settings(),0,2)
-    second,next_cursor,_=await scanner.scan_market_universe_batch(Client(),Settings(),cursor,2)
-    assert len(first)==len(second)==2 and len(universe)==3
-    assert next_cursor==1
-    assert scanned==['AAAUSDT','BBBUSDT','CCCUSDT','AAAUSDT']
+
+    monkeypatch.setattr(scanner, 'analyze_crypto', fake_analyze)
+    first, cursor, universe = await scanner.scan_market_universe_batch(
+        Client(), Settings(), 0, 2
+    )
+    second, next_cursor, _ = await scanner.scan_market_universe_batch(
+        Client(), Settings(), cursor, 2
+    )
+    assert len(first) == len(second) == 2
+    assert len(universe) == 3
+    assert next_cursor == 1
+    assert scanned == ['AAAUSDT', 'BBBUSDT', 'CCCUSDT', 'AAAUSDT']
 
 
 def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
     import holm.scanner as scanner
-    plan={'direction':'SELL','entry_low':.06041,'entry_high':.06056,'fvg_low':.06041,'fvg_high':.06056,'stop_loss':.06104,'take_profit':.05915,'risk_reward':2.0,'entry_condition':'Wait for a retest','invalidation':'15m close above 0.06056','basis':'15m FVG'}
-    monkeypatch.setattr(scanner,'build_trade_plan',lambda *args:plan)
-    analyses={k:_analysis('SELL') for k in ('15m','1h','4h','1d')}
-    analyses['15m'].evidence=['Candidate bearish FVG 0.06085-0.06101; zone not tested']
-    result=_combine_timeframes('AAAUSDT','Futures',analyses,{k:_candles() for k in analyses},75)
-    notes=result.timeframe_analyses['15m'].evidence
-    assert any('0.06041-0.06056' in x for x in notes)
-    assert not any('0.06085-0.06101' in x for x in notes)
+
+    plan = {
+        'direction': 'SELL',
+        'entry_low': 0.06041,
+        'entry_high': 0.06056,
+        'fvg_low': 0.06041,
+        'fvg_high': 0.06056,
+        'stop_loss': 0.06104,
+        'take_profit': 0.05915,
+        'risk_reward': 2.0,
+        'entry_condition': 'Wait for a retest',
+        'invalidation': '15m close above 0.06056',
+        'basis': '15m FVG',
+    }
+    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args: plan)
+    analyses = {key: _analysis('SELL') for key in ('15m', '1h', '4h', '1d')}
+    analyses['15m'].evidence = [
+        'Candidate bearish FVG 0.06085-0.06101; zone not tested'
+    ]
+    result = _combine_timeframes(
+        'AAAUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
+    )
+    notes = result.timeframe_analyses['15m'].evidence
+    assert any('0.06041-0.06056' in item for item in notes)
+    assert not any('0.06085-0.06101' in item for item in notes)
 
 
 def test_closed_candles_excludes_open_and_future_bars():
     from holm.scanner import _closed_candles
-    candles=[{'timestamp':0},{'timestamp':900000},{'timestamp':1800000}]
-    assert _closed_candles(candles,900,now_ms=1800000)==candles[:2]
+
+    candles = [{'timestamp': 0}, {'timestamp': 900000}, {'timestamp': 1800000}]
+    assert _closed_candles(candles, 900, now_ms=1800000) == candles[:2]
