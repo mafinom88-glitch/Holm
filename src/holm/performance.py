@@ -148,3 +148,57 @@ def evaluate_setup(
         "NO_EXIT",
         "تحققت منطقة الدخول لكن لم يصل السعر إلى الهدف أو وقف الخسارة خلال فترة التقييم",
     )
+
+
+
+def get_state(key: str, default: Any = None, *, db_path: str = DEFAULT_DB_PATH) -> Any:
+    """Read durable scanner state from the same persistent SQLite database."""
+    import json
+
+    with _connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """
+        )
+        row = connection.execute(
+            "SELECT value FROM app_state WHERE key = ?", (key,)
+        ).fetchone()
+    if row is None:
+        return default
+    try:
+        return json.loads(str(row["value"]))
+    except (TypeError, ValueError):
+        return default
+
+
+def set_state(key: str, value: Any, *, db_path: str = DEFAULT_DB_PATH) -> None:
+    """Atomically persist JSON-compatible scanner state."""
+    import json
+    import time
+
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    with _connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO app_state (key, value, updated_at_ms)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at_ms = excluded.updated_at_ms
+            """,
+            (key, encoded, int(time.time() * 1000)),
+        )

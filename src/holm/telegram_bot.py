@@ -13,7 +13,14 @@ from holm.fx import is_fx_symbol
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
-from holm.performance import due_reports, evaluate_setup, finish_report, record_report
+from holm.performance import (
+    due_reports,
+    evaluate_setup,
+    finish_report,
+    get_state,
+    record_report,
+    set_state,
+)
 from holm.safety import safety_status
 from holm.scanner import (
     DEFAULT_FX_WATCHLIST,
@@ -614,6 +621,7 @@ async def _send_changed_opportunities(
                     record_timeframes=changed_timeframes,
                 )
             active.update(pending_fingerprints)
+    set_state(active_key, active)
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -626,10 +634,12 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             settings.crypto_symbols_per_cycle,
         )
         app.bot_data["crypto_scan_cursor"] = cursor
+        set_state("crypto_scan_cursor", cursor)
         app.bot_data["crypto_universe_size"] = len(universe)
         known: set[tuple[str, str]] | None = app.bot_data["known_market_symbols"]
         if known is None:
             app.bot_data["known_market_symbols"] = set(universe)
+            set_state("known_market_symbols", [list(item) for item in universe])
         else:
             added = sorted(set(universe) - known)
             for market, symbol in added:
@@ -641,6 +651,7 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 for chat_id in settings.allowed_chat_ids:
                     await app.bot.send_message(chat_id=chat_id, text=message)
             known.update(universe)
+            set_state("known_market_symbols", [list(item) for item in sorted(known)])
         await _send_changed_opportunities(app, results, "active_alerts")
     except Exception:
         log.exception("Autonomous full-universe crypto scan failed")
@@ -658,10 +669,12 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             settings.fx_symbols_per_cycle,
         )
         app.bot_data["fx_scan_cursor"] = cursor
+        set_state("fx_scan_cursor", cursor)
         app.bot_data["fx_universe_size"] = len(symbols)
         known: set[str] | None = app.bot_data["known_fx_symbols"]
         if known is None:
             app.bot_data["known_fx_symbols"] = set(symbols)
+            set_state("known_fx_symbols", sorted(symbols))
         else:
             for symbol in sorted(set(symbols) - known):
                 message = (
@@ -671,6 +684,7 @@ async def scheduled_fx_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 for chat_id in settings.allowed_chat_ids:
                     await app.bot.send_message(chat_id=chat_id, text=message)
             known.update(symbols)
+            set_state("known_fx_symbols", sorted(known))
         await _send_changed_opportunities(app, results, "active_fx_alerts")
     except Exception:
         log.exception("Autonomous full-universe FX scan failed")
@@ -701,6 +715,7 @@ async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 await app.bot.send_message(chat_id=chat_id, text=message)
             known.add(item["url"])
         known.update(item["url"] for item in announcements)
+        set_state("known_listing_urls", sorted(known))
     except Exception:
         log.exception("Binance official listing-announcement scan failed")
 
@@ -727,6 +742,7 @@ async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             sent_ids.add(item.item_id)
         if len(sent_ids) > 1000:
             app.bot_data["news_sent_ids"] = set(list(sent_ids)[-500:])
+        set_state("news_sent_ids", sorted(app.bot_data["news_sent_ids"]))
     except Exception:
         log.exception("Finnhub news refresh failed")
 
@@ -872,17 +888,21 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["news_client"] = (
         FinnhubNewsClient(settings.news_api_key) if settings.news_api_key else None
     )
-    app.bot_data["active_alerts"] = {}
-    app.bot_data["active_fx_alerts"] = {}
-    app.bot_data["crypto_scan_cursor"] = 0
-    app.bot_data["fx_scan_cursor"] = 0
+    app.bot_data["active_alerts"] = get_state("active_alerts", {})
+    app.bot_data["active_fx_alerts"] = get_state("active_fx_alerts", {})
+    app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
+    app.bot_data["fx_scan_cursor"] = int(get_state("fx_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0
     app.bot_data["fx_universe_size"] = 0
-    app.bot_data["known_market_symbols"] = None
-    app.bot_data["known_fx_symbols"] = None
-    app.bot_data["known_listing_urls"] = set()
+    saved_markets = get_state("known_market_symbols")
+    app.bot_data["known_market_symbols"] = (
+        {tuple(item) for item in saved_markets} if saved_markets is not None else None
+    )
+    saved_fx = get_state("known_fx_symbols")
+    app.bot_data["known_fx_symbols"] = set(saved_fx) if saved_fx is not None else None
+    app.bot_data["known_listing_urls"] = set(get_state("known_listing_urls", []))
     app.bot_data["news_items"] = []
-    app.bot_data["news_sent_ids"] = set()
+    app.bot_data["news_sent_ids"] = set(get_state("news_sent_ids", []))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
