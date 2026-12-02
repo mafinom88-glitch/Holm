@@ -178,3 +178,25 @@ def test_volume_profile_approximation_is_separately_named():
     data[-1].update({"open": 110.0, "high": 111.0, "low": 109.0, "close": 110.5,
                      "volume": 1.0})
     assert STRATEGIES["volume_profile_ohlcv_approx"](data) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_download_excludes_candles_closing_after_requested_end():
+    rows = [
+        [0, "1", "2", "0.5", "1.5", "10"],
+        [3_600_000, "1.5", "2", "1", "1.8", "11"],
+        [7_200_000, "1.8", "2.2", "1.7", "2", "12"],
+    ]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=rows)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        result, _ = await download_klines(
+            "BTCUSDT", "1h", 0, 10_000_000, client=client, now_ms=10_800_000,
+        )
+    finally:
+        await client.aclose()
+    assert [item["timestamp"] for item in result] == [0, 3_600_000]
