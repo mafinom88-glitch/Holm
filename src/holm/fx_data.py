@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from math import isfinite
 from datetime import UTC, datetime
+from math import isfinite
 
 import httpx
 
