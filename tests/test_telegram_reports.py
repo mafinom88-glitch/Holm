@@ -236,6 +236,8 @@ def test_copy_keyboard_can_be_limited_to_one_timeframe():
 
 @pytest.mark.asyncio
 async def test_failed_proactive_delivery_does_not_mark_setup_as_sent(monkeypatch):
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+
     async def fail_send(*args, **kwargs):
         raise RuntimeError("temporary Telegram failure")
 
