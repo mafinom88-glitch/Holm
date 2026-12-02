@@ -14,6 +14,7 @@ from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
     due_reports,
+    delete_state,
     evaluate_setup,
     finish_report,
     get_state,
@@ -874,6 +875,9 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["known_listing_urls"] = set(get_state("known_listing_urls", []))
     app.bot_data["news_items"] = []
     app.bot_data["news_sent_ids"] = set(get_state("news_sent_ids", []))
+    # Remove obsolete Forex scanner cursors and alert caches from the Futures-only DB.
+    for legacy_key in ("fx_scan_cursor", "known_fx_symbols", "active_fx_alerts"):
+        delete_state(legacy_key)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("analyze", analyze))
