@@ -398,7 +398,7 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
     report = _render(result, news_items)
     frames = getattr(result, "timeframe_analyses", {}) or {}
     asset_name, symbol, market_name = _market_identity(result)
-    market = "fx" if market_name == "Forex" else ("futures" if "Futures" in market_name else "spot")
+    market = "fx" if "Forex" in market_name else ("futures" if "Futures" in market_name else "spot")
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
         if timeframe in _TIMEFRAME_SECONDS and item.plan:
@@ -701,16 +701,12 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
                 continue
             wins = sum(item["outcome"] == "WIN" for item in group)
             losses = sum(item["outcome"] == "LOSS" for item in group)
-            denominator = wins + losses
-            win_pct = wins / denominator * 100 if denominator else 0.0
-            loss_pct = losses / denominator * 100 if denominator else 0.0
             label = _TIMEFRAME_AR[timeframe]
             lines.extend([
                 "",
                 f"━━ {label} ━━",
                 f"النجاحات: {wins} | الخسائر: {losses}",
-                (f"نسبة النجاح: {win_pct:.1f}% | نسبة الخسارة: {loss_pct:.1f}%"
-                 if denominator else "نسبة النجاح/الخسارة: لا توجد نتائج محسومة بعد"),
+                f"حالات غير محسومة أو لم تصل للدخول: {len(group) - wins - losses}",
             ])
             for item in group:
                 status_ar = {
@@ -720,14 +716,12 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
                 lines.append(f"• {item['symbol']}: {status_ar}")
         wins = sum(item["outcome"] == "WIN" for item in own)
         losses = sum(item["outcome"] == "LOSS" for item in own)
-        denominator = wins + losses
+        unresolved = len(own) - wins - losses
         lines.extend([
             "",
             f"الإجمالي — نجاح: {wins} | خسارة: {losses}",
-            (f"نسبة النجاح الإجمالية: {wins / denominator * 100:.1f}% | "
-             f"نسبة الخسارة الإجمالية: {losses / denominator * 100:.1f}%"
-             if denominator else "النسب الإجمالية غير متاحة لعدم وجود نتائج محسومة"),
-            "الحالات غير المحسومة/دون دخول مستبعدة من حساب النسب.",
+            f"غير محسوم/لم يصل للدخول: {unresolved}",
+            "لا تُحتسب الحالات غير المحسومة أو التي لم تصل لمنطقة الدخول ضمن النجاح أو الخسارة.",
             "هذا تقييم تاريخي للخطط المرسلة وليس ضماناً للنتائج أو تنفيذاً للصفقات.",
         ])
         try:
