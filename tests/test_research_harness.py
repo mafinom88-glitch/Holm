@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from holm.research_backtest import BacktestConfig, run_backtest, walk_forward_backtests
-from holm.research_data import download_klines, download_funding_rates, find_gaps
+from holm.research_data import download_funding_rates, download_klines, find_gaps
 
 
 def candles(count: int = 56) -> list[dict[str, int | float]]:
@@ -56,7 +56,7 @@ def test_invalid_candles_are_rejected():
     data = candles()
     data[10]["high"] = 1.0
     with pytest.raises(ValueError, match="invalid OHLCV"):
-        run_backtest(data, "breakout")
+        run_backtest(data, "breakout", funding_rates=[])
 
 
 def test_gaps_are_reported_not_silently_filled():
@@ -131,7 +131,5 @@ def test_walk_forward_windows_only_count_out_of_sample_signals():
 
 
 def test_missing_funding_history_is_not_silently_treated_as_zero():
-    import pytest
-
     with pytest.raises(ValueError, match="funding history must be supplied"):
         run_backtest(candles(), "breakout")
