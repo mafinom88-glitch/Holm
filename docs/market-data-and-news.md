@@ -18,4 +18,3 @@
 - Reject stale, missing, malformed, or contradictory data.
 - No signal if the provider timestamp cannot be verified.
 - No signal when price history is too short for the selected strategy.
-- No Spot/Futures or cross-venue price mixing.
