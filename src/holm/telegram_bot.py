@@ -619,7 +619,7 @@ async def _send_changed_opportunities(
 
     def priority(result) -> tuple[int, int]:
         candidates = [
-            (_entry_readiness_score(frame, timeframe), frame.score )
+            (_entry_readiness_score(frame, timeframe), frame.score)
             for timeframe, frame in (result.timeframe_analyses or {}).items()
             if timeframe in _TIMEFRAME_SECONDS
             and frame.status == "ALERT_CANDIDATE" and frame.plan and frame.score > 80
@@ -668,16 +668,6 @@ async def _send_changed_opportunities(
         else:
             pending_symbols.discard(result.symbol)
         if changed_timeframes:
-            # Ready setups sort ahead of waiting candidates; only qualifying
-            # analysis scores (>=80) can enter either notification tier.
-            changed_timeframes = set(sorted(
-                changed_timeframes,
-                key=lambda tf: (
-                    _entry_readiness_score(frames[tf], tf) != 100,
-                    -_entry_readiness_score(frames[tf], tf),
-                    ("15m", "1h", "4h", "1d").index(tf),
-                ),
-            ))
             news = _news_for_result(app, result)
             for chat_id in settings.allowed_chat_ids:
                 await _send_result(
