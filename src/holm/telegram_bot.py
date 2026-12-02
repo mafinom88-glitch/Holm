@@ -259,7 +259,7 @@ def _translate_line(line: str) -> str:
 
 
 def _render(result, news_items: list[NewsItem] | None = None) -> str:
-    asset_name, symbol, market_name = _market_identity(result)
+    _, symbol, market_name = _market_identity(result)
     report = [
         f"تحليل Holm متعدد الأطر — {symbol}",
         f"اسم الأصل: {asset_name}",
@@ -669,7 +669,7 @@ async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> No
             if report["market"] == "fx":
                 client: TwelveDataClient | None = app.bot_data["fx_client"]
                 if client is None:
-                    outcome, detail = "NO_EXIT", "مزود بيانات الفوركس غير متاح وقت المراجعة"
+                    continue
                 else:
                     interval = {"15m": "15min", "1h": "1h", "4h": "4h", "1d": "1day"}[timeframe]
                     candles = await client.time_series(report["symbol"], interval, outputsize=500)
