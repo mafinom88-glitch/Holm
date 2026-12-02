@@ -775,3 +775,58 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
     # AAA's 100-readiness 1h setup is unchanged and must not inflate the
     # priority of its newly changed 80-readiness 15m alert.
     assert sent_symbols == ["BBBUSDT Futures", "AAAUSDT Futures"]
+
+
+@pytest.mark.asyncio
+async def test_failed_recipient_retries_without_resending_to_successful_chat(monkeypatch):
+    persisted = {}
+    sent = []
+    fail_chat = {"id": 456}
+
+    def fake_set_state(key, value):
+        import copy
+        persisted[key] = copy.deepcopy(value)
+
+    async def fake_send_result(bot, chat_id, result, news, record_timeframes=None):
+        sent.append(chat_id)
+        if chat_id == fail_chat["id"]:
+            raise RuntimeError("temporary Telegram failure")
+
+    monkeypatch.setattr(telegram_bot, "set_state", fake_set_state)
+    monkeypatch.setattr(telegram_bot, "_send_result", fake_send_result)
+    monkeypatch.setattr(telegram_bot, "_news_for_result", lambda app, result: [])
+    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda frame, timeframe: 92)
+
+    app = SimpleNamespace(
+        bot=object(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids=[123, 456]),
+            "active_alerts": {},
+        },
+    )
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE",
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
+            "take_profit": 104.0, "risk_reward": 2.0,
+        },
+        direction="BUY", score=90, quality="HIGH",
+    )
+    result = SimpleNamespace(
+        symbol="AAAUSDT Futures", timeframe_analyses={"15m": frame}
+    )
+
+    with pytest.raises(RuntimeError, match="temporary Telegram failure"):
+        await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+
+    key = "AAAUSDT Futures:15m"
+    assert key in app.bot_data["active_alerts_by_chat"]["123"]
+    assert key not in app.bot_data["active_alerts_by_chat"]["456"]
+    assert "active_alerts_by_chat" in persisted
+
+    # The first recipient is skipped on retry; only the failed recipient is retried.
+    fail_chat["id"] = None
+    await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
+    assert sent == [123, 456, 456]
+    assert key in app.bot_data["active_alerts_by_chat"]["456"]
+    assert app.bot_data["active_alerts"][key].endswith("|HIGH")
