@@ -93,7 +93,11 @@ def _combine_timeframes(
     if not active:
         cautions.append("No timeframe currently has a complete valid setup")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
-    chart_source = per_timeframe.get("1h") or per_timeframe.get("15m")
+    chart_source = next(
+        (per_timeframe[timeframe] for timeframe in ("1h", "15m", "4h", "1d")
+         if per_timeframe[timeframe].chart_data),
+        None,
+    )
     display_symbol = "XAU/USD" if symbol == "XAUUSD" else symbol
     return Analysis(
         f"{display_symbol} {market}", primary.direction, score,
