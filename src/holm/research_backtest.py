@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 from statistics import mean
-from typing import Callable
+from collections.abc import Callable
 
 from holm.analysis import analyze_candles
 
@@ -70,7 +70,7 @@ def _atr(history: list[Candle], period: int = 14) -> float | None:
     if len(history) < period + 1:
         return None
     ranges = []
-    for previous, current in zip(history[-period-1:-1], history[-period:]):
+    for previous, current in zip(history[-period-1:-1], history[-period:], strict=True):
         ranges.append(max(
             float(current["high"]) - float(current["low"]),
             abs(float(current["high"]) - float(previous["close"])),
