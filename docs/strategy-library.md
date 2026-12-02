@@ -6,7 +6,7 @@ This file is the initial internal reference for analysis modules. It defines obs
 - Trend: sequence of higher highs/higher lows or lower highs/lower lows, supported by moving-average slope and directional range expansion.
 - Range: repeated rejection near stable boundaries without sustained closes outside the range.
 - Volatility expansion/contraction: compare true range and realized volatility with a rolling baseline.
-- Liquidity conditions: volume, spread and candle range are proxies; spot exchange volume is not the entire market.
+- Liquidity conditions: volume, spread and candle range are proxies; USD-M Futures contract volume is not the entire crypto market.
 
 ## ICT / SMC vocabulary
 - Buy-side liquidity: visible resting-stop hypothesis above prior swing highs or equal highs.
