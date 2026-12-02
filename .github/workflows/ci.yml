@@ -2,7 +2,7 @@ name: Holm CI
 
 on:
   push:
-    branches: ["main", "deployment/**", "strategy/**"]
+    branches: ["main", "deployment/**", "strategy/**", "fix/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
