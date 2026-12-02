@@ -13,6 +13,7 @@ from holm.fx import is_fx_symbol
 from holm.fx_data import TwelveDataClient
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem
+from holm.performance import due_reports, evaluate_setup, finish_report, record_report
 from holm.safety import safety_status
 from holm.scanner import (
     DEFAULT_FX_WATCHLIST,
@@ -395,6 +396,9 @@ def _news_for_result(app: Application, result) -> list[NewsItem]:
 
 async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | None = None) -> None:
     report = _render(result, news_items)
+    frames = getattr(result, "timeframe_analyses", {}) or {}
+    asset_name, symbol, market_name = _market_identity(result)
+    market = "fx" if "Forex" in market_name else ("futures" if "Futures" in market_name else "spot")
     while len(report) > 3900:
         split_at = report.rfind("\n", 0, 3900)
         if split_at < 1000:
@@ -404,6 +408,18 @@ async def _send_result(bot, chat_id: int, result, news_items: list[NewsItem] | N
     await bot.send_message(
         chat_id=chat_id, text=report, reply_markup=_copy_keyboard(result)
     )
+    # Persist only after Telegram confirms delivery of the complete report.
+    sent_at_ms = int(time.time() * 1000)
+    for timeframe, item in frames.items():
+        if timeframe in _TIMEFRAME_SECONDS and item.plan:
+            try:
+                record_report(
+                    chat_id=chat_id, symbol=symbol, market=market,
+                    timeframe=timeframe, direction=item.direction,
+                    plan=item.plan, sent_at_ms=sent_at_ms,
+                )
+            except Exception:
+                log.exception("Could not persist reported setup %s %s", symbol, timeframe)
     try:
         chart = render_chart(result)
         if chart is not None:
@@ -636,6 +652,87 @@ async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Finnhub news refresh failed")
 
 
+async def scheduled_performance_review(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    now_ms = int(time.time() * 1000)
+    try:
+        reports = due_reports(now_ms)
+    except Exception:
+        log.exception("Could not load due Holm performance reports")
+        return
+    if not reports:
+        return
+    outcomes = []
+    for report in reports:
+        try:
+            timeframe = report["timeframe"]
+            if report["market"] == "fx":
+                client: TwelveDataClient | None = app.bot_data["fx_client"]
+                if client is None:
+                    continue
+                else:
+                    interval = {"15m": "15min", "1h": "1h", "4h": "4h", "1d": "1day"}[timeframe]
+                    candles = await client.time_series(report["symbol"], interval, outputsize=500)
+                    outcome, detail = evaluate_setup(candles, report, now_ms)
+            else:
+                client: BinancePublicClient = app.bot_data["market_client"]
+                interval = timeframe
+                if report["market"] == "futures":
+                    rows = await client.futures_klines(report["symbol"], interval, limit=500)
+                else:
+                    rows = await client.spot_klines(report["symbol"], interval, limit=500)
+                candles = client.normalize_klines(rows)
+                outcome, detail = evaluate_setup(candles, report, now_ms)
+            if outcome != "PENDING":
+                finish_report(report["id"], outcome, detail, now_ms)
+                outcomes.append({**report, "outcome": outcome, "detail": detail})
+        except Exception:
+            log.exception("Performance review failed for report id=%s", report["id"])
+            # Leave unprocessed rows pending; never mark a data/API failure as a loss.
+    if not outcomes:
+        return
+    for chat_id in sorted({int(item["chat_id"]) for item in outcomes}):
+        own = [item for item in outcomes if int(item["chat_id"]) == chat_id]
+        lines = [
+            "تقرير Holm الدوري — مراجعة التقارير التي مرّ عليها 24 ساعة",
+            f"عدد التقارير/الفريمات التي تمت مراجعتها: {len(own)}",
+        ]
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            group = [item for item in own if item["timeframe"] == timeframe]
+            if not group:
+                continue
+            wins = sum(item["outcome"] == "WIN" for item in group)
+            losses = sum(item["outcome"] == "LOSS" for item in group)
+            label = _TIMEFRAME_AR[timeframe]
+            lines.extend([
+                "",
+                f"━━ {label} ━━",
+                f"النجاحات: {wins} | الخسائر: {losses}",
+                f"حالات غير محسومة أو لم تصل للدخول: {len(group) - wins - losses}",
+            ])
+            for item in group:
+                status_ar = {
+                    "WIN": "نجحت", "LOSS": "خسرت", "AMBIGUOUS": "غير محسومة (ترتيب الشمعة مجهول)",
+                    "NO_ENTRY": "لم يصل السعر للدخول",
+                    "NO_EXIT": "لم يصل لهدف أو وقف خلال فترة القياس",
+                }[item["outcome"]]
+                lines.append(f"• {item['symbol']}: {status_ar}")
+        wins = sum(item["outcome"] == "WIN" for item in own)
+        losses = sum(item["outcome"] == "LOSS" for item in own)
+        unresolved = len(own) - wins - losses
+        lines.extend([
+            "",
+            f"الإجمالي — نجاح: {wins} | خسارة: {losses}",
+            f"غير محسوم/لم يصل للدخول: {unresolved}",
+            "لا تُحتسب الحالات غير المحسومة أو التي لم تصل لمنطقة الدخول ضمن النجاح أو الخسارة.",
+            "هذا تقييم تاريخي للخطط المرسلة وليس ضماناً للنتائج أو تنفيذاً للصفقات.",
+        ])
+        try:
+            await app.bot.send_message(chat_id=chat_id, text="\n".join(lines))
+        except Exception:
+            log.exception("Could not deliver Holm performance summary to chat %s", chat_id)
+
+
 async def _post_init(app: Application) -> None:
     settings: Settings = app.bot_data["settings"]
     app.job_queue.run_repeating(
@@ -653,6 +750,10 @@ async def _post_init(app: Application) -> None:
     app.job_queue.run_repeating(
         scheduled_listing_scan, interval=600, first=20,
         name="binance-official-upcoming-listing-watch",
+    )
+    app.job_queue.run_repeating(
+        scheduled_performance_review, interval=86400, first=60,
+        name="daily-reported-setup-performance-review",
     )
     if app.bot_data["news_client"] is not None:
         app.job_queue.run_repeating(

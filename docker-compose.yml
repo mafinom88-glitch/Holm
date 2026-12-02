@@ -5,6 +5,8 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: holm-market-analyst
+    volumes:
+      - holm-data:/data
     restart: unless-stopped
     init: true
     env_file:
@@ -29,3 +31,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+volumes:
+  holm-data:
