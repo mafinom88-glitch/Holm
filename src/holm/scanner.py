@@ -150,7 +150,9 @@ async def analyze_crypto(
             log.warning("Unable to fetch %s %s candles: %s", symbol, timeframe, rows)
             continue
         try:
-            candles = client.normalize_klines(rows)
+            candles = _closed_candles(
+                client.normalize_klines(rows), seconds
+            )
         except Exception:
             analyses[timeframe] = _invalid_frame(
                 symbol, timeframe, "INVALID_DATA", "Candle normalization failed"
@@ -181,6 +183,18 @@ async def analyze_crypto(
     return _combine_timeframes(symbol, market, analyses, candles_by_tf, min_score)
 
 
+def _closed_candles(
+    candles: list[dict], timeframe_seconds: int, now_ms: int | None = None
+) -> list[dict]:
+    """Return only candles whose full timeframe has elapsed; never analyze a live bar."""
+    current_ms = int(datetime.now(UTC).timestamp() * 1000) if now_ms is None else now_ms
+    duration_ms = timeframe_seconds * 1000
+    return [
+        candle for candle in candles
+        if int(candle["timestamp"]) + duration_ms <= current_ms
+    ]
+
+
 def _exclude_future_daily_candles(
     candles: list[dict], now_ms: int | None = None
 ) -> list[dict]:
@@ -208,7 +222,7 @@ async def analyze_fx(
             )
             log.warning("Unable to fetch FX %s %s candles: %s", symbol, timeframe, rows)
             continue
-        candles = rows
+        candles = _closed_candles(rows, seconds)
         if timeframe == "1d":
             candles = _exclude_future_daily_candles(candles)
             if not candles:
