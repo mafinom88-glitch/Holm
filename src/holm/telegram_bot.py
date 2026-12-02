@@ -639,6 +639,7 @@ async def _send_changed_opportunities(
         changed_timeframes: set[str] = set()
         pending_fingerprints: dict[str, str] = {}
         symbol_has_pending = False
+        pending_symbol = _market_identity(result)[1]
         preserve_pending = False
         transient_quality = {
             "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
@@ -649,7 +650,7 @@ async def _send_changed_opportunities(
             key = f"{result.symbol}:{timeframe}"
             # Missing/stale/API-error data must not erase an existing watch.
             if frame is None or frame.quality in transient_quality:
-                preserve_pending = preserve_pending or result.symbol in pending_symbols
+                preserve_pending = preserve_pending or pending_symbol in pending_symbols
                 continue
             # The minimum analysis-quality gate is separate from entry readiness.
             if (
@@ -671,9 +672,9 @@ async def _send_changed_opportunities(
                 changed_timeframes.add(timeframe)
                 pending_fingerprints[key] = fingerprint
         if symbol_has_pending or preserve_pending:
-            pending_symbols.add(result.symbol)
+            pending_symbols.add(pending_symbol)
         else:
-            pending_symbols.discard(result.symbol)
+            pending_symbols.discard(pending_symbol)
         if changed_timeframes:
             news = _news_for_result(app, result)
             for chat_id in settings.allowed_chat_ids:
@@ -718,7 +719,7 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         # Re-evaluate every qualifying waiting symbol on each scan cycle,
         # even when the rotating universe batch would not normally revisit it.
         pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
-        scanned_symbols = {item.symbol for item in results}
+        scanned_symbols = {_market_identity(item)[1] for item in results}
         for pending_symbol in sorted(pending_symbols - scanned_symbols):
             try:
                 refreshed = await analyze_crypto(
