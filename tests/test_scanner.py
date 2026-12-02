@@ -124,3 +124,32 @@ async def test_crypto_universe_scanner_rotates_through_batches(monkeypatch):
     assert len(universe) == 4
     assert next_cursor == 0
     assert scanned == universe
+
+
+@pytest.mark.asyncio
+async def test_fx_universe_scanner_rotates_through_provider_pairs(monkeypatch):
+    import holm.scanner as scanner
+
+    class FakeClient:
+        async def available_forex_symbols(self):
+            return ["EURUSD", "GBPUSD", "USDJPY"]
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score):
+        scanned.append(symbol)
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_fx", fake_analyze)
+    first, cursor, symbols = await scanner.scan_fx_universe_batch(
+        FakeClient(), Settings(), cursor=0, batch_size=2
+    )
+    second, next_cursor, _ = await scanner.scan_fx_universe_batch(
+        FakeClient(), Settings(), cursor=cursor, batch_size=2
+    )
+
+    assert len(first) == 2
+    assert len(second) == 1
+    assert symbols == ["EURUSD", "GBPUSD", "USDJPY"]
+    assert next_cursor == 1
+    assert scanned == ["EURUSD", "GBPUSD", "USDJPY"]
