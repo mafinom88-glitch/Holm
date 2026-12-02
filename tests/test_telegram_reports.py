@@ -927,3 +927,72 @@ async def test_invalidated_alert_removal_is_persisted_without_new_delivery(monke
     assert app.bot_data["active_alerts_by_chat"]["123"] == {}
     assert persisted["active_alerts_by_chat"] == {"123": {}}
     assert persisted["active_alerts"] == {}
+
+
+@pytest.mark.asyncio
+async def test_listing_and_news_delivery_retry_only_the_unconfirmed_recipient(monkeypatch):
+    import copy
+
+    persisted = {}
+    delivered = []
+    failing_chat = {"id": 456}
+
+    monkeypatch.setattr(
+        telegram_bot, "get_state",
+        lambda key, default=None: copy.deepcopy(persisted.get(key, default)),
+    )
+    monkeypatch.setattr(
+        telegram_bot, "set_state",
+        lambda key, value: persisted.__setitem__(key, copy.deepcopy(value)),
+    )
+
+    class FakeBot:
+        async def send_message(self, *, chat_id, text):
+            delivered.append((chat_id, text))
+            if chat_id == failing_chat["id"]:
+                raise RuntimeError("temporary Telegram failure")
+
+    app = SimpleNamespace(
+        bot=FakeBot(),
+        bot_data={
+            "settings": SimpleNamespace(allowed_chat_ids={123, 456}),
+            "known_listing_urls": set(),
+            "news_sent_ids": set(),
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="temporary Telegram failure"):
+        await telegram_bot._send_once_per_recipient(
+            app, "known_listing_urls_by_chat", "known_listing_urls",
+            "https://binance.example/listing", "new listing",
+        )
+
+    assert persisted["known_listing_urls_by_chat"] == {
+        "123": ["https://binance.example/listing"]
+    }
+    assert "https://binance.example/listing" not in app.bot_data["known_listing_urls"]
+
+    failing_chat["id"] = None
+    await telegram_bot._send_once_per_recipient(
+        app, "known_listing_urls_by_chat", "known_listing_urls",
+        "https://binance.example/listing", "new listing",
+    )
+
+    assert delivered == [
+        (123, "new listing"),
+        (456, "new listing"),
+        (456, "new listing"),
+    ]
+    assert app.bot_data["known_listing_urls"] == {
+        "https://binance.example/listing"
+    }
+    assert persisted["known_listing_urls"] == ["https://binance.example/listing"]
+
+    # The same per-recipient checkpoint mechanism is used for news item IDs.
+    delivered.clear()
+    await telegram_bot._send_once_per_recipient(
+        app, "news_sent_ids_by_chat", "news_sent_ids",
+        "news-001", "fresh news",
+    )
+    assert [chat for chat, _ in delivered] == [123, 456]
+    assert app.bot_data["news_sent_ids"] == {"news-001"}
