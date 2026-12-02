@@ -141,6 +141,8 @@ def run_backtest(
     *,
     config: BacktestConfig = BacktestConfig(),
     funding_rates: list[dict[str, int | float | str]] | None = None,
+    start_index: int = 50,
+    end_index: int | None = None,
 ) -> BacktestReport:
     """Run a chronological test; a signal at i can only enter at i+1 open."""
     if strategy not in STRATEGIES:
@@ -165,13 +167,16 @@ def run_backtest(
     if any(not isfinite(rate) for _, rate in funding):
         raise ValueError("funding rates must be finite")
 
+    last_index = len(candles) - 1 if end_index is None else end_index
+    if start_index < 50 or last_index >= len(candles) or last_index <= start_index:
+        raise ValueError("invalid backtest evaluation window")
     rule = STRATEGIES[strategy]
     fee = config.fee_bps_per_side / 10_000
     slip = config.slippage_bps_per_side / 10_000
     trades: list[Trade] = []
     signals = ambiguous = unresolved = 0
-    i = 50
-    while i < len(candles) - 1:
+    i = start_index
+    while i < last_index:
         history = candles[:i + 1]
         direction = int(rule(history))
         if direction not in (-1, 0, 1):
@@ -190,12 +195,12 @@ def run_backtest(
         risk = atr * config.stop_atr
         stop = entry - direction * risk
         target = entry + direction * risk * config.reward_risk
-        end_index = min(len(candles) - 1, i + config.max_holding_bars)
+        trade_end_index = min(last_index, i + config.max_holding_bars)
         exit_index = None
         exit_price = None
         outcome = "unresolved"
         is_ambiguous = False
-        for j in range(i + 1, end_index + 1):
+        for j in range(i + 1, trade_end_index + 1):
             bar = candles[j]
             hit_stop = (float(bar["low"]) <= stop if direction == 1
                         else float(bar["high"]) >= stop)
@@ -215,11 +220,11 @@ def run_backtest(
             i = (j + 1)
             continue
         if exit_index is None:
-            if end_index == len(candles) - 1:
+            if trade_end_index == last_index:
                 unresolved += 1
                 break
-            exit_index = end_index
-            exit_price = float(candles[end_index]["close"])
+            exit_index = trade_end_index
+            exit_price = float(candles[trade_end_index]["close"])
             outcome = "time_exit"
         assert exit_price is not None
         executed_exit = exit_price * (1 - slip * direction)
@@ -255,3 +260,32 @@ def run_backtest(
         profit_factor=(gains / loss_abs if loss_abs else (float("inf") if gains else None)),
         max_drawdown_r=max_dd, trades=tuple(trades),
     )
+
+
+
+def walk_forward_backtests(
+    candles: list[Candle],
+    strategy: str,
+    windows: list[tuple[int, int]],
+    *,
+    config: BacktestConfig = BacktestConfig(),
+    funding_rates: list[dict[str, int | float | str]] | None = None,
+) -> list[BacktestReport]:
+    """Evaluate fixed rules on chronological, non-overlapping OOS index windows.
+
+    Each tuple is [start_index, end_index); preceding candles are indicator warm-up
+    only and no signals before start_index can enter the evaluation report.
+    """
+    if not windows:
+        raise ValueError("at least one out-of-sample window is required")
+    reports = []
+    previous_end = 50
+    for start, end in windows:
+        if start < 50 or end <= start or end > len(candles) or start < previous_end:
+            raise ValueError("walk-forward windows must be valid and chronological")
+        reports.append(run_backtest(
+            candles, strategy, config=config, funding_rates=funding_rates,
+            start_index=start, end_index=end - 1,
+        ))
+        previous_end = end
+    return reports
