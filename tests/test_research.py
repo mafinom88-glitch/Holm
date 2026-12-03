@@ -152,10 +152,16 @@ def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(mon
         research, "build_trade_plan",
         lambda direction, candles, timeframe: _plan(),
     )
-    candles = [{
-        "timestamp": 0, "open": 102.0, "high": 103.0,
-        "low": 100.0, "close": 100.5, "volume": 100.0,
-    }]
+    candles = [
+        {
+            "timestamp": 0, "open": 101.0, "high": 102.0,
+            "low": 100.0, "close": 101.0, "volume": 100.0,
+        },
+        {
+            "timestamp": 900_000, "open": 102.0, "high": 103.0,
+            "low": 100.0, "close": 100.5, "volume": 100.0,
+        },
+    ]
     signals = research.build_abcs_signals(
         "BTCUSDT", "15m", candles, live_price=102.0,
     )
@@ -195,10 +201,16 @@ def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
         research, "build_trade_plan",
         lambda direction, candles, timeframe: _plan(),
     )
-    candles = [{
-        "timestamp": 0, "open": 100.0, "high": 101.0,
-        "low": 99.5, "close": 100.5, "volume": 100.0,
-    }]
+    candles = [
+        {
+            "timestamp": 0, "open": 100.0, "high": 100.5,
+            "low": 99.5, "close": 100.0, "volume": 100.0,
+        },
+        {
+            "timestamp": 900_000, "open": 100.0, "high": 101.0,
+            "low": 99.5, "close": 100.5, "volume": 100.0,
+        },
+    ]
     signals = research.build_abcs_signals(
         "BTCUSDT", "15m", candles, live_price=100.5,
     )
@@ -207,3 +219,37 @@ def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
     assert signals["A"].ready and signals["C"].ready
     assert signals["A"].missing_conditions == ()
     assert not signals["A"].near_ready and not signals["C"].near_ready
+
+
+
+def test_historical_readiness_matches_production_readiness_formula():
+    from holm.analysis import Analysis
+    from holm.research import _historical_readiness
+    from holm.telegram_bot import _entry_readiness_score
+
+    candles = [
+        {
+            "timestamp": 0, "open": 101.0, "high": 102.0,
+            "low": 100.0, "close": 101.0, "volume": 100.0,
+        },
+        {
+            "timestamp": 900_000, "open": 102.0, "high": 103.0,
+            "low": 100.0, "close": 100.5, "volume": 100.0,
+        },
+    ]
+    plan = _plan()
+    live_price = 102.0
+    analysis = Analysis(
+        symbol="BTCUSDT", direction="BUY", score=80,
+        quality="test", chart_data=candles, plan=plan,
+        live_price=live_price,
+    )
+    production = _entry_readiness_score(
+        analysis, "15m", now_ms=1_800_000,
+    )
+    historical, near_score, missing = _historical_readiness(
+        candles, "BUY", plan, live_price,
+    )
+    assert historical == production == 65
+    assert near_score == 90
+    assert len(missing) == 2
