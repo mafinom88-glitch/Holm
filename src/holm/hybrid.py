@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from math import isfinite
 from statistics import mean
 from typing import Any
@@ -157,7 +157,9 @@ def _regime(candles_by_timeframe: dict[str, list[dict[str, Any]]],
         return "bear"
     if atr_pct < 0.8 and volume_ratio >= 1.25:
         recent = anchor[-20:]
-        midpoint = (max(float(x["high"]) for x in recent) + min(float(x["low"]) for x in recent)) / 2
+        recent_high = max(float(x["high"]) for x in recent)
+        recent_low = min(float(x["low"]) for x in recent)
+        midpoint = (recent_high + recent_low) / 2
         return "accumulation" if closes[-1] < midpoint else "distribution"
     return "range"
 
@@ -236,12 +238,18 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
             first, impulse, third = candles[-3:]
             impulse_body = abs(float(impulse["close"]) - float(impulse["open"]))
             if impulse_body >= baseline * 1.5:
-                if float(first["high"]) < float(third["low"]) and float(impulse["close"]) > float(impulse["open"]):
+                bullish_gap = float(first["high"]) < float(third["low"])
+                bullish_impulse = float(impulse["close"]) > float(impulse["open"])
+                if bullish_gap and bullish_impulse:
                     evidence.append(_evidence(
                         "fvg_displacement", "smc", timeframe, "BUY", 0.8, 0.8,
-                        "Bullish displacement left a three-candle fair-value gap",
+                        "Bullish displacement left a three-candle "
+                        "fair-value gap",
                     ))
-                elif float(first["low"]) > float(third["high"]) and float(impulse["close"]) < float(impulse["open"]):
+                elif (
+                    float(first["low"]) > float(third["high"])
+                    and float(impulse["close"]) < float(impulse["open"])
+                ):
                     evidence.append(_evidence(
                         "fvg_displacement", "smc", timeframe, "SELL", 0.8, 0.8,
                         "Bearish displacement left a three-candle fair-value gap",
@@ -375,8 +383,8 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
                     ))
 
         # Momentum: RSI-like oscillator slope; divergence only uses confirmed swing pivots.
-        def rsi_at(end_index: int) -> float:
-            sample = closes[:end_index + 1]
+        def rsi_at(end_index: int, close_values: list[float] = closes) -> float:
+            sample = close_values[:end_index + 1]
             changes = [sample[pos] - sample[pos - 1] for pos in range(1, len(sample))]
             recent = changes[-14:]
             gains = [max(value, 0.0) for value in recent]
@@ -386,7 +394,11 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
             return 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
 
         oscillator = rsi_at(len(closes) - 1)
-        if direction != "NEUTRAL" and ((direction == "BUY" and oscillator >= 55) or (direction == "SELL" and oscillator <= 45)):
+        momentum_confirms = (
+            (direction == "BUY" and oscillator >= 55)
+            or (direction == "SELL" and oscillator <= 45)
+        )
+        if direction != "NEUTRAL" and momentum_confirms:
             evidence.append(_evidence(
                 "momentum", "momentum", timeframe, direction, 0.5, 0.6,
                 f"Momentum oscillator confirms direction (value {oscillator:.1f})",
@@ -420,9 +432,12 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
 
         # True order-flow delta cannot be inferred from OHLCV.
         flow = (order_flow or {}).get(timeframe)
-        if flow and all(key in flow for key in ("delta", "total_volume")) and flow["total_volume"] > 0:
-            delta = float(flow["delta"])
-            total = float(flow["total_volume"])
+        if flow and all(key in flow for key in ("delta", "total_volume")):
+            try:
+                delta = float(flow["delta"])
+                total = float(flow["total_volume"])
+            except (TypeError, ValueError, OverflowError):
+                delta = total = 0.0
             ratio = delta / total if isfinite(delta) and isfinite(total) and total > 0 else 0.0
             if abs(ratio) >= 0.08:
                 side = "BUY" if ratio > 0 else "SELL"
