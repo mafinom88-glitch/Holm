@@ -263,16 +263,42 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
         box_high, box_low = max(highs[-21:-1]), min(lows[-21:-1])
         average_volume = mean(volumes[-21:-1])
         volume_expansion = average_volume > 0 and volumes[-1] >= average_volume * 1.5
-        if last < box_low and closes[-1] > box_low and volume_expansion:
+        if lows[-1] < box_low and closes[-1] > box_low and volume_expansion:
             evidence.append(_evidence(
                 "wyckoff_spring", "wyckoff", timeframe, "BUY", 0.8, 0.68,
                 "Potential spring: range-low sweep and reclaim with volume expansion",
             ))
-        elif last > box_high and closes[-1] < box_high and volume_expansion:
+        elif highs[-1] > box_high and closes[-1] < box_high and volume_expansion:
             evidence.append(_evidence(
                 "wyckoff_upthrust", "wyckoff", timeframe, "SELL", 0.8, 0.68,
                 "Potential upthrust: range-high sweep and rejection with volume expansion",
             ))
+
+        # Order blocks require a closed displacement candle and the last opposing candle.
+        if baseline > 0 and bodies[-1] >= baseline * 1.5:
+            prior_high, prior_low = max(highs[-21:-1]), min(lows[-21:-1])
+            if closes[-1] > prior_high and closes[-1] > float(candles[-1]["open"]):
+                opposing = next(
+                    (row for row in reversed(candles[-21:-1])
+                     if float(row["close"]) < float(row["open"])),
+                    None,
+                )
+                if opposing:
+                    evidence.append(_evidence(
+                        "bullish_order_block", "smc", timeframe, "BUY", 0.7, 0.68,
+                        "Last bearish candle before confirmed bullish displacement",
+                    ))
+            elif closes[-1] < prior_low and closes[-1] < float(candles[-1]["open"]):
+                opposing = next(
+                    (row for row in reversed(candles[-21:-1])
+                     if float(row["close"]) > float(row["open"])),
+                    None,
+                )
+                if opposing:
+                    evidence.append(_evidence(
+                        "bearish_order_block", "smc", timeframe, "SELL", 0.7, 0.68,
+                        "Last bullish candle before confirmed bearish displacement",
+                    ))
 
         # Supply/demand and support/resistance are zone evidence, not standalone entries.
         recent_high, recent_low = max(highs[-60:]), min(lows[-60:])
@@ -292,11 +318,18 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
             swing_low = lows[-80:][low_index]
             if swing_high > swing_low:
                 retracement = (swing_high - last) / (swing_high - swing_low)
-                if 0.382 <= retracement <= 0.618 and last > swing_low:
+                if low_index < high_index and 0.382 <= retracement <= 0.618:
                     evidence.append(_evidence(
                         "fibonacci_retracement", "levels", timeframe, "BUY", 0.4, 0.5,
-                        "Price is in the 38.2%-61.8% retracement of the latest confirmed swing",
+                        "Price is in the 38.2%-61.8% retracement of a confirmed upswing",
                     ))
+                elif high_index < low_index:
+                    down_retracement = (last - swing_low) / (swing_high - swing_low)
+                    if 0.382 <= down_retracement <= 0.618:
+                        evidence.append(_evidence(
+                            "fibonacci_retracement", "levels", timeframe, "SELL", 0.4, 0.5,
+                            "Price is in the 38.2%-61.8% retracement of a confirmed downswing",
+                        ))
 
         # Candle-derived auction metrics are explicitly estimates, not trade-level data.
         typical_prices = [
@@ -342,11 +375,17 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
                     ))
 
         # Momentum: RSI-like oscillator slope; divergence only uses confirmed swing pivots.
-        changes = [closes[index] - closes[index - 1] for index in range(1, len(closes))]
-        gains = [max(value, 0.0) for value in changes[-14:]]
-        losses = [max(-value, 0.0) for value in changes[-14:]]
-        avg_gain, avg_loss = mean(gains), mean(losses)
-        oscillator = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+        def rsi_at(end_index: int) -> float:
+            sample = closes[:end_index + 1]
+            changes = [sample[pos] - sample[pos - 1] for pos in range(1, len(sample))]
+            recent = changes[-14:]
+            gains = [max(value, 0.0) for value in recent]
+            losses = [max(-value, 0.0) for value in recent]
+            avg_gain = mean(gains) if gains else 0.0
+            avg_loss = mean(losses) if losses else 0.0
+            return 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+
+        oscillator = rsi_at(len(closes) - 1)
         if direction != "NEUTRAL" and ((direction == "BUY" and oscillator >= 55) or (direction == "SELL" and oscillator <= 45)):
             evidence.append(_evidence(
                 "momentum", "momentum", timeframe, direction, 0.5, 0.6,
@@ -354,23 +393,37 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
             ))
         if len(swing_lows) >= 2:
             first, second = swing_lows[-2], swing_lows[-1]
-            if lows[-80:][second] < lows[-80:][first] and oscillator < 40:
+            offset = len(candles) - len(candles[-80:])
+            first_rsi, second_rsi = rsi_at(first + offset), rsi_at(second + offset)
+            if (
+                lows[-80:][second] < lows[-80:][first]
+                and second_rsi > first_rsi + 3
+                and second_rsi < 50
+            ):
                 evidence.append(_evidence(
                     "bullish_divergence_candidate", "momentum", timeframe, "BUY",
-                    0.55, 0.55, "Lower price low with weak downside momentum; candidate divergence",
+                    0.55, 0.58, "Confirmed lower price low with higher RSI pivot low",
                 ))
         if len(swing_highs) >= 2:
             first, second = swing_highs[-2], swing_highs[-1]
-            if highs[-80:][second] > highs[-80:][first] and oscillator > 60:
+            offset = len(candles) - len(candles[-80:])
+            first_rsi, second_rsi = rsi_at(first + offset), rsi_at(second + offset)
+            if (
+                highs[-80:][second] > highs[-80:][first]
+                and second_rsi < first_rsi - 3
+                and second_rsi > 50
+            ):
                 evidence.append(_evidence(
                     "bearish_divergence_candidate", "momentum", timeframe, "SELL",
-                    0.55, 0.55, "Higher price high with weak upside momentum; candidate divergence",
+                    0.55, 0.58, "Confirmed higher price high with lower RSI pivot high",
                 ))
 
         # True order-flow delta cannot be inferred from OHLCV.
         flow = (order_flow or {}).get(timeframe)
         if flow and all(key in flow for key in ("delta", "total_volume")) and flow["total_volume"] > 0:
-            ratio = float(flow["delta"]) / float(flow["total_volume"])
+            delta = float(flow["delta"])
+            total = float(flow["total_volume"])
+            ratio = delta / total if isfinite(delta) and isfinite(total) and total > 0 else 0.0
             if abs(ratio) >= 0.08:
                 side = "BUY" if ratio > 0 else "SELL"
                 evidence.append(_evidence(
