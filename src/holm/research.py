@@ -54,12 +54,12 @@ class VariantSignal:
 def _historical_readiness(
     candles: list[dict[str, Any]], direction: str,
     plan: dict[str, Any] | None, live_price: float,
-) -> tuple[int, int]:
+) -> tuple[int, int, tuple[str, ...]]:
     """Mirror current readiness gates and separately count two-soft-condition proximity."""
     if not candles or not _valid_plan(plan or {}, direction):
         return 0, 0, ()
     if not isfinite(live_price) or live_price <= 0:
-        return 0, 0
+        return 0, 0, ()
     last = candles[-1]
     low, high = float(plan["entry_low"]), float(plan["entry_high"])
     touched = float(last["low"]) <= high and float(last["high"]) >= low
