@@ -50,11 +50,17 @@ def _load_klines(path: Path) -> list[dict[str, Any]]:
         }
         positions: dict[str, int] = {}
         for field, aliases in header_aliases.items():
-            match = next((normalized.index(alias) for alias in aliases if alias in normalized), None)
+            match = next(
+                (normalized.index(alias) for alias in aliases if alias in normalized),
+                None,
+            )
             if match is not None:
                 positions[field] = match
 
-        has_header = all(field in positions for field in ("open_time", "close_time", "open", "high", "low", "close", "volume"))
+        required_header_fields = (
+            "open_time", "close_time", "open", "high", "low", "close", "volume"
+        )
+        has_header = all(field in positions for field in required_header_fields)
         if not has_header:
             # Binance's documented kline CSV column order.
             positions = {
