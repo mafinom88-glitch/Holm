@@ -2,16 +2,23 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import importlib.util
 import io
+import sys
 import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 
-from scripts.collect_research_data import (
-    _archive_paths,
-    _extract_rows,
-    _month_range,
-    collect_dataset,
-)
+_script_path = Path(__file__).resolve().parents[1] / "scripts" / "collect_research_data.py"
+_spec = importlib.util.spec_from_file_location("collect_research_data", _script_path)
+assert _spec is not None and _spec.loader is not None
+_collector = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _collector
+_spec.loader.exec_module(_collector)
+_archive_paths = _collector._archive_paths
+_extract_rows = _collector._extract_rows
+_month_range = _collector._month_range
+collect_dataset = _collector.collect_dataset
 
 
 class _Response:
