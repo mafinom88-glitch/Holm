@@ -940,7 +940,15 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"اكتمال شروط الدخول: {item['readiness']}/100 | قوة التحليل: {item['score']}/100",
             f"الشرط المتبقي: {item['missing_condition']}",
         ])
-    await update.effective_message.reply_text("\n".join(lines))
+    message = "\n".join(lines)
+    while len(message) > 3900:
+        split_at = message.rfind("\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await update.effective_message.reply_text(message[:split_at])
+        message = message[split_at:].lstrip()
+    if message:
+        await update.effective_message.reply_text(message)
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
