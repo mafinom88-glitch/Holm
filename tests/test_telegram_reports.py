@@ -1106,3 +1106,16 @@ def test_active_alert_state_legacy_migration_seeds_allowlisted_chats():
         "123": legacy,
         "456": legacy,
     }
+
+
+def test_historical_win_rate_text_uses_only_verified_resolved_results(monkeypatch):
+    monkeypatch.setattr(
+        telegram_bot, "historical_win_rate",
+        lambda timeframe, min_sample: {
+            "wins": 21, "losses": 9, "sample_size": 30, "win_rate_pct": 70.0,
+        },
+    )
+    text = telegram_bot._historical_rate_text("15m")
+    assert "70.0%" in text
+    assert "21 نجاح" in text
+    assert "ليست احتمالاً" in text
