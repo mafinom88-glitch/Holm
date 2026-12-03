@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 import math
+from itertools import combinations
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -477,7 +478,6 @@ def run_replay(
                     (f"strategy:{strategy}", {"enabled_strategies": {strategy}})
                     for strategy in strategies
                 )
-                from itertools import combinations
                 ablation_specs.extend(
                     (
                         f"family_combo:{left}+{right}",
@@ -497,6 +497,7 @@ def run_replay(
                         quote_volume_usdt=quote_volume,
                         scanner_role=scanner_role,
                         precomputed_evidence=evidence_snapshot,
+                        include_baseline=False,
                         **filters,
                     )["C"]
                     if not isolated.ready or not isolated.plan:
