@@ -141,7 +141,7 @@ def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(mon
     )
     monkeypatch.setattr(
         research, "evaluate_hybrid",
-        lambda frames: SimpleNamespace(
+        lambda frames, **kwargs: SimpleNamespace(
             fixed_direction="BUY", fixed_quality_score=80,
             direction="BUY", adaptive_quality_score=82,
             regime="bull", conflict=False,
