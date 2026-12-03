@@ -78,7 +78,7 @@ def _load_trade_flow(path: Path) -> dict[int, dict[str, float | int | bool]]:
 def _scanner_assignments(
     candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
 ) -> dict[int, set[str]]:
-    major = set(MAJOR_CRYPTO_PRIORITY)
+    major = set(MAJOR_CRYPTO_PRIORITY[:4])
     candidates: dict[int, list[tuple[str, float]]] = defaultdict(list)
     for symbol, frames in candles_by_symbol.items():
         candles = frames.get("15m", [])
@@ -95,13 +95,13 @@ def _scanner_assignments(
     for timestamp, values in candidates.items():
         non_major = [(symbol, value) for symbol, value in values if symbol not in major]
         non_major.sort(key=lambda item: item[1], reverse=True)
-        count = max(1, math.ceil(len(non_major) * 0.2)) if non_major else 0
+        count = min(2, len(non_major))
         result[timestamp] = {symbol for symbol, _ in non_major[:count]}
     return result
 
 
 def _scanner_for(symbol: str, timestamp: int, high_vol: dict[int, set[str]]) -> str:
-    if symbol in set(MAJOR_CRYPTO_PRIORITY):
+    if symbol in set(MAJOR_CRYPTO_PRIORITY[:4]):
         return "major_liquidity"
     if symbol in high_vol.get(timestamp, set()):
         return "high_volatility"
