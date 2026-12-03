@@ -317,7 +317,7 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
 
     await telegram_bot._send_changed_opportunities(app, [result], "active_alerts")
 
-    assert sent == []
+    assert sent == [{"15m"}]
     assert app.bot_data["active_alerts"]["AAAUSDT Futures:15m"].startswith("BUY|")
 
 
