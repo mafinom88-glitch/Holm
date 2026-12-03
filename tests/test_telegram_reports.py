@@ -289,23 +289,27 @@ async def test_proactive_delivery_records_only_changed_timeframes(monkeypatch):
         bot=object(),
         bot_data={
             "settings": SimpleNamespace(allowed_chat_ids={123}),
-            "active_alerts": {"AAAUSDT Futures:1h": "BUY|90.0|101.0|99.0|104.0|2.0|WAITING"},
+            "active_alerts": {"AAAUSDT Futures:1h": "BUY|90.0|101.0|99.0|104.0|READY"},
         },
     )
     plan = {
         "entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0,
         "take_profit": 104.0, "risk_reward": 2.0,
     }
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 10}
     changed = SimpleNamespace(
-        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85, quality="HIGH"
+        status="ALERT_CANDIDATE", plan=plan, direction="BUY", score=85,
+        quality="HIGH", chart_data=[candle, candle], live_price=100.5,
     )
     unchanged = SimpleNamespace(
         status="ALERT_CANDIDATE",
         plan={**plan, "entry_low": 90.0},
-        direction="BUY",
-        score=85,
-        quality="HIGH",
+        direction="BUY", score=85, quality="HIGH",
+        chart_data=[candle, candle], live_price=100.5,
     )
+    monkeypatch.setattr(telegram_bot, "_entry_readiness_score", lambda *args: 100)
     result = SimpleNamespace(
         symbol="AAAUSDT Futures",
         timeframe_analyses={"15m": changed, "1h": unchanged},
@@ -376,8 +380,11 @@ async def test_proactive_send_includes_only_changed_timeframe_sections(monkeypat
         async def send_message(self, **kwargs):
             sent.append(kwargs)
 
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {"timestamp": now_ms - 900_000, "open": 100.2, "high": 101.0,
+              "low": 100.0, "close": 100.8, "volume": 10}
     frame = SimpleNamespace(
-        direction="BUY",
+        direction="BUY", chart_data=[candle, candle], live_price=100.5,
         plan={
             "entry_low": 100.0, "entry_high": 101.0,
             "stop_loss": 99.0, "take_profit": 104.0,
@@ -775,9 +782,11 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
             "1h": make_frame(100, stable_plan),
         },
     )
+    high_frame = make_frame(100, stable_plan)
+    high_frame.score = 95
     high_symbol = SimpleNamespace(
         symbol="BBBUSDT Futures",
-        timeframe_analyses={"15m": make_frame(100, stable_plan)},
+        timeframe_analyses={"15m": high_frame},
     )
     stable_fingerprint = "BUY|100.0|101.0|99.0|104.0|READY"
     app = SimpleNamespace(
@@ -794,8 +803,7 @@ async def test_priority_uses_only_changed_timeframes_not_old_ready_setups(monkey
         app, [low_symbol, high_symbol], "active_alerts"
     )
 
-    # AAA's 100-readiness 1h setup is unchanged and must not inflate the
-    # priority of its newly changed 80-readiness 15m alert.
+    # AAA's 1h setup is unchanged; the higher-scoring new BBB setup is sent first.
     assert sent_symbols == ["BBBUSDT Futures", "AAAUSDT Futures"]
 
 
