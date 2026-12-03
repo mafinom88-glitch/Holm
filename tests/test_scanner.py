@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from holm.analysis import Analysis
@@ -202,7 +204,6 @@ def test_major_crypto_priority_is_curated_and_futures_only():
 
 @pytest.mark.asyncio
 async def test_scan_batch_runs_symbol_analyses_concurrently_with_worker_limit(monkeypatch):
-    import asyncio
     import holm.scanner as scanner
 
     class Client:
