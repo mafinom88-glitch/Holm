@@ -97,6 +97,8 @@ class EngineRegistry:
     def last_success_monotonic_age(self, name: str) -> float | None:
         stamp = self._state[name]["last_success_at"]
         if stamp is None:
+            stamp = self._state[name]["last_started_at"]
+        if stamp is None:
             return None
         return max(0.0, time.time() - float(stamp))
 
