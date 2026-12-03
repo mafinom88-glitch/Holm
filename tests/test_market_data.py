@@ -212,3 +212,57 @@ async def test_universe_exposes_volatility_priority_only_for_eligible_symbols(mo
 
     assert universe == [("futures", "BTCUSDT"), ("futures", "FASTUSDT")]
     assert client.volatility_priority == ["FASTUSDT", "BTCUSDT"]
+
+
+
+@pytest.mark.asyncio
+async def test_aggregate_trade_fetch_uses_public_endpoint_and_shared_weight_budget(monkeypatch):
+    client = BinancePublicClient()
+    client.begin_scan_cycle(20)
+    calls = []
+
+    async def fake_get(base, path, params):
+        calls.append((base, path, params))
+        return [{"a": 1, "p": "100", "q": "2", "m": False, "T": 900_000}]
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    rows = await client.futures_aggregate_trades(
+        "BTCUSDT", 900_000, 1_799_999,
+    )
+
+    assert len(rows) == 1
+    assert calls[0][1] == "/fapi/v1/aggTrades"
+    assert calls[0][2] == {
+        "symbol": "BTCUSDT", "limit": 1000,
+        "startTime": 900_000, "endTime": 1_799_999,
+    }
+    assert client._order_flow_weight_used == 20
+
+
+@pytest.mark.asyncio
+async def test_aggregate_trade_fetch_abstains_when_shared_weight_budget_is_exhausted(monkeypatch):
+    client = BinancePublicClient()
+    client.begin_scan_cycle(19)
+    called = False
+
+    async def fake_get(base, path, params):
+        nonlocal called
+        called = True
+        return []
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    result = await client.futures_aggregate_trades(
+        "BTCUSDT", 900_000, 1_799_999,
+    )
+    assert result is None
+    assert not called
+    assert client._order_flow_weight_used == 0
+
+
+@pytest.mark.asyncio
+async def test_aggregate_trade_fetch_rejects_windows_of_one_hour_or_more():
+    client = BinancePublicClient()
+    with pytest.raises(ValueError):
+        await client.futures_aggregate_trades(
+            "BTCUSDT", 0, 3_600_000,
+        )
