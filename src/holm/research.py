@@ -96,6 +96,7 @@ def build_abcs_signals(
     context_candles: dict[str, list[dict[str, Any]]] | None = None,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
     quote_volume_usdt: float | None = None,
+    scanner_role: str = "discovery",
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
 ) -> dict[str, VariantSignal]:
@@ -105,6 +106,7 @@ def build_abcs_signals(
         context_candles or {timeframe: candles},
         order_flow=order_flow,
         quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
         enabled_families=enabled_families,
         enabled_strategies=enabled_strategies,
     )
