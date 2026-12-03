@@ -681,7 +681,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         "Holm يعمل في وضع القراءة فقط على Binance USD-M Futures. الأوامر: "
-        "/status، /waiting، /analyze BTCUSDT. كل فريم يُحلّل بشكل مستقل؛ "
+        "/status، /engines، /waiting، /analyze BTCUSDT. كل فريم يُحلّل بشكل مستقل؛ "
         "قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
@@ -705,7 +705,36 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "مراقبة تلقائية: مسح دوّار لعقود Binance USD-M Futures الدائمة فقط\n"
         f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
         f"الفرص قيد الانتظار وإعادة الفحص: {len(app.bot_data.get('waiting_setups', {}))}\n"
+        f"محركات المسح المتزامنة: {settings.scan_worker_count} | ميزانية تحليل العملة: {settings.analysis_timeout_seconds} ثانية\n"
+        f"آخر خطأ في المسح: {app.bot_data.get('last_scan_error') or 'لا يوجد'}\n"
     )
+
+
+async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    settings: Settings = context.application.bot_data["settings"]
+    if not _authorized(update, settings):
+        return
+    registry: EngineRegistry = context.application.bot_data["engine_registry"]
+    status_ar = {
+        "idle": "بانتظار التشغيل", "running": "يعمل", "healthy": "سليم",
+        "degraded": "يحتاج فحصاً",
+    }
+    lines = ["حالة محركات Holm الستة عشر:", "READ_ONLY — مراقبة وتحليل فقط"]
+    for item in registry.snapshot():
+        lines.append(
+            f"{item['name']}: {status_ar.get(item['status'], item['status'])} | "
+            f"عمليات {item['runs']} | نجاح {item['successes']} | "
+            f"أخطاء {item['failures']} | عناصر {item['items_processed']}"
+        )
+    message = "\n".join(lines)
+    while len(message) > 3900:
+        split_at = message.rfind("\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await update.effective_message.reply_text(message[:split_at])
+        message = message[split_at:].lstrip()
+    if message:
+        await update.effective_message.reply_text(message)
 
 
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1323,5 +1352,6 @@ def build_application(settings: Settings) -> Application:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("waiting", waiting))
+    app.add_handler(CommandHandler("engines", engines))
     app.add_handler(CommandHandler("analyze", analyze))
     return app
