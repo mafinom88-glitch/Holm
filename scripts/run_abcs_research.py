@@ -181,9 +181,20 @@ def _plan_fingerprint(signal) -> tuple[Any, ...] | None:
     )
 
 
+def _dataset_symbols(dataset_dir: Path) -> list[str]:
+    """Return kline symbols only; aggregated-trade sidecars are not markets."""
+    suffix = "_15m.csv.gz"
+    return sorted(
+        path.name.removesuffix(suffix)
+        for path in dataset_dir.glob(f"*{suffix}")
+        if not path.name.endswith("_aggTrades_15m.csv.gz")
+    )
+
+
 def _coverage(
     candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
     missing_archives: list[str],
+    flows_by_symbol: dict[str, dict[int, dict[str, float | int | bool]]] | None = None,
 ) -> dict[str, Any]:
     report: dict[str, Any] = {"missing_archives": missing_archives, "symbols": {}}
     for symbol, frames in candles_by_symbol.items():
@@ -201,6 +212,14 @@ def _coverage(
                 "last_close_ms": rows[-1]["close_time"] if rows else None,
                 "missing_intervals": gaps,
             }
+    report["order_flow"] = {
+        symbol: {
+            "complete_15m_bars": len(rows),
+            "first_bar_open_ms": min(rows) if rows else None,
+            "last_bar_open_ms": max(rows) if rows else None,
+        }
+        for symbol, rows in (flows_by_symbol or {}).items()
+    }
     return report
 
 
@@ -226,10 +245,7 @@ def run_replay(
     risk_per_trade_pct: float = 1.0,
     max_bars: int = 500,
 ) -> dict[str, Any]:
-    symbols = sorted(
-        path.name.removesuffix("_15m.csv.gz")
-        for path in dataset_dir.glob("*_15m.csv.gz")
-    )
+    symbols = _dataset_symbols(dataset_dir)
     if not symbols:
         raise ValueError("No 15m kline datasets found")
     candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -424,8 +440,19 @@ def run_replay(
         "near_ready_expired_or_invalidated": near_ready_expired,
         "candidate_evaluations": signal_counts,
         "coverage": _coverage(
-            candles_by_symbol, manifest.get("missing_archives", [])
+            candles_by_symbol, manifest.get("missing_archives", []),
+            flows_by_symbol,
         ),
+        "strategy_evidence_cooccurrence": by_strategy,
+        "strategy_ablation": {
+            "status": "not_run",
+            "reason": (
+                "Per-strategy and family filters are available in the evaluator, "
+                "but isolated historical ablation has not yet been executed. "
+                "The by-strategy evidence table is co-occurrence attribution, "
+                "not causal or isolated strategy performance."
+            ),
+        },
         "trade_count": len(trades),
         "trades": [trade.__dict__ for trade in trades],
     }
