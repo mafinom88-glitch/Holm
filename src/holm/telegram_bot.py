@@ -998,6 +998,9 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     async with lock:
+        begin_scan_cycle = getattr(client, "begin_scan_cycle", None)
+        if callable(begin_scan_cycle):
+            begin_scan_cycle(settings.order_flow_weight_budget)
         registry: EngineRegistry = app.bot_data["engine_registry"]
         coordinator_started = registry.start("coordinator")
         try:
