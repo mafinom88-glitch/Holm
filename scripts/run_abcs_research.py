@@ -240,6 +240,14 @@ def run_replay(
                     sum(float(row.get("quote_volume", 0.0)) for row in recent_15m)
                     if recent_15m else None
                 )
+                scanner = _scanner_for(
+                    symbol, signal_close, high_vol_roles
+                )
+                scanner_role = (
+                    "major_liquidity" if scanner == "major_liquidity"
+                    else "high_volatility" if scanner == "high_volatility"
+                    else "discovery"
+                )
                 signals = build_abcs_signals(
                     symbol, timeframe, context[timeframe],
                     min_quality_score=min_quality_score,
@@ -247,6 +255,7 @@ def run_replay(
                     context_candles=context,
                     order_flow=flow or None,
                     quote_volume_usdt=quote_volume,
+                    scanner_role=scanner_role,
                 )
                 for variant, signal in signals.items():
                     signal_counts[variant] += 1
@@ -273,9 +282,6 @@ def run_replay(
                     if pending and fingerprint == pending["fingerprint"]:
                         near_ready_conversions[variant] += 1
                         pending_near[variant] = None
-                    scanner = _scanner_for(
-                        symbol, signal_close, high_vol_roles
-                    )
                     scenario_trades = {}
                     for scenario, (fee_bps, slip_bps) in cost_scenarios.items():
                         scenario_trades[scenario] = simulate_trade_path(
