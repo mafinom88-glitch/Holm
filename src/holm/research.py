@@ -101,7 +101,11 @@ def build_abcs_signals(
     output: dict[str, VariantSignal] = {}
     for variant, direction, score, eligible, conflict in candidates:
         plan = None
-        if eligible and score >= min_quality_score and direction in {"BUY", "SELL"} and not conflict:
+        can_build_plan = (
+            eligible and score >= min_quality_score
+            and direction in {"BUY", "SELL"} and not conflict
+        )
+        if can_build_plan:
             plan = build_trade_plan(direction, candles, timeframe)
         if plan and float(plan.get("risk_reward", 0.0)) < 1.5:
             plan = None
