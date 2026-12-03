@@ -1180,7 +1180,6 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
 
 def test_waiting_setup_is_removed_when_strategy_is_invalidated():
     now_ms = int(telegram_bot.time.time() * 1000)
-    key = "BTCUSDT Futures:15m"
     saved = {
         "ETHUSDT Futures:1h": {
             "symbol": "ETHUSDT", "timeframe": "1h", "direction": "BUY",
