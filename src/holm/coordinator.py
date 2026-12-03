@@ -67,8 +67,12 @@ def coordinate_hybrid_results(
             if previous is None or item["quality_score"] > previous["quality_score"]:
                 unique[fingerprint] = item
         distinct = list(unique.values())
+        directional = [
+            item for item in distinct
+            if item["direction"] in {"BUY", "SELL"}
+        ]
         selected = max(
-            distinct,
+            directional or distinct,
             key=lambda item: item["quality_score"],
             default=None,
         )
