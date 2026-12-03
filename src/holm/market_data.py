@@ -74,7 +74,8 @@ class BinancePublicClient:
         self._timeout = timeout
         self._universe_cache: tuple[float, list[tuple[str, str]]] | None = None
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
-        self._request_semaphore = asyncio.Semaphore(6)
+        self._request_semaphore = asyncio.Semaphore(15)
+        self._volatility_priority: list[str] = []
         self._cooldown_until = 0.0
 
     async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> typing.Any:
@@ -120,6 +121,11 @@ class BinancePublicClient:
                 raise MarketDataError("Binance returned invalid JSON market data") from exc
         raise MarketDataError("Binance public market-data request exhausted retries")
 
+    @property
+    def volatility_priority(self) -> list[str]:
+        """Eligible markets ranked by absolute 24h price change, most volatile first."""
+        return list(self._volatility_priority)
+
     async def futures_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
         return await self._get(
             self._futures, "/fapi/v1/klines",
@@ -153,12 +159,16 @@ class BinancePublicClient:
             self._get(self._futures, "/fapi/v1/ticker/24hr", {}),
         )
         volumes: dict[str, float] = {}
+        volatility: dict[str, float] = {}
         for ticker in tickers if isinstance(tickers, list) else []:
             try:
                 symbol = str(ticker["symbol"]).upper()
                 quote_volume = float(ticker["quoteVolume"])
                 if math.isfinite(quote_volume) and quote_volume >= 0:
                     volumes[symbol] = quote_volume
+                change_pct = float(ticker.get("priceChangePercent", 0.0))
+                if math.isfinite(change_pct):
+                    volatility[symbol] = abs(change_pct)
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
 
@@ -198,6 +208,12 @@ class BinancePublicClient:
                 "Binance USD-M has no perpetual crypto markets meeting the configured "
                 "listing-age and 24h quote-volume filters"
             )
+        self._volatility_priority = [
+            symbol for _, symbol in sorted(
+                ((volatility.get(symbol, 0.0), symbol) for _, symbol in universe),
+                key=lambda pair: (-pair[0], pair[1]),
+            )
+        ]
         self._universe_cache = (time.monotonic(), universe)
         return list(universe)
 
