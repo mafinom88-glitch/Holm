@@ -105,6 +105,7 @@ def build_abcs_signals(
     scanner_role: str = "discovery",
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
+    precomputed_evidence: tuple[list[Any], list[str], str] | None = None,
 ) -> dict[str, VariantSignal]:
     """Create A/B/C candidates from one and the same closed-candle snapshot."""
     baseline = analyze_candles(symbol, candles, min_quality_score)
@@ -115,6 +116,7 @@ def build_abcs_signals(
         scanner_role=scanner_role,
         enabled_families=enabled_families,
         enabled_strategies=enabled_strategies,
+        precomputed_evidence=precomputed_evidence,
     )
     price = float(live_price if live_price is not None else candles[-1]["close"])
     evidence_ids = tuple(sorted({item.strategy for item in hybrid.evidence}))
