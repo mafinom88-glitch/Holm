@@ -82,3 +82,11 @@ def test_load_klines_accepts_utf8_bom_and_whitespace_in_header(tmp_path):
     assert len(rows) == 1
     assert rows[0]["timestamp"] == 0
     assert rows[0]["quote_volume"] == 1200.0
+
+
+def test_dataset_symbol_discovery_excludes_aggregated_trade_sidecars(tmp_path):
+    (tmp_path / "BTCUSDT_15m.csv.gz").touch()
+    (tmp_path / "BTCUSDT_aggTrades_15m.csv.gz").touch()
+    (tmp_path / "ETHUSDT_15m.csv.gz").touch()
+    assert _runner._dataset_symbols(tmp_path) == ["BTCUSDT", "ETHUSDT"]
+\n
