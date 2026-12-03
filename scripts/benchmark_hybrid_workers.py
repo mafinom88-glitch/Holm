@@ -22,7 +22,9 @@ def _make_snapshot(seed: int) -> dict[str, list[dict[str, Any]]]:
         interval_scale = frame_index + 1
         base = 100.0 + seed * 0.07
         for index in range(250):
-            wave = math.sin((index + seed) / (5.0 + frame_index)) * (0.8 + frame_index * 0.2)
+            wave = math.sin((index + seed) / (5.0 + frame_index)) * (
+                0.8 + frame_index * 0.2
+            )
             trend = index * (0.008 + frame_index * 0.003)
             close = base + trend + wave
             open_price = close - math.cos((index + seed) / 4.0) * 0.15
@@ -76,7 +78,10 @@ def _resource_snapshot() -> dict[str, float | int | None]:
 
 def run_benchmark(symbols: int = 120) -> dict[str, Any]:
     cpu_count = os.cpu_count() or 1
-    worker_counts = sorted({1, min(2, cpu_count), min(4, cpu_count), min(6, cpu_count), min(8, cpu_count)})
+    worker_counts = sorted({
+        1, min(2, cpu_count), min(4, cpu_count),
+        min(6, cpu_count), min(8, cpu_count),
+    })
     tasks = [(index, _make_snapshot(index)) for index in range(symbols)]
     results = []
     for workers in worker_counts:
@@ -95,7 +100,9 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
             "symbols": symbols,
             "wall_seconds": round(wall_seconds, 3),
             "parent_cpu_seconds": round(parent_cpu, 3),
-            "throughput_symbols_per_second": round(symbols / wall_seconds, 3) if wall_seconds else None,
+            "throughput_symbols_per_second": (
+                round(symbols / wall_seconds, 3) if wall_seconds else None
+            ),
             "latency_ms": {
                 "p50": _percentile(latencies, 0.50),
                 "p95": _percentile(latencies, 0.95),
@@ -107,7 +114,9 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
             ),
         })
     return {
-        "benchmark": "pure hybrid evaluation; synthetic closed-candle snapshots; no network I/O",
+        "benchmark": (
+            "pure hybrid evaluation; synthetic closed-candle snapshots; no network I/O"
+        ),
         "host_cpu_count": cpu_count,
         "host_ram_bytes": (
             int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
@@ -115,7 +124,8 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
         ),
         "parallelism_note": (
             "This measures ProcessPoolExecutor CPU scaling on the current runner only; "
-            "it is not a VPS measurement and does not change Holm's production executor."
+            "it is not a VPS measurement and does not change "
+            "Holm's production executor."
         ),
         "peak_resources_across_benchmark": _resource_snapshot(),
         "results": results,
@@ -123,9 +133,13 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark bounded hybrid-analysis process pools")
+    parser = argparse.ArgumentParser(
+        description="Benchmark bounded hybrid-analysis process pools"
+    )
     parser.add_argument("--symbols", type=int, default=120)
-    parser.add_argument("--output", type=Path, default=Path("hybrid-worker-benchmark.json"))
+    parser.add_argument(
+        "--output", type=Path, default=Path("hybrid-worker-benchmark.json")
+    )
     args = parser.parse_args()
     report = run_benchmark(max(1, args.symbols))
     args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
