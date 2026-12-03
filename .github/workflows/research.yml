@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - strategy/hybrid-scanner-validation
-    paths:
-      - .github/workflows/research.yml
 
 permissions:
   contents: read
