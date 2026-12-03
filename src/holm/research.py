@@ -4,6 +4,10 @@ from dataclasses import asdict, dataclass
 from math import isfinite, sqrt
 from typing import Any
 
+from holm.analysis import analyze_candles
+from holm.hybrid import evaluate_hybrid
+from holm.plans import build_trade_plan
+
 TIMEFRAME_MS = {
     "15m": 900_000,
     "1h": 3_600_000,
@@ -25,6 +29,101 @@ class SimulatedTrade:
     bars_held: int
     false_positive: bool
     strategy_ids: tuple[str, ...] = ()
+
+
+
+@dataclass(frozen=True)
+class VariantSignal:
+    variant: str
+    symbol: str
+    timeframe: str
+    direction: str
+    quality_score: int
+    regime: str
+    conflict: bool
+    readiness_score: int
+    near_ready_score: int
+    ready: bool
+    near_ready: bool
+    plan: dict[str, Any] | None
+    strategy_ids: tuple[str, ...] = ()
+
+
+def _historical_readiness(
+    candles: list[dict[str, Any]], direction: str,
+    plan: dict[str, Any] | None, live_price: float,
+) -> tuple[int, int]:
+    """Mirror current readiness gates and separately count two-soft-condition proximity."""
+    if not candles or not _valid_plan(plan or {}, direction):
+        return 0, 0
+    if not isfinite(live_price) or live_price <= 0:
+        return 0, 0
+    last = candles[-1]
+    low, high = float(plan["entry_low"]), float(plan["entry_high"])
+    touched = float(last["low"]) <= high and float(last["high"]) >= low
+    close_inside = low <= float(last["close"]) <= high
+    directional = (
+        float(last["close"]) > float(last["open"])
+        if direction == "BUY"
+        else float(last["close"]) < float(last["open"])
+    )
+    price_inside = low <= live_price <= high
+    readiness = 10 + 15 + 10
+    readiness += 15 if touched else 0
+    readiness += 15 if close_inside else 0
+    readiness += 15 if directional else 0
+    readiness += 20 if price_inside else 0
+    missing_soft = sum(not condition for condition in (
+        touched, close_inside, directional, price_inside,
+    ))
+    near_score = 100 - 5 * missing_soft
+    return readiness, near_score
+
+
+def build_abcs_signals(
+    symbol: str,
+    timeframe: str,
+    candles: list[dict[str, Any]],
+    *,
+    min_quality_score: int = 75,
+    live_price: float | None = None,
+) -> dict[str, VariantSignal]:
+    """Create A/B/C candidates from one and the same closed-candle snapshot."""
+    baseline = analyze_candles(symbol, candles, min_quality_score)
+    hybrid = evaluate_hybrid({timeframe: candles})
+    price = float(live_price if live_price is not None else candles[-1]["close"])
+    evidence_ids = tuple(sorted({item.strategy for item in hybrid.evidence}))
+    candidates = (
+        ("A", baseline.direction, baseline.score, baseline.status == "ALERT_CANDIDATE", False),
+        ("B", hybrid.fixed_direction, hybrid.fixed_quality_score, True, hybrid.conflict),
+        ("C", hybrid.direction, hybrid.adaptive_quality_score, True, hybrid.conflict),
+    )
+    output: dict[str, VariantSignal] = {}
+    for variant, direction, score, eligible, conflict in candidates:
+        plan = None
+        if eligible and score >= min_quality_score and direction in {"BUY", "SELL"} and not conflict:
+            plan = build_trade_plan(direction, candles, timeframe)
+        if plan and float(plan.get("risk_reward", 0.0)) < 1.5:
+            plan = None
+        readiness, near_score = _historical_readiness(
+            candles, direction, plan, price
+        ) if plan else (0, 0)
+        output[variant] = VariantSignal(
+            variant=variant,
+            symbol=symbol,
+            timeframe=timeframe,
+            direction=direction,
+            quality_score=int(score),
+            regime=hybrid.regime,
+            conflict=conflict,
+            readiness_score=readiness,
+            near_ready_score=near_score,
+            ready=bool(plan and readiness == 100),
+            near_ready=bool(plan and 90 <= near_score < 100),
+            plan=plan,
+            strategy_ids=evidence_ids,
+        )
+    return output
 
 
 def _valid_plan(plan: dict[str, Any], direction: str) -> bool:
