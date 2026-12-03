@@ -1307,3 +1307,60 @@ async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
     assert "high_volatility" in report
     assert "self_healing" in report
     assert "READ_ONLY" in report
+
+
+
+@pytest.mark.asyncio
+async def test_waiting_rechecks_are_parallel_but_respect_worker_limit(monkeypatch):
+    active = 0
+    peak = 0
+    checked = []
+
+    async def fake_batch(client, settings, cursor, batch_size, engine_registry=None):
+        return [], cursor, [("futures", f"{symbol}USDT") for symbol in ("AAA", "BBB", "CCC", "DDD")]
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        checked.append(symbol)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return SimpleNamespace(symbol=f"{symbol} Futures", timeframe_analyses={})
+
+    async def fake_send(app, results, active_key):
+        return None
+
+    monkeypatch.setattr(telegram_bot, "scan_market_universe_batch", fake_batch)
+    monkeypatch.setattr(telegram_bot, "analyze_crypto", fake_analyze)
+    monkeypatch.setattr(telegram_bot, "_send_changed_opportunities", fake_send)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+
+    from holm.engine_runtime import EngineRegistry
+
+    queued = {
+        f"{symbol} Futures:15m": {
+            "symbol": symbol, "timeframe": "15m", "direction": "BUY",
+            "score": 85, "readiness": 60, "missing_condition": "wait",
+            "created_at_ms": 1, "last_checked_at_ms": 1,
+        }
+        for symbol in ("AAA", "BBB", "CCC", "DDD")
+    }
+    app = SimpleNamespace(bot_data={
+        "settings": SimpleNamespace(
+            min_signal_score=75, crypto_symbols_per_cycle=15,
+            scan_worker_count=2, analysis_timeout_seconds=12,
+        ),
+        "market_client": object(),
+        "crypto_scan_cursor": 0,
+        "crypto_universe_size": 0,
+        "known_market_symbols": set(),
+        "waiting_setups": queued,
+        "scan_lock": asyncio.Lock(),
+        "engine_registry": EngineRegistry(),
+    })
+
+    await telegram_bot.scheduled_scan(SimpleNamespace(application=app))
+
+    assert set(checked) == {"AAA", "BBB", "CCC", "DDD"}
+    assert 1 < peak <= 2
