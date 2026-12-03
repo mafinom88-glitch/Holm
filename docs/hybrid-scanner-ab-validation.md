@@ -47,7 +47,7 @@ Retain the existing 9 scanner roles, not 15 scanners:
 2. High-volatility scanner.
 3–9. Seven discovery scanners.
 
-Every scanner calls the same versioned hybrid strategy library against an immutable, timestamped market snapshot for its assigned symbols. Specialization changes universe ranking and regime priors only; it must not remove strategy coverage. A symbol/timeframe/candle-close key is assigned to exactly one scanner in a cycle. Repeated analysis is allowed only for a changed closed candle, an explicit waiting-setup recheck, or a documented data refresh.
+Every scanner calls the same versioned hybrid strategy library against an immutable, timestamped market snapshot for its assigned symbols. Specialization changes universe ranking and regime priors only; it must not remove strategy coverage. A symbol is assigned to one stable discovery shard using a deterministic hash; major-liquidity and high-volatility priorities override that shard for the relevant scan cycle. A symbol/timeframe/candle-close key is assigned to exactly one scanner in a cycle. Repeated analysis is allowed only for a changed closed candle, an explicit waiting-setup recheck, or a documented data refresh.
 
 ### Shared data and resource controls
 
