@@ -7,8 +7,8 @@ import gzip
 import hashlib
 import json
 import math
-from itertools import combinations
 from collections import defaultdict
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
