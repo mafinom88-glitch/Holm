@@ -927,30 +927,13 @@ async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Refresh fresh news for trade-context enrichment; never send standalone news pings."""
     app = context.application
     client: FinnhubNewsClient | None = app.bot_data["news_client"]
     if client is None:
         return
     try:
-        items = await client.latest()
-        app.bot_data["news_items"] = items
-        sent_ids: set[str] = app.bot_data["news_sent_ids"]
-        new_items = [item for item in items if item.item_id and item.item_id not in sent_ids]
-        for item in new_items[:8]:
-            text = (
-                f"خبر سوق جديد — {item.category.upper()}\n"
-                f"{item.title}\nالمصدر: {item.source}\n"
-                f"تاريخ النشر: {item.published_at.isoformat()}\n"
-                f"{item.summary[:700]}\n{item.url}"
-            )
-            await _send_once_per_recipient(
-                app, "news_sent_ids_by_chat", "news_sent_ids",
-                item.item_id, text,
-            )
-            sent_ids.add(item.item_id)
-        if len(sent_ids) > 1000:
-            app.bot_data["news_sent_ids"] = set(list(sent_ids)[-500:])
-        set_state("news_sent_ids", sorted(app.bot_data["news_sent_ids"]))
+        app.bot_data["news_items"] = await client.latest()
     except Exception:
         log.exception("Finnhub news refresh failed")
 
