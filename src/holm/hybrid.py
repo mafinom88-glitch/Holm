@@ -347,7 +347,11 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
         typical_volumes = volumes[-50:]
         total_volume = sum(typical_volumes)
         if total_volume > 0:
-            candle_vwap = sum(p * v for p, v in zip(typical_prices, typical_volumes, strict=True)) / total_volume
+            weighted_price_volume = sum(
+                price * volume
+                for price, volume in zip(typical_prices, typical_volumes, strict=True)
+            )
+            candle_vwap = weighted_price_volume / total_volume
             deviation = (last - candle_vwap) / candle_vwap if candle_vwap > 0 else 0.0
             if abs(deviation) >= 0.003:
                 side = "BUY" if deviation > 0 else "SELL"
