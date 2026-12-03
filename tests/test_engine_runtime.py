@@ -1,0 +1,123 @@
+import asyncio
+
+import pytest
+
+from holm.engine_runtime import ENGINE_NAMES, EngineRegistry, SelfHealingEngine
+
+
+def test_registry_exposes_all_sixteen_engines_and_records_metrics():
+    registry = EngineRegistry()
+    assert len(ENGINE_NAMES) == 16
+    started = registry.start("major_liquidity")
+    registry.success("major_liquidity", started, items=3)
+
+    item = next(row for row in registry.snapshot() if row["name"] == "major_liquidity")
+    assert item["status"] == "healthy"
+    assert item["runs"] == 1
+    assert item["successes"] == 1
+    assert item["items_processed"] == 3
+    assert item["last_duration_seconds"] >= 0
+
+
+def test_registry_does_not_store_exception_text():
+    registry = EngineRegistry()
+    started = registry.start("discovery_01")
+    registry.failure("discovery_01", started, RuntimeError("secret token in URL"))
+
+    item = next(row for row in registry.snapshot() if row["name"] == "discovery_01")
+    assert item["status"] == "degraded"
+    assert item["last_error"] == "RuntimeError"
+    assert "secret" not in str(item)
+
+
+@pytest.mark.asyncio
+async def test_self_healing_recovers_stale_scan_with_one_bounded_retry(monkeypatch):
+    import holm.engine_runtime as runtime
+
+    registry = EngineRegistry()
+    started = registry.start("coordinator")
+    registry.failure("coordinator", started, RuntimeError("scan failed"))
+    real_time = runtime.time.time()
+    monkeypatch.setattr(runtime.time, "time", lambda: real_time + 600)
+
+    engine = SelfHealingEngine(registry, max_attempts=2, cooldown_seconds=1)
+    lock = asyncio.Lock()
+    calls = 0
+
+    async def recover():
+        nonlocal calls
+        calls += 1
+        started = registry.start("coordinator")
+        registry.success("coordinator", started, items=1)
+
+    result = await engine.recover_stale_scan(
+        lock, recover, stale_after_seconds=120
+    )
+
+    assert result == "recovered"
+    assert calls == 1
+    assert next(
+        row for row in registry.snapshot() if row["name"] == "self_healing"
+    )["successes"] == 1
+
+
+@pytest.mark.asyncio
+async def test_self_healing_never_starts_a_second_scan_while_scan_lock_is_held():
+    registry = EngineRegistry()
+    started = registry.start("coordinator")
+    registry.failure("coordinator", started, RuntimeError("scan failed"))
+    engine = SelfHealingEngine(registry)
+    lock = asyncio.Lock()
+    await lock.acquire()
+    called = False
+
+    async def recover():
+        nonlocal called
+        called = True
+
+    try:
+        result = await engine.recover_stale_scan(
+            lock, recover, stale_after_seconds=0
+        )
+    finally:
+        lock.release()
+
+    assert result == "busy"
+    assert called is False
+
+
+
+def test_validation_engines_count_evidence_without_changing_read_only_pipeline():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    valid_buy = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 3.0,
+        },
+    )
+    invalid_risk = SimpleNamespace(
+        direction="SELL",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 2.0,
+        },
+    )
+    result = SimpleNamespace(timeframe_analyses={
+        "15m": valid_buy, "1h": invalid_risk,
+    })
+
+    record_analysis_validators(registry, [result])
+
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    assert metrics["trend_validator"]["items_processed"] == 2
+    assert metrics["ict_validator"]["items_processed"] == 2
+    assert metrics["risk_validator"]["items_processed"] == 1

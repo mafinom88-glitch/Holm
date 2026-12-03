@@ -247,9 +247,9 @@ def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
 
 async def scan_market_universe_batch(
     client: BinancePublicClient, settings: Settings, cursor: int = 0,
-    batch_size: int = 12,
+    batch_size: int = 15, engine_registry=None,
 ) -> tuple[list[Analysis], int, list[tuple[str, str]]]:
-    """Scan a rotating slice of the complete active Binance crypto universe."""
+    """Coordinate specialized and discovery engines over one bounded scan batch."""
     universe = await client.tradable_universe(
         min_quote_volume_usdt=settings.min_futures_quote_volume_usdt,
         min_listing_age_days=settings.min_listing_age_days,
@@ -257,50 +257,105 @@ async def scan_market_universe_batch(
     )
     if not universe:
         return [], 0, []
-    priority = [("futures", symbol) for symbol in MAJOR_CRYPTO_PRIORITY]
-    ordered_universe = _prioritize_universe(universe, priority)
-    preferred = [item for item in priority if item in set(universe)]
-    preferred_set = set(preferred)
-    remainder = [item for item in ordered_universe if item not in preferred_set]
-    count = min(max(batch_size, 1), len(ordered_universe))
 
-    if (
-        preferred and remainder and count > 1 and count < len(ordered_universe)
-        and count - min(2, max(1, count // 6), len(preferred), count - 1) <= len(remainder)
-    ):
-        # Reserve two of twelve slots for core markets on every cycle. Rotate
-        # through the core list independently while the remaining slots keep
-        # advancing through the complete long-tail universe.
-        priority_slots = min(2, len(preferred), count - 1)
-        remainder_slots = count - priority_slots
-        cycle = cursor // remainder_slots
-        priority_start = (cycle * priority_slots) % len(preferred)
-        remainder_start = cursor % len(remainder)
-        batch = [
-            preferred[(priority_start + offset) % len(preferred)]
-            for offset in range(priority_slots)
+    available = set(universe)
+    preferred = [
+        ("futures", symbol) for symbol in MAJOR_CRYPTO_PRIORITY
+        if ("futures", symbol) in available
+    ]
+    volatility = [
+        ("futures", symbol)
+        for symbol in getattr(client, "volatility_priority", [])
+        if ("futures", symbol) in available
+        and ("futures", symbol) not in set(preferred)
+    ]
+    count = min(max(batch_size, 1), len(universe))
+    major_slots = min(2, len(preferred), count)
+    volatility_slots = min(2, len(volatility), count - major_slots)
+    discovery_slots = count - major_slots - volatility_slots
+    selected_major = [
+        preferred[(cursor // max(discovery_slots, 1) * max(major_slots, 1) + offset)
+                  % len(preferred)]
+        for offset in range(major_slots)
+    ] if preferred and major_slots else []
+    selected_volatility = [
+        volatility[(cursor // max(discovery_slots, 1) * max(volatility_slots, 1) + offset)
+                   % len(volatility)]
+        for offset in range(volatility_slots)
+    ] if volatility and volatility_slots else []
+
+    selected = set(selected_major) | set(selected_volatility)
+    remainder = [item for item in universe if item not in selected]
+    if discovery_slots and remainder:
+        start = cursor % len(remainder)
+        discovery_batch = [
+            remainder[(start + offset) % len(remainder)]
+            for offset in range(min(discovery_slots, len(remainder)))
         ]
-        batch.extend(
-            remainder[(remainder_start + offset) % len(remainder)]
-            for offset in range(min(remainder_slots, len(remainder)))
-        )
-        next_cursor = cursor + remainder_slots
     else:
-        start = cursor % len(ordered_universe)
-        batch = [
-            ordered_universe[(start + offset) % len(ordered_universe)]
-            for offset in range(count)
-        ]
-        next_cursor = (start + count) % len(ordered_universe)
+        discovery_batch = []
+    batch_with_engines = [
+        (item, "major_liquidity") for item in selected_major
+    ] + [
+        (item, "high_volatility") for item in selected_volatility
+    ] + [
+        (item, f"discovery_{(index % 7) + 1:02d}")
+        for index, item in enumerate(discovery_batch)
+    ]
+    # If the universe is smaller than the requested batch, fill remaining slots
+    # from the unselected remainder without duplicating a market.
+    already_selected = {item for item, _ in batch_with_engines}
+    for item in remainder:
+        if len(batch_with_engines) >= count:
+            break
+        if item not in already_selected:
+            index = sum(1 for _, name in batch_with_engines if name.startswith("discovery_"))
+            batch_with_engines.append((item, f"discovery_{(index % 7) + 1:02d}"))
+            already_selected.add(item)
 
-    results: list[Analysis] = []
-    for market, symbol in batch:
+    next_cursor = (
+        (cursor + max(1, len(discovery_batch))) % len(remainder)
+        if remainder else 0
+    )
+
+    async def analyze_one(item: tuple[str, str], engine_name: str):
+        market, symbol = item
+        started = engine_registry.start(engine_name) if engine_registry else None
         try:
-            results.append(await analyze_crypto(
-                client, symbol, settings.min_signal_score, settings,
-            ))
-        except Exception:
-            log.exception("Autonomous scan failed for %s (%s)", symbol, market)
+            async with asyncio.timeout(settings.analysis_timeout_seconds):
+                result = await analyze_crypto(
+                    client, symbol, settings.min_signal_score, settings,
+                )
+            if engine_registry and started is not None:
+                engine_registry.success(engine_name, started, items=1)
+            return result
+        except Exception as exc:
+            if engine_registry and started is not None:
+                engine_registry.failure(engine_name, started, exc)
+            if isinstance(exc, TimeoutError):
+                log.warning(
+                    "Analysis budget exceeded (%ss) for %s (%s)",
+                    settings.analysis_timeout_seconds, symbol, market,
+                )
+            else:
+                log.exception("Autonomous scan failed for %s (%s)", symbol, market)
+            return None
+
+    worker_count = min(
+        max(1, int(settings.scan_worker_count)),
+        max(1, len(batch_with_engines)),
+    )
+    semaphore = asyncio.Semaphore(worker_count)
+
+    async def bounded_analyze(item: tuple[str, str], engine_name: str):
+        async with semaphore:
+            return await analyze_one(item, engine_name)
+
+    scanned = await asyncio.gather(*(
+        bounded_analyze(item, engine_name)
+        for item, engine_name in batch_with_engines
+    ))
+    results = [result for result in scanned if result is not None]
     return results, next_cursor, universe
 
 

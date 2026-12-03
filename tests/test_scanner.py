@@ -1,7 +1,10 @@
+import asyncio
+
 import pytest
 
 from holm.analysis import Analysis
 from holm.config import Settings
+from holm.engine_runtime import EngineRegistry
 from holm.scanner import _combine_timeframes
 
 
@@ -196,3 +199,71 @@ def test_major_crypto_priority_is_curated_and_futures_only():
     )
     assert all(symbol.endswith("USDT") for symbol in MAJOR_CRYPTO_PRIORITY)
     assert len(MAJOR_CRYPTO_PRIORITY) == len(set(MAJOR_CRYPTO_PRIORITY))
+
+
+
+@pytest.mark.asyncio
+async def test_scan_batch_runs_symbol_analyses_concurrently_with_worker_limit(monkeypatch):
+    import holm.scanner as scanner
+
+    class Client:
+        volatility_priority = []
+
+        async def tradable_universe(self, **kwargs):
+            return [("futures", f"COIN{index}USDT") for index in range(8)]
+
+    active = 0
+    peak = 0
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
+    settings = Settings(scan_worker_count=3, analysis_timeout_seconds=3)
+    registry = EngineRegistry()
+
+    results, _, _ = await scanner.scan_market_universe_batch(
+        Client(), settings, 0, 8, engine_registry=registry,
+    )
+
+    assert len(results) == 8
+    assert 1 < peak <= 3
+    assert sum(
+        item["successes"] for item in registry.snapshot()
+        if item["name"].startswith("discovery_")
+    ) == 8
+
+
+@pytest.mark.asyncio
+async def test_specialized_major_and_volatility_engines_receive_dedicated_symbols(monkeypatch):
+    import holm.scanner as scanner
+
+    class Client:
+        volatility_priority = ["VOL1USDT", "VOL2USDT"]
+
+        async def tradable_universe(self, **kwargs):
+            return [
+                ("futures", "BTCUSDT"), ("futures", "ETHUSDT"),
+                ("futures", "VOL1USDT"), ("futures", "VOL2USDT"),
+                ("futures", "AAAUSDT"), ("futures", "BBBUSDT"),
+            ]
+
+    scanned = []
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        scanned.append(symbol)
+        return _analysis()
+
+    monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
+    results, _, _ = await scanner.scan_market_universe_batch(
+        Client(), Settings(), 0, 5,
+    )
+
+    assert len(results) == 5
+    assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
+    assert scanned[2:4] == ["VOL1USDT", "VOL2USDT"]
