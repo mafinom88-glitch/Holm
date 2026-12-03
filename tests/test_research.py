@@ -123,3 +123,79 @@ def test_variant_comparison_keeps_A_B_C_separate():
     report = compare_variants(trades)
     assert set(report) == {"A", "B", "C"}
     assert all(report[name]["closed"] == 1 for name in report)
+
+
+
+def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(monkeypatch):
+    from types import SimpleNamespace
+
+    import holm.research as research
+
+    monkeypatch.setattr(
+        research, "analyze_candles",
+        lambda symbol, candles, threshold: SimpleNamespace(
+            direction="BUY", score=80, status="ALERT_CANDIDATE"
+        ),
+    )
+    monkeypatch.setattr(
+        research, "evaluate_hybrid",
+        lambda frames: SimpleNamespace(
+            fixed_direction="BUY", fixed_quality_score=80,
+            direction="BUY", adaptive_quality_score=82,
+            regime="bull", conflict=False,
+            evidence=(),
+        ),
+    )
+    monkeypatch.setattr(
+        research, "build_trade_plan",
+        lambda direction, candles, timeframe: _plan(),
+    )
+    candles = [{
+        "timestamp": 0, "open": 102.0, "high": 103.0,
+        "low": 100.0, "close": 100.5, "volume": 100.0,
+    }]
+    signals = research.build_abcs_signals(
+        "BTCUSDT", "15m", candles, live_price=102.0,
+    )
+    for signal in signals.values():
+        assert signal.near_ready_score == 90
+        assert signal.near_ready
+        assert not signal.ready
+        assert signal.readiness_score < 100
+
+
+def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
+    from types import SimpleNamespace
+
+    import holm.research as research
+
+    monkeypatch.setattr(
+        research, "analyze_candles",
+        lambda symbol, candles, threshold: SimpleNamespace(
+            direction="BUY", score=91, status="ALERT_CANDIDATE"
+        ),
+    )
+    monkeypatch.setattr(
+        research, "evaluate_hybrid",
+        lambda frames: SimpleNamespace(
+            fixed_direction="BUY", fixed_quality_score=88,
+            direction="BUY", adaptive_quality_score=93,
+            regime="bull", conflict=False,
+            evidence=(),
+        ),
+    )
+    monkeypatch.setattr(
+        research, "build_trade_plan",
+        lambda direction, candles, timeframe: _plan(),
+    )
+    candles = [{
+        "timestamp": 0, "open": 100.5, "high": 101.0,
+        "low": 99.5, "close": 100.5, "volume": 100.0,
+    }]
+    signals = research.build_abcs_signals(
+        "BTCUSDT", "15m", candles, live_price=100.5,
+    )
+    assert signals["A"].quality_score == 91
+    assert signals["C"].quality_score == 93
+    assert signals["A"].ready and signals["C"].ready
+    assert not signals["A"].near_ready and not signals["C"].near_ready
