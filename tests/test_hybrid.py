@@ -78,7 +78,9 @@ def test_ohlcv_does_not_claim_true_order_flow_when_trade_data_is_absent():
 def test_order_flow_evidence_is_only_emitted_when_trade_delta_is_supplied():
     result = evaluate_hybrid(
         {"1h": _candles()},
-        order_flow={"1h": {"delta": 25.0, "total_volume": 100.0}},
+        order_flow={"1h": {
+            "delta": 25.0, "total_volume": 100.0, "complete": True,
+        }},
     )
     assert any(
         item.strategy == "aggregate_trade_delta"
