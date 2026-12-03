@@ -24,19 +24,67 @@ TIMEFRAME_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_
 
 
 def _load_klines(path: Path) -> list[dict[str, Any]]:
-    rows = []
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
-        for item in csv.DictReader(handle):
-            row = {
-                "timestamp": int(item["open_time"]),
-                "close_time": int(item["close_time"]),
-                "open": float(item["open"]),
-                "high": float(item["high"]),
-                "low": float(item["low"]),
-                "close": float(item["close"]),
-                "volume": float(item["volume"]),
-                "quote_volume": float(item.get("quote_volume", 0.0) or 0.0),
+    """Load Binance klines with or without a CSV header.
+
+    Binance Vision archives are positional CSVs; the collector adds a header,
+    but accepting the canonical positional layout as a fallback prevents a
+    header spelling/BOM difference from aborting the entire historical replay.
+    """
+    rows: list[dict[str, Any]] = []
+    with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        first = next(reader, None)
+        if first is None:
+            return rows
+
+        normalized = [name.strip().lower() for name in first]
+        header_aliases = {
+            "open_time": ("open_time", "open time", "timestamp", "open_time_ms"),
+            "close_time": ("close_time", "close time", "close_time_ms"),
+            "open": ("open",),
+            "high": ("high",),
+            "low": ("low",),
+            "close": ("close",),
+            "volume": ("volume",),
+            "quote_volume": ("quote_volume", "quote volume"),
+        }
+        positions: dict[str, int] = {}
+        for field, aliases in header_aliases.items():
+            match = next((normalized.index(alias) for alias in aliases if alias in normalized), None)
+            if match is not None:
+                positions[field] = match
+
+        has_header = "open_time" in positions and "close_time" in positions
+        if not has_header:
+            # Binance's documented kline CSV column order.
+            positions = {
+                "open_time": 0, "open": 1, "high": 2, "low": 3,
+                "close": 4, "volume": 5, "close_time": 6, "quote_volume": 7,
             }
+            data_rows = [first]
+        else:
+            data_rows = []
+
+        def append_row(item: list[str]) -> None:
+            required = ("open_time", "close_time", "open", "high", "low", "close", "volume")
+            if any(field not in positions or positions[field] >= len(item) for field in required):
+                return
+            try:
+                row = {
+                    "timestamp": int(item[positions["open_time"]]),
+                    "close_time": int(item[positions["close_time"]]),
+                    "open": float(item[positions["open"]]),
+                    "high": float(item[positions["high"]]),
+                    "low": float(item[positions["low"]]),
+                    "close": float(item[positions["close"]]),
+                    "volume": float(item[positions["volume"]]),
+                    "quote_volume": (
+                        float(item[positions["quote_volume"]])
+                        if positions.get("quote_volume", len(item)) < len(item) else 0.0
+                    ),
+                }
+            except (TypeError, ValueError, OverflowError):
+                return
             if (
                 row["timestamp"] >= 0 and row["close_time"] >= row["timestamp"]
                 and row["low"] > 0 and row["high"] >= max(row["open"], row["close"])
@@ -44,6 +92,12 @@ def _load_klines(path: Path) -> list[dict[str, Any]]:
                 and row["volume"] >= 0
             ):
                 rows.append(row)
+
+        for item in data_rows:
+            append_row(item)
+        for item in reader:
+            append_row(item)
+
     rows.sort(key=lambda item: item["timestamp"])
     deduped = {row["timestamp"]: row for row in rows}
     return [deduped[key] for key in sorted(deduped)]
