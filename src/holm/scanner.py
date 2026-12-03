@@ -311,7 +311,7 @@ async def scan_market_universe_batch(
             already_selected.add(item)
 
     next_cursor = (
-        (cursor + max(1, len(discovery_batch))) % len(remainder)
+        (cursor + len(discovery_batch)) % len(remainder)
         if remainder else 0
     )
 
