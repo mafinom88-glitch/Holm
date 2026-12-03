@@ -186,9 +186,8 @@ async def test_major_crypto_assets_are_prioritized_before_long_tail(monkeypatch)
     )
 
     assert len(results) == 4
-    assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
-    assert set(scanned[2:]).issubset({"AAAUSDT", "BBBUSDT", "CCCUSDT"})
-    assert cursor > 0
+    assert scanned == ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]
+    assert cursor == 0
 
 
 def test_major_crypto_priority_is_curated_and_futures_only():
