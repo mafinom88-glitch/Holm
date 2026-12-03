@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -273,6 +274,12 @@ async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> lis
     return results
 
 
+def _discovery_engine_for_symbol(symbol: str) -> str:
+    """Assign each long-tail symbol to one stable discovery shard."""
+    bucket = hashlib.sha256(symbol.upper().encode("utf-8")).digest()[0] % 7 + 1
+    return f"discovery_{bucket:02d}"
+
+
 def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
     """Put core markets first while preserving the provider order of all others."""
     available = set(universe)
@@ -340,8 +347,8 @@ async def scan_market_universe_batch(
     ] + [
         (item, "high_volatility") for item in selected_volatility
     ] + [
-        (item, f"discovery_{(index % 7) + 1:02d}")
-        for index, item in enumerate(discovery_batch)
+        (item, _discovery_engine_for_symbol(item[1]))
+        for item in discovery_batch
     ]
     # If the universe is smaller than the requested batch, fill remaining slots
     # from the unselected remainder without duplicating a market.
@@ -350,8 +357,7 @@ async def scan_market_universe_batch(
         if len(batch_with_engines) >= count:
             break
         if item not in already_selected:
-            index = sum(1 for _, name in batch_with_engines if name.startswith("discovery_"))
-            batch_with_engines.append((item, f"discovery_{(index % 7) + 1:02d}"))
+            batch_with_engines.append((item, _discovery_engine_for_symbol(item[1])))
             already_selected.add(item)
 
     next_cursor = (
