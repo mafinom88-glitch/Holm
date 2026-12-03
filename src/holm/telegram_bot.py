@@ -156,7 +156,12 @@ def _confirmed_trade_levels(
     item, timeframe: str, now_ms: int | None = None
 ) -> dict | None:
     """Return entry/SL/TP only when the setup is actionable at the live price."""
-    if _entry_readiness_score(item, timeframe, now_ms) != 100:
+    readiness = (
+        _entry_readiness_score(item, timeframe)
+        if now_ms is None
+        else _entry_readiness_score(item, timeframe, now_ms)
+    )
+    if readiness != 100:
         return None
     plan = getattr(item, "plan", None)
     live_price = getattr(item, "live_price", None)
