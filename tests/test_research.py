@@ -184,7 +184,7 @@ def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
     )
     monkeypatch.setattr(
         research, "evaluate_hybrid",
-        lambda frames: SimpleNamespace(
+        lambda frames, **kwargs: SimpleNamespace(
             fixed_direction="BUY", fixed_quality_score=88,
             direction="BUY", adaptive_quality_score=93,
             regime="bull", conflict=False,
