@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 import logging
 from datetime import UTC, datetime
 from math import isfinite
@@ -88,7 +89,7 @@ def _combine_timeframes(
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
             hybrid_result=(
-                hybrid_by_timeframe[timeframe].__dict__
+                asdict(hybrid_by_timeframe[timeframe])
                 if timeframe in hybrid_by_timeframe else None
             ),
         )
@@ -132,7 +133,7 @@ def _combine_timeframes(
         primary.plan,
         per_timeframe,
         live_price=live_price,
-        hybrid_result=overall_hybrid.__dict__,
+        hybrid_result=asdict(overall_hybrid),
     )
 
 
