@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from holm.hybrid import _strategy_evidence
 from holm.research import (
     SimulatedTrade,
     build_abcs_signals,
@@ -264,6 +265,53 @@ def _group_metrics(
     }
 
 
+def _ablation_report(trades: list[SimulatedTrade], risk_per_trade_pct: float) -> dict[str, Any]:
+    """Summarize independent family/strategy streams with chronological OOS results."""
+    timestamps = sorted({trade.signal_timestamp_ms for trade in trades})
+    oos_start = timestamps[int(len(timestamps) * 0.8)] if timestamps else None
+    grouped: dict[str, list[SimulatedTrade]] = defaultdict(list)
+    for trade in trades:
+        grouped[trade.variant].append(trade)
+    result: dict[str, Any] = {}
+    for label, rows in sorted(grouped.items()):
+        decisive = [trade for trade in rows if trade.net_r is not None]
+        values = [float(trade.net_r) for trade in decisive]
+        count = len(values)
+        average = sum(values) / count if count else None
+        if count > 1 and average is not None:
+            variance = sum((value - average) ** 2 for value in values) / (count - 1)
+            margin = 1.96 * (variance ** 0.5) / (count ** 0.5)
+            ci = [round(average - margin, 5), round(average + margin, 5)]
+        else:
+            ci = None
+        oos = [
+            trade for trade in rows
+            if oos_start is not None and trade.signal_timestamp_ms >= oos_start
+        ]
+        result[label] = {
+            "all": summarize_trades(rows, risk_per_trade_pct=risk_per_trade_pct),
+            "out_of_sample": summarize_trades(
+                oos, risk_per_trade_pct=risk_per_trade_pct
+            ),
+            "decisive_net_r_sample_size": count,
+            "mean_net_r_approx_95pct_ci": ci,
+            "confidence_note": (
+                "Normal-approximation interval; descriptive only, not a claim of "
+                "statistical significance. Small samples are inconclusive."
+            ),
+        }
+    return {
+        "status": "executed",
+        "method": (
+            "Independent C/adaptive signal stream per isolated family, isolated "
+            "strategy, and two-family combination; shared precomputed evidence "
+            "from the exact same closed-candle snapshot; separate trade cooldowns."
+        ),
+        "oos_start_timestamp_ms": oos_start,
+        "variants": result,
+    }
+
+
 def run_replay(
     dataset_dir: Path,
     *,
@@ -300,6 +348,7 @@ def run_replay(
     near_ready_conversions = {variant: 0 for variant in ("A", "B", "C")}
     near_ready_expired = {variant: 0 for variant in ("A", "B", "C")}
     signal_counts = {variant: 0 for variant in ("A", "B", "C")}
+    ablation_trades: list[SimulatedTrade] = []
 
     for symbol, frames in candles_by_symbol.items():
         flow_by_bar = flows_by_symbol[symbol]
@@ -313,6 +362,7 @@ def run_replay(
                 continue
             next_allowed = {variant: 0 for variant in ("A", "B", "C")}
             pending_near = {variant: None for variant in ("A", "B", "C")}
+            ablation_next_allowed: dict[str, int] = {}
             for index in range(80, len(candles) - 1):
                 current = candles[index]
                 signal_close = int(current["close_time"])
@@ -352,6 +402,9 @@ def run_replay(
                     else "high_volatility" if scanner == "high_volatility"
                     else "discovery"
                 )
+                evidence_snapshot = _strategy_evidence(
+                    context, flow or None, quote_volume
+                )
                 signals = build_abcs_signals(
                     symbol, timeframe, context[timeframe],
                     min_quality_score=min_quality_score,
@@ -360,6 +413,7 @@ def run_replay(
                     order_flow=flow or None,
                     quote_volume_usdt=quote_volume,
                     scanner_role=scanner_role,
+                    precomputed_evidence=evidence_snapshot,
                 )
                 for variant, signal in signals.items():
                     signal_counts[variant] += 1
@@ -407,6 +461,62 @@ def run_replay(
                     trade = scenario_trades["base"]
                     trades.append(trade)
                     next_allowed[variant] = index + max(1, trade.bars_held)
+
+                # True isolated ablation: every variant gets its own signal and
+                # cooldown stream, while reusing the exact evidence snapshot.
+                evidence_items = evidence_snapshot[0]
+                families = sorted({item.family for item in evidence_items})
+                strategies = sorted({item.strategy for item in evidence_items})
+                ablation_specs: list[tuple[str, dict[str, set[str]]]] = []
+                ablation_specs.extend(
+                    (f"family:{family}", {"enabled_families": {family}})
+                    for family in families
+                )
+                ablation_specs.extend(
+                    (f"strategy:{strategy}", {"enabled_strategies": {strategy}})
+                    for strategy in strategies
+                )
+                from itertools import combinations
+                ablation_specs.extend(
+                    (
+                        f"family_combo:{left}+{right}",
+                        {"enabled_families": {left, right}},
+                    )
+                    for left, right in combinations(families, 2)
+                )
+                for label, filters in ablation_specs:
+                    if index < ablation_next_allowed.get(label, 0):
+                        continue
+                    isolated = build_abcs_signals(
+                        symbol, timeframe, context[timeframe],
+                        min_quality_score=min_quality_score,
+                        live_price=float(current["close"]),
+                        context_candles=context,
+                        order_flow=flow or None,
+                        quote_volume_usdt=quote_volume,
+                        scanner_role=scanner_role,
+                        precomputed_evidence=evidence_snapshot,
+                        **filters,
+                    )["C"]
+                    if not isolated.ready or not isolated.plan:
+                        continue
+                    isolated_trade = simulate_trade_path(
+                        candles[index + 1:],
+                        variant=label,
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        signal_candle_open_ms=int(current["timestamp"]),
+                        direction=isolated.direction,
+                        plan=isolated.plan,
+                        regime=isolated.regime,
+                        scanner=scanner,
+                        strategy_ids=isolated.strategy_ids,
+                        fee_bps_per_side=fee_bps_per_side,
+                        slippage_bps_per_side=slippage_bps_per_side,
+                        max_bars=max_bars,
+                    )
+                    ablation_trades.append(isolated_trade)
+                    ablation_next_allowed[label] = index + max(1, isolated_trade.bars_held)
 
     timestamps = sorted({trade.signal_timestamp_ms for trade in trades})
     train_end = timestamps[int(len(timestamps) * 0.6)] if timestamps else None
@@ -472,15 +582,9 @@ def run_replay(
             flows_by_symbol,
         ),
         "strategy_evidence_cooccurrence": by_strategy,
-        "strategy_ablation": {
-            "status": "not_run",
-            "reason": (
-                "Per-strategy and family filters are available in the evaluator, "
-                "but isolated historical ablation has not yet been executed. "
-                "The by-strategy evidence table is co-occurrence attribution, "
-                "not causal or isolated strategy performance."
-            ),
-        },
+        "strategy_ablation": _ablation_report(
+            ablation_trades, risk_per_trade_pct
+        ),
         "trade_count": len(trades),
         "trades": [trade.__dict__ for trade in trades],
     }
