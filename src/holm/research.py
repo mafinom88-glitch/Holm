@@ -4,7 +4,6 @@ from dataclasses import asdict, dataclass
 from math import isfinite, sqrt
 from typing import Any
 
-
 TIMEFRAME_MS = {
     "15m": 900_000,
     "1h": 3_600_000,
