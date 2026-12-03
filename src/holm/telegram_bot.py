@@ -847,7 +847,6 @@ async def _send_changed_opportunities(
 
 
 
-_WAITING_SETUP_TTL_MS = 6 * 60 * 60 * 1000
 _WAITING_SETUP_LIMIT = 30
 _WAITING_SETUP_MIN_READINESS = 40
 
@@ -861,7 +860,6 @@ def _refresh_waiting_setups(
         str(key): dict(value)
         for key, value in existing.items()
         if isinstance(value, dict)
-        and now_ms - int(value.get("created_at_ms", now_ms)) <= _WAITING_SETUP_TTL_MS
     }
     for result in results:
         frames = getattr(result, "timeframe_analyses", {}) or {}
