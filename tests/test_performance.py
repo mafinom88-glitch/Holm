@@ -184,3 +184,32 @@ def test_application_state_replaces_old_value_atomically(tmp_path):
     set_state("crypto_scan_cursor", 24, db_path=db)
 
     assert get_state("crypto_scan_cursor", 0, db_path=db) == 24
+
+
+
+def test_historical_win_rate_is_hidden_until_thirty_decisive_results(tmp_path):
+    from holm.performance import historical_win_rate
+
+    db = str(tmp_path / "holm.sqlite3")
+    plan = {
+        "entry_low": 100, "entry_high": 100,
+        "stop_loss": 98, "take_profit": 104,
+    }
+    for index in range(29):
+        record_report(
+            chat_id=7, symbol="BTCUSDT", market="futures", timeframe="15m",
+            direction="BUY", plan=plan, sent_at_ms=index, db_path=db,
+        )
+        finish_report(
+            index + 1, "WIN" if index < 20 else "LOSS", "test", index + 1,
+            db_path=db,
+        )
+
+    insufficient = historical_win_rate("15m", min_sample=30, db_path=db)
+    assert insufficient["sample_size"] == 29
+    assert insufficient["win_rate_pct"] is None
+
+    sufficient = historical_win_rate("15m", min_sample=29, db_path=db)
+    assert sufficient == {
+        "wins": 20, "losses": 9, "sample_size": 29, "win_rate_pct": 69.0,
+    }
