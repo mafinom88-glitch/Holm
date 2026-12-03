@@ -4,7 +4,6 @@ import argparse
 import json
 import math
 import os
-import statistics
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -83,11 +82,14 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
     for workers in worker_counts:
         before_cpu = time.process_time()
         before_wall = time.perf_counter()
+        before_resources = _resource_snapshot()
         with ProcessPoolExecutor(max_workers=workers) as executor:
             latencies = list(executor.map(_evaluate_task, tasks, chunksize=1))
         wall_seconds = time.perf_counter() - before_wall
         parent_cpu = time.process_time() - before_cpu
         resources = _resource_snapshot()
+        child_cpu_before = before_resources["children_cpu_seconds"] or 0.0
+        child_cpu_after = resources["children_cpu_seconds"] or 0.0
         results.append({
             "workers": workers,
             "symbols": symbols,
@@ -100,7 +102,9 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
                 "p99": _percentile(latencies, 0.99),
                 "max": round(max(latencies), 3) if latencies else None,
             },
-            "resources_after_run": resources,
+            "children_cpu_seconds_delta": round(
+                max(0.0, child_cpu_after - child_cpu_before), 3
+            ),
         })
     return {
         "benchmark": "pure hybrid evaluation; synthetic closed-candle snapshots; no network I/O",
@@ -113,6 +117,7 @@ def run_benchmark(symbols: int = 120) -> dict[str, Any]:
             "This measures ProcessPoolExecutor CPU scaling on the current runner only; "
             "it is not a VPS measurement and does not change Holm's production executor."
         ),
+        "peak_resources_across_benchmark": _resource_snapshot(),
         "results": results,
     }
 
