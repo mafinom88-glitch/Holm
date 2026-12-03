@@ -250,7 +250,11 @@ async def scan_market_universe_batch(
     batch_size: int = 12,
 ) -> tuple[list[Analysis], int, list[tuple[str, str]]]:
     """Scan a rotating slice of the complete active Binance crypto universe."""
-    universe = await client.tradable_universe()
+    universe = await client.tradable_universe(
+        min_quote_volume_usdt=settings.min_futures_quote_volume_usdt,
+        min_listing_age_days=settings.min_listing_age_days,
+        max_symbols=settings.max_futures_symbols,
+    )
     if not universe:
         return [], 0, []
     priority = [("futures", symbol) for symbol in MAJOR_CRYPTO_PRIORITY]

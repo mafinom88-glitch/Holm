@@ -24,21 +24,32 @@ def test_scanner_uses_binance_supported_kline_intervals():
 async def test_tradable_universe_discovers_only_active_usdm_perpetuals(monkeypatch):
     client = BinancePublicClient()
     calls = []
+    import time
+    onboard = int(time.time() * 1000) - 120 * 86_400_000
+    symbols = [
+        {"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"BTC","quoteAsset":"USDT","onboardDate":onboard},
+        {"symbol":"ETHUSDC","status":"TRADING","contractType":"PERPETUAL","baseAsset":"ETH","quoteAsset":"USDC","onboardDate":onboard},
+        {"symbol":"BTCUSDT_260626","status":"TRADING","contractType":"CURRENT_QUARTER","baseAsset":"BTC","quoteAsset":"USDT","onboardDate":onboard},
+        {"symbol":"EURUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"EUR","quoteAsset":"USDT","onboardDate":onboard},
+        {"symbol":"NVDAUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"NVDA","quoteAsset":"USDT","onboardDate":onboard},
+    ]
     async def fake_get(base, path, params):
         calls.append((base, path))
-        return {"symbols": [
-            {"symbol":"BTCUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"BTC","quoteAsset":"USDT"},
-            {"symbol":"ETHUSDC","status":"TRADING","contractType":"PERPETUAL","baseAsset":"ETH","quoteAsset":"USDC"},
-            {"symbol":"BTCUSDT_260626","status":"TRADING","contractType":"CURRENT_QUARTER","baseAsset":"BTC","quoteAsset":"USDT"},
-            {"symbol":"EURUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"EUR","quoteAsset":"USDT"},
-            {"symbol":"NVDAUSDT","status":"TRADING","contractType":"PERPETUAL","baseAsset":"NVDA","quoteAsset":"USDT"},
-        ]}
+        if path == "/fapi/v1/exchangeInfo":
+            return {"symbols": symbols}
+        return [
+            {"symbol":"BTCUSDT","quoteVolume":"90000000"},
+            {"symbol":"ETHUSDC","quoteVolume":"80000000"},
+        ]
     monkeypatch.setattr(client, "_get", fake_get)
     universe = await client.tradable_universe()
     assert universe == [("futures","BTCUSDT"),("futures","ETHUSDC")]
-    assert calls == [(client._futures,"/fapi/v1/exchangeInfo")]
+    assert set(calls) == {
+        (client._futures,"/fapi/v1/exchangeInfo"),
+        (client._futures,"/fapi/v1/ticker/24hr"),
+    }
     assert await client.tradable_universe() == universe
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_binance_listing_parser_extracts_official_article_links():
@@ -123,3 +134,40 @@ def test_normalize_klines_sorts_deduplicates_and_skips_invalid_rows():
 
     assert [item["timestamp"] for item in result] == [1000, 2000]
     assert result[-1]["open"] == 2.5
+
+
+@pytest.mark.asyncio
+async def test_universe_excludes_low_volume_and_recently_listed_markets(monkeypatch):
+    import time
+
+    client = BinancePublicClient()
+    now = int(time.time() * 1000)
+    symbols = [
+        {
+            "symbol": "BTCUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "BTC", "quoteAsset": "USDT",
+            "onboardDate": now - 365 * 86_400_000,
+        },
+        {
+            "symbol": "SMALLUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "SMALL", "quoteAsset": "USDT",
+            "onboardDate": now - 365 * 86_400_000,
+        },
+        {
+            "symbol": "NEWUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": "NEW", "quoteAsset": "USDT",
+            "onboardDate": now - 10 * 86_400_000,
+        },
+    ]
+
+    async def fake_get(base, path, params):
+        if path == "/fapi/v1/exchangeInfo":
+            return {"symbols": symbols}
+        return [
+            {"symbol": "BTCUSDT", "quoteVolume": "100000000"},
+            {"symbol": "SMALLUSDT", "quoteVolume": "1000000"},
+            {"symbol": "NEWUSDT", "quoteVolume": "200000000"},
+        ]
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    assert await client.tradable_universe() == [("futures", "BTCUSDT")]

@@ -92,7 +92,7 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
     import holm.scanner as scanner
 
     class Client:
-        async def tradable_universe(self):
+        async def tradable_universe(self, **kwargs):
             return [
                 ('futures', 'AAAUSDT'),
                 ('futures', 'BBBUSDT'),
@@ -159,7 +159,7 @@ async def test_major_crypto_assets_are_prioritized_before_long_tail(monkeypatch)
     import holm.scanner as scanner
 
     class Client:
-        async def tradable_universe(self):
+        async def tradable_universe(self, **kwargs):
             # Deliberately alphabetic/unranked provider order.
             return [
                 ("futures", "AAAUSDT"),

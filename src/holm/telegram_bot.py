@@ -19,6 +19,7 @@ from holm.performance import (
     evaluate_setup,
     finish_report,
     get_state,
+    historical_win_rate,
     record_report,
     set_state,
 )
@@ -150,10 +151,71 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
     return score
 
 
-def _historical_rate_text() -> str:
+ 
+def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
+    """Return entry/SL/TP only when the setup is actionable at the live price."""
+    if _entry_readiness_score(item, timeframe) != 100:
+        return None
+    plan = getattr(item, "plan", None)
+    live_price = getattr(item, "live_price", None)
+    if not plan or live_price is None:
+        return None
+    try:
+        entry = float(live_price)
+        stop = float(plan["stop_loss"])
+        target = float(plan["take_profit"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(map(lambda value: value > 0 and value < float("inf"), (entry, stop, target))):
+        return None
+    if item.direction == "BUY":
+        valid_geometry = stop < entry < target
+    elif item.direction == "SELL":
+        valid_geometry = target < entry < stop
+    else:
+        return None
+    if not valid_geometry:
+        return None
+    risk = abs(entry - stop)
+    reward = abs(target - entry)
+    risk_reward = reward / risk if risk > 0 else 0.0
+    if risk_reward < 1.5:
+        return None
+    return {
+        **plan,
+        "entry": entry,
+        "entry_low": entry,
+        "entry_high": entry,
+        "stop_loss": stop,
+        "take_profit": target,
+        "risk_reward": round(risk_reward, 2),
+    }
+
+
+def _historical_rate_text(timeframe: str | None = None) -> str:
+    if timeframe is None:
+        return (
+            "نسبة النجاح التاريخية: غير متاحة دون تحديد فريم؛ لا نخمّن النسبة. "
+            "قوة التحليل ليست احتمال ربح."
+        )
+    try:
+        stats = historical_win_rate(timeframe, min_sample=30)
+    except Exception:
+        log.exception("Could not calculate historical win rate for %s", timeframe)
+        stats = {"wins": 0, "losses": 0, "sample_size": 0, "win_rate_pct": None}
+    sample = int(stats["sample_size"] or 0)
+    rate = stats["win_rate_pct"]
+    if rate is None:
+        return (
+            f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: غير متاحة "
+            f"(النتائج المحسومة {sample}/30 على الأقل). "
+            "قوة التحليل ليست احتمال ربح."
+        )
     return (
-        "نسبة النجاح التاريخية: غير متاحة (لا توجد عينة كافية من نتائج "
-        "إشارات مغلقة وموثقة). قوة التحليل ليست احتمال ربح."
+        f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: {rate:.1f}% "
+        f"({stats['wins']} نجاح من {sample} نتيجة محسومة؛ الخسائر {stats['losses']}). "
+        "هذه إحصائية تاريخية وليست احتمالاً مضموناً للصفقة الحالية. "
+        "قوة التحليل ليست احتمال ربح."
     )
 
 
@@ -293,8 +355,11 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
             item = timeframe_analyses[timeframe]
             label = _TIMEFRAME_AR[timeframe]
             direction = _DIRECTION_AR.get(item.direction, item.direction)
+            confirmed_levels = _confirmed_trade_levels(item, timeframe)
             status = (
-                "فرصة مشروطة مكتملة التحليل"
+                "فرصة مؤكدة وجاهزة للدخول الآن"
+                if confirmed_levels
+                else "فرصة قيد الانتظار — لن تُرسل كتنبيه تداول"
                 if item.status == "ALERT_CANDIDATE" and item.plan
                 else "تعذر تقييم هذا الفريم"
                 if item.quality in {
@@ -314,16 +379,26 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                 report.append("الأدلة:")
                 report.extend(f"• {_translate_line(note)}" for note in item.evidence[:5])
             if item.plan:
-                plan = item.plan
+                plan = confirmed_levels or item.plan
+                entry_text = (
+                    f"{plan['entry']:g} (السعر اللحظي)"
+                    if confirmed_levels
+                    else f"غير جاهز — منطقة الانتظار {plan['entry_low']:g} – {plan['entry_high']:g}"
+                )
                 report.extend([
                     "قرار الدخول:",
                     f"اكتمال شروط الدخول: {_entry_readiness_score(item, timeframe)}/100",
                     f"حالة الدخول: {_entry_readiness(item, timeframe)}",
-                    f"سعر الدخول: {plan['entry_low']:g} – {plan['entry_high']:g}",
+                    f"سعر الدخول: {entry_text}",
                     f"وقف الخسارة: {plan['stop_loss']:g}",
                     f"الهدف: {plan['take_profit']:g}",
                     f"العائد إلى المخاطرة: {plan['risk_reward']}:1",
-                    f"شروط الدخول: {_translate_line(plan['entry_condition'])}",
+                    (
+                        "شروط الدخول: تأكدت شمعة الإغلاق وإعادة الاختبار؛ "
+                        "السعر الحالي داخل المنطقة."
+                        if confirmed_levels
+                        else f"شروط الدخول غير مكتملة: {_translate_line(plan['entry_condition'])}"
+                    ),
                     f"إبطال السيناريو: {_translate_line(plan['invalidation'])}",
                 ])
             else:
@@ -334,7 +409,7 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                     "وقف الخسارة: غير متاح",
                     "الهدف: غير متاح",
                 ])
-            report.append(_historical_rate_text())
+            report.append(_historical_rate_text(timeframe))
             if item.cautions:
                 report.append("ملاحظات: " + "؛ ".join(
                     _translate_line(note) for note in item.cautions[:2]
@@ -388,13 +463,10 @@ def _copy_keyboard(
         if item is None:
             continue
         label = {"15m": "15د", "1h": "1س", "4h": "4س", "1d": "يومي"}[timeframe]
-        plan = item.plan
-        entry = (
-            f"{plan['entry_low']:g} - {plan['entry_high']:g}"
-            if plan else "غير متاح"
-        )
-        stop = f"{plan['stop_loss']:g}" if plan else "غير متاح"
-        target = f"{plan['take_profit']:g}" if plan else "غير متاح"
+        levels = _confirmed_trade_levels(item, timeframe)
+        entry = f"{levels['entry']:g}" if levels else "لا يوجد دخول مؤكد"
+        stop = f"{levels['stop_loss']:g}" if levels else "غير متاح"
+        target = f"{levels['take_profit']:g}" if levels else "غير متاح"
         rows.append([
             InlineKeyboardButton(
                 f"{label} الأصل", copy_text=CopyTextButton(text=asset_text)
@@ -476,6 +548,7 @@ async def _send_result(
                 (position, timeframe)
                 for position, timeframe in all_heading_positions
                 if timeframe in record_timeframes
+                and _confirmed_trade_levels(frames[timeframe], timeframe) is not None
             ]
         )
         if record_timeframes is not None:
@@ -548,16 +621,19 @@ async def _send_result(
     # Persist only after Telegram confirms delivery of the complete report.
     sent_at_ms = int(time.time() * 1000)
     for timeframe, item in frames.items():
+        confirmed_levels = (
+            _confirmed_trade_levels(item, timeframe)
+            if timeframe in _TIMEFRAME_SECONDS else None
+        )
         if (
-            timeframe in _TIMEFRAME_SECONDS and item.plan
-            and _entry_readiness_score(item, timeframe) == 100
+            confirmed_levels
             and (record_timeframes is None or timeframe in record_timeframes)
         ):
             try:
                 record_report(
                     chat_id=chat_id, symbol=symbol, market=market,
                     timeframe=timeframe, direction=item.direction,
-                    plan=item.plan, sent_at_ms=sent_at_ms,
+                    plan=confirmed_levels, sent_at_ms=sent_at_ms,
                 )
             except Exception:
                 log.exception("Could not persist reported setup %s %s", symbol, timeframe)
@@ -675,7 +751,6 @@ async def _send_changed_opportunities(
         }
     active_by_chat: dict[str, dict[str, str]] = app.bot_data[state_key]
     legacy_active: dict[str, str] = app.bot_data.setdefault(active_key, {})
-    pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
     prepared: list[
         tuple[tuple[int, int], object, dict[int, tuple[set[str], dict[str, str]]]]
     ] = []
@@ -687,9 +762,6 @@ async def _send_changed_opportunities(
         frames = result.timeframe_analyses or {}
         per_chat: dict[int, tuple[set[str], dict[str, str]]] = {}
         changed_priorities: list[tuple[int, int]] = []
-        symbol_has_pending = False
-        pending_symbol = _market_identity(result)[1]
-        preserve_pending = False
         transient_quality = {
             "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
             "DATA_ERROR", "INVALID_DATA", "NO_DATA",
@@ -699,7 +771,6 @@ async def _send_changed_opportunities(
             frame = frames.get(timeframe)
             key = f"{result.symbol}:{timeframe}"
             if frame is None or frame.quality in transient_quality:
-                preserve_pending = preserve_pending or pending_symbol in pending_symbols
                 continue
             if (
                 frame.status != "ALERT_CANDIDATE"
@@ -710,18 +781,18 @@ async def _send_changed_opportunities(
                 legacy_active.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe)
-            state = (
-                "READY" if readiness == 100
-                else "HIGH" if readiness >= 90
-                else "WAITING"
-            )
-            if state != "READY":
-                symbol_has_pending = True
+            confirmed_levels = _confirmed_trade_levels(frame, timeframe)
+            if not confirmed_levels:
+                # Pending FVG/retest setups are deliberately not queued or notified.
+                for chat_state in active_by_chat.values():
+                    chat_state.pop(key, None)
+                legacy_active.pop(key, None)
+                continue
             plan = frame.plan
             fingerprint = "|".join(str(plan.get(field, "")) for field in (
-                "entry_low", "entry_high", "stop_loss", "take_profit", "risk_reward",
+                "entry_low", "entry_high", "stop_loss", "take_profit",
             ))
-            fingerprint = f"{frame.direction}|{fingerprint}|{state}"
+            fingerprint = f"{frame.direction}|{fingerprint}|READY"
             for chat_id in settings.allowed_chat_ids:
                 chat_state = active_by_chat.setdefault(str(chat_id), {})
                 if chat_state.get(key) != fingerprint:
@@ -731,10 +802,6 @@ async def _send_changed_opportunities(
                     timeframes.add(timeframe)
                     fingerprints[key] = fingerprint
                     changed_priorities.append((readiness, frame.score))
-        if symbol_has_pending or preserve_pending:
-            pending_symbols.add(pending_symbol)
-        else:
-            pending_symbols.discard(pending_symbol)
         if per_chat:
             prepared.append((max(changed_priorities, default=(0, 0)), result, per_chat))
 
@@ -767,8 +834,8 @@ async def _send_changed_opportunities(
             set_state(state_key, active_by_chat)
             set_state(active_key, legacy_active)
 
-    app.bot_data["pending_symbols"] = pending_symbols
-    set_state("pending_symbols", sorted(pending_symbols))
+    app.bot_data["pending_symbols"] = set()
+    set_state("pending_symbols", [])
 
 
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -788,29 +855,9 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             app.bot_data["known_market_symbols"] = set(universe)
             set_state("known_market_symbols", [list(item) for item in universe])
         else:
-            added = sorted(set(universe) - known)
-            for market, symbol in added:
-                message = (
-                    f"أصل/زوج تداول جديد اكتُشف على Binance — {market.upper()}\n"
-                    f"الرمز: {symbol}\n"
-                    "سيُدرج تلقائياً ضمن دورة المسح؛ هذا إشعار إدراج وليس توصية شراء."
-                )
-                for chat_id in settings.allowed_chat_ids:
-                    await app.bot.send_message(chat_id=chat_id, text=message)
+            # Universe changes are internal scan metadata, not user-facing trade alerts.
             known.update(universe)
             set_state("known_market_symbols", [list(item) for item in sorted(known)])
-        # Re-evaluate every qualifying waiting symbol on each scan cycle,
-        # even when the rotating universe batch would not normally revisit it.
-        pending_symbols: set[str] = app.bot_data.setdefault("pending_symbols", set())
-        scanned_symbols = {_market_identity(item)[1] for item in results}
-        for pending_symbol in sorted(pending_symbols - scanned_symbols):
-            try:
-                refreshed = await analyze_crypto(
-                    client, pending_symbol, settings.min_signal_score, settings
-                )
-                results.append(refreshed)
-            except Exception:
-                log.exception("Pending setup recheck failed for %s", pending_symbol)
         await _send_changed_opportunities(app, results, "active_alerts")
     except Exception:
         log.exception("Autonomous full-universe crypto scan failed")
@@ -880,30 +927,13 @@ async def scheduled_listing_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def scheduled_news_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Refresh fresh news for trade-context enrichment; never send standalone news pings."""
     app = context.application
     client: FinnhubNewsClient | None = app.bot_data["news_client"]
     if client is None:
         return
     try:
-        items = await client.latest()
-        app.bot_data["news_items"] = items
-        sent_ids: set[str] = app.bot_data["news_sent_ids"]
-        new_items = [item for item in items if item.item_id and item.item_id not in sent_ids]
-        for item in new_items[:8]:
-            text = (
-                f"خبر سوق جديد — {item.category.upper()}\n"
-                f"{item.title}\nالمصدر: {item.source}\n"
-                f"تاريخ النشر: {item.published_at.isoformat()}\n"
-                f"{item.summary[:700]}\n{item.url}"
-            )
-            await _send_once_per_recipient(
-                app, "news_sent_ids_by_chat", "news_sent_ids",
-                item.item_id, text,
-            )
-            sent_ids.add(item.item_id)
-        if len(sent_ids) > 1000:
-            app.bot_data["news_sent_ids"] = set(list(sent_ids)[-500:])
-        set_state("news_sent_ids", sorted(app.bot_data["news_sent_ids"]))
+        app.bot_data["news_items"] = await client.latest()
     except Exception:
         log.exception("Finnhub news refresh failed")
 
@@ -996,10 +1026,7 @@ async def _post_init(app: Application) -> None:
         scheduled_scan, interval=settings.scan_interval_seconds, first=5,
         name="autonomous-full-crypto-market-watch",
     )
-    app.job_queue.run_repeating(
-        scheduled_listing_scan, interval=600, first=20,
-        name="binance-official-upcoming-listing-watch",
-    )
+    # Listing announcements are intentionally not pushed: Holm alerts are trade-only.
     app.job_queue.run_repeating(
         scheduled_performance_review, interval=3600, first=60,
         name="daily-reported-setup-performance-review",

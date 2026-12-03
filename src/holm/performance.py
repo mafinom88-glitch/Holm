@@ -208,3 +208,34 @@ def delete_state(key: str, *, db_path: str = DEFAULT_DB_PATH) -> None:
     """Delete one obsolete state key without touching reports or other state."""
     with _connect(db_path) as connection:
         connection.execute("DELETE FROM app_state WHERE key = ?", (key,))
+
+
+def historical_win_rate(
+    timeframe: str, *, min_sample: int = 30,
+    db_path: str = DEFAULT_DB_PATH,
+) -> dict[str, int | float | None]:
+    """Return a timeframe-level win rate only after enough decisive outcomes exist."""
+    if timeframe not in {"15m", "1h", "4h", "1d"}:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+    with _connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT
+                SUM(CASE WHEN outcome = 'WIN' THEN 1 ELSE 0 END) AS wins,
+                SUM(CASE WHEN outcome = 'LOSS' THEN 1 ELSE 0 END) AS losses
+            FROM reported_setups
+            WHERE market = 'futures' AND timeframe = ?
+              AND outcome IN ('WIN', 'LOSS')
+            """,
+            (timeframe,),
+        ).fetchone()
+    wins = int(row["wins"] or 0)
+    losses = int(row["losses"] or 0)
+    sample_size = wins + losses
+    rate = (wins / sample_size * 100.0) if sample_size >= min_sample else None
+    return {
+        "wins": wins,
+        "losses": losses,
+        "sample_size": sample_size,
+        "win_rate_pct": round(rate, 1) if rate is not None else None,
+    }
