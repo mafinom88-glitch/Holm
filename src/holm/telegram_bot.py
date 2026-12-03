@@ -152,9 +152,16 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
 
 
  
-def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
+def _confirmed_trade_levels(
+    item, timeframe: str, now_ms: int | None = None
+) -> dict | None:
     """Return entry/SL/TP only when the setup is actionable at the live price."""
-    if _entry_readiness_score(item, timeframe) != 100:
+    readiness = (
+        _entry_readiness_score(item, timeframe)
+        if now_ms is None
+        else _entry_readiness_score(item, timeframe, now_ms)
+    )
+    if readiness != 100:
         return None
     plan = getattr(item, "plan", None)
     live_price = getattr(item, "live_price", None)
@@ -672,7 +679,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         "Holm يعمل في وضع القراءة فقط على Binance USD-M Futures. الأوامر: "
-        "/status، /analyze BTCUSDT. كل فريم يُحلّل بشكل مستقل؛ "
+        "/status، /waiting، /analyze BTCUSDT. كل فريم يُحلّل بشكل مستقل؛ "
         "قد تظهر فرص شراء وبيع متعاكسة بين الفريمات. "
         "لا يمكن تنفيذ أوامر تداول أو سحب أو تحويل."
     )
@@ -695,6 +702,7 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "كل فريم مستقل: 15 دقيقة، ساعة، 4 ساعات، يومي\n"
         "مراقبة تلقائية: مسح دوّار لعقود Binance USD-M Futures الدائمة فقط\n"
         f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
+        f"الفرص قيد الانتظار وإعادة الفحص: {len(app.bot_data.get('waiting_setups', {}))}\n"
     )
 
 
@@ -838,6 +846,111 @@ async def _send_changed_opportunities(
     set_state("pending_symbols", [])
 
 
+
+_WAITING_SETUP_LIMIT = 30
+_WAITING_SETUP_MIN_READINESS = 40
+
+
+def _refresh_waiting_setups(
+    results: list, existing: dict[str, dict], min_signal_score: int,
+    now_ms: int,
+) -> dict[str, dict]:
+    """Keep near-complete Futures setups under review until confirmed or invalidated."""
+    waiting = {
+        str(key): dict(value)
+        for key, value in existing.items()
+        if isinstance(value, dict)
+    }
+    for result in results:
+        frames = getattr(result, "timeframe_analyses", {}) or {}
+        symbol = str(result.symbol)
+        for timeframe in ("15m", "1h", "4h", "1d"):
+            key = f"{symbol}:{timeframe}"
+            frame = frames.get(timeframe)
+            if frame is None:
+                continue
+            if frame.quality in {
+                "INSUFFICIENT_DATA", "STALE_DATA", "FUTURE_DATA",
+                "DATA_ERROR", "INVALID_DATA", "NO_DATA",
+            }:
+                if key in waiting:
+                    waiting[key]["last_checked_at_ms"] = now_ms
+                continue
+            if (
+                frame.status != "ALERT_CANDIDATE"
+                or not frame.plan
+                or frame.score < min_signal_score
+            ):
+                waiting.pop(key, None)
+                continue
+            readiness = _entry_readiness_score(frame, timeframe, now_ms)
+            if _confirmed_trade_levels(frame, timeframe, now_ms) is not None:
+                waiting.pop(key, None)
+                continue
+            if readiness < _WAITING_SETUP_MIN_READINESS and key not in waiting:
+                continue
+            previous = waiting.get(key, {})
+            waiting[key] = {
+                "symbol": symbol.split()[0],
+                "timeframe": timeframe,
+                "direction": str(frame.direction),
+                "score": int(frame.score),
+                "readiness": readiness,
+                "missing_condition": _entry_readiness(frame, timeframe, now_ms),
+                "created_at_ms": int(previous.get("created_at_ms", now_ms)),
+                "last_checked_at_ms": now_ms,
+            }
+    ranked = sorted(
+        waiting.items(),
+        key=lambda item: (
+            int(item[1].get("readiness", 0)),
+            int(item[1].get("last_checked_at_ms", 0)),
+        ),
+        reverse=True,
+    )
+    return dict(ranked[:_WAITING_SETUP_LIMIT])
+
+
+async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show near-complete setups that are being rechecked on every scan."""
+    settings: Settings = context.application.bot_data["settings"]
+    if not _authorized(update, settings):
+        return
+    entries = context.application.bot_data.get("waiting_setups", {})
+    if not entries:
+        await update.effective_message.reply_text(
+            "قائمة الانتظار فارغة حالياً. ستُضاف إليها الفرص القريبة من اكتمال الشروط "
+            "ويُعاد فحصها مع كل مسح تلقائي."
+        )
+        return
+    ordered = sorted(
+        entries.values(),
+        key=lambda item: (int(item.get("readiness", 0)), int(item.get("score", 0))),
+        reverse=True,
+    )
+    lines = [
+        f"فرص Binance USD-M Futures قيد الانتظار: {len(ordered)}",
+        "هذه ليست إشارات دخول؛ لن تُرسل كصفقات إلا بعد اكتمال الشروط.",
+    ]
+    for item in ordered:
+        lines.extend([
+            "",
+            f"• {item['symbol']} — {_TIMEFRAME_AR[item['timeframe']]} — "
+            f"{_DIRECTION_AR.get(item['direction'], item['direction'])}",
+            f"اكتمال شروط الدخول: {item['readiness']}/100 | قوة التحليل: {item['score']}/100",
+            f"الشرط المتبقي: {item['missing_condition']}",
+        ])
+    message = "\n".join(lines)
+    while len(message) > 3900:
+        split_at = message.rfind("\n", 0, 3900)
+        if split_at < 1000:
+            split_at = 3900
+        await update.effective_message.reply_text(message[:split_at])
+        message = message[split_at:].lstrip()
+    if message:
+        await update.effective_message.reply_text(message)
+
+
 async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     app = context.application
     settings: Settings = app.bot_data["settings"]
@@ -847,6 +960,29 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             client, settings, app.bot_data["crypto_scan_cursor"],
             settings.crypto_symbols_per_cycle,
         )
+        # Re-analyze queued symbols every cycle, independent of the rotating universe cursor.
+        queued = app.bot_data.setdefault("waiting_setups", {})
+        queued_symbols = sorted({
+            str(item.get("symbol"))
+            for item in queued.values()
+            if isinstance(item, dict) and item.get("symbol")
+        })
+        scanned_symbols = {str(item.symbol).split()[0] for item in results}
+        for symbol in queued_symbols:
+            if symbol in scanned_symbols:
+                continue
+            try:
+                result = await analyze_crypto(
+                    client, symbol, settings.min_signal_score, settings
+                )
+                results.append(result)
+                scanned_symbols.add(symbol)
+            except Exception:
+                log.exception("Waiting setup recheck failed for %s", symbol)
+        app.bot_data["waiting_setups"] = _refresh_waiting_setups(
+            results, queued, settings.min_signal_score, int(time.time() * 1000)
+        )
+        set_state("waiting_setups", app.bot_data["waiting_setups"])
         app.bot_data["crypto_scan_cursor"] = cursor
         set_state("crypto_scan_cursor", cursor)
         app.bot_data["crypto_universe_size"] = len(universe)
@@ -1108,6 +1244,8 @@ def build_application(settings: Settings) -> Application:
     app.bot_data["active_alerts"] = futures_alerts  # legacy compatibility
     app.bot_data["active_alerts_by_chat"] = active_by_chat
     app.bot_data["pending_symbols"] = set(get_state("pending_symbols", []))
+    saved_waiting = get_state("waiting_setups", {})
+    app.bot_data["waiting_setups"] = saved_waiting if isinstance(saved_waiting, dict) else {}
     app.bot_data["crypto_scan_cursor"] = int(get_state("crypto_scan_cursor", 0))
     app.bot_data["crypto_universe_size"] = 0
     app.bot_data["known_market_symbols"] = futures_markets
@@ -1128,5 +1266,6 @@ def build_application(settings: Settings) -> Application:
         delete_state(legacy_key)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
+    app.add_handler(CommandHandler("waiting", waiting))
     app.add_handler(CommandHandler("analyze", analyze))
     return app
