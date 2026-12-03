@@ -1009,18 +1009,30 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                     if isinstance(item, dict) and item.get("symbol")
                 })
                 scanned_symbols = {str(item.symbol).split()[0] for item in results}
-                for symbol in queued_symbols:
+                waiting_semaphore = asyncio.Semaphore(
+                    max(1, int(settings.scan_worker_count))
+                )
+
+                async def recheck_waiting_symbol(symbol: str):
                     if symbol in scanned_symbols:
-                        continue
+                        return None
                     try:
-                        async with asyncio.timeout(settings.analysis_timeout_seconds):
-                            result = await analyze_crypto(
-                                client, symbol, settings.min_signal_score, settings
-                            )
-                        results.append(result)
-                        scanned_symbols.add(symbol)
+                        async with waiting_semaphore:
+                            async with asyncio.timeout(settings.analysis_timeout_seconds):
+                                return await analyze_crypto(
+                                    client, symbol, settings.min_signal_score, settings
+                                )
                     except Exception:
                         log.exception("Waiting setup recheck failed for %s", symbol)
+                        return None
+
+                rechecked = await asyncio.gather(*(
+                    recheck_waiting_symbol(symbol) for symbol in queued_symbols
+                ))
+                for result in rechecked:
+                    if result is not None:
+                        results.append(result)
+                        scanned_symbols.add(str(result.symbol).split()[0])
                 if universe and not results:
                     raise RuntimeError("NoMarketAnalysesCompleted")
                 app.bot_data["waiting_setups"] = _refresh_waiting_setups(
