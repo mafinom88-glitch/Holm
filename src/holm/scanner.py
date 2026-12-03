@@ -39,6 +39,7 @@ def _combine_timeframes(
     candles_by_tf: dict[str, list[dict]], min_score: int,
     live_price: float | None = None,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    quote_volume_usdt: float | None = None,
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
@@ -47,10 +48,14 @@ def _combine_timeframes(
             {timeframe: candles},
             order_flow={timeframe: (order_flow or {}).get(timeframe)}
             if (order_flow or {}).get(timeframe) else None,
+            quote_volume_usdt=quote_volume_usdt,
         )
         for timeframe, candles in candles_by_tf.items()
     }
-    overall_hybrid = evaluate_hybrid(candles_by_tf, order_flow=order_flow)
+    overall_hybrid = evaluate_hybrid(
+        candles_by_tf, order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
+    )
     for timeframe in TIMEFRAME_ORDER:
         result = analyses.get(timeframe)
         candles = candles_by_tf.get(timeframe, [])
@@ -218,7 +223,10 @@ async def analyze_crypto(
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
     order_flow: dict[str, dict[str, float | int | bool]] = {}
     entry_candles = candles_by_tf.get("15m")
-    preliminary = evaluate_hybrid(candles_by_tf)
+    quote_volume = getattr(client, "quote_volume_by_symbol", {}).get(symbol)
+    preliminary = evaluate_hybrid(
+        candles_by_tf, quote_volume_usdt=quote_volume
+    )
     entry_analysis = analyses.get("15m")
     order_flow_candidate = (
         entry_candles is not None
@@ -245,7 +253,8 @@ async def analyze_crypto(
             )
     market = "Futures"
     return _combine_timeframes(
-        symbol, market, analyses, candles_by_tf, min_score, live_price, order_flow
+        symbol, market, analyses, candles_by_tf, min_score, live_price,
+        order_flow, quote_volume,
     )
 
 
