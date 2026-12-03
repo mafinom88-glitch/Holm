@@ -1,0 +1,125 @@
+from holm.research import compare_variants, simulate_trade_path, summarize_trades
+
+
+def _plan():
+    return {
+        "entry_low": 100.0,
+        "entry_high": 101.0,
+        "stop_loss": 98.0,
+        "take_profit": 105.0,
+    }
+
+
+def _bar(timestamp, *, high, low, close=102.0):
+    return {
+        "timestamp": timestamp,
+        "open": 102.0,
+        "high": high,
+        "low": low,
+        "close": close,
+        "volume": 100.0,
+    }
+
+
+def test_replay_does_not_use_signal_candle_or_future_bars():
+    trade = simulate_trade_path(
+        [_bar(0, high=106, low=97), _bar(900_000, high=103, low=102)],
+        variant="A",
+        symbol="BTCUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        direction="BUY",
+        plan=_plan(),
+    )
+    assert trade.outcome == "NO_ENTRY"
+
+
+def test_replay_marks_same_bar_entry_and_both_exits_as_adverse_ambiguity():
+    trade = simulate_trade_path(
+        [_bar(900_000, high=106, low=97)],
+        variant="B",
+        symbol="BTCUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        direction="BUY",
+        plan=_plan(),
+    )
+    assert trade.outcome == "AMBIGUOUS"
+    assert trade.false_positive
+    assert trade.net_r is not None and trade.net_r < 0
+
+
+def test_replay_deducts_both_side_fees_and_slippage():
+    candles = [
+        _bar(900_000, high=103, low=100),
+        _bar(1_800_000, high=106, low=102),
+    ]
+    free = simulate_trade_path(
+        candles, variant="A", symbol="BTCUSDT", timeframe="15m",
+        signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        fee_bps_per_side=0, slippage_bps_per_side=0,
+    )
+    charged = simulate_trade_path(
+        candles, variant="A", symbol="BTCUSDT", timeframe="15m",
+        signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        fee_bps_per_side=5, slippage_bps_per_side=3,
+    )
+    assert free.outcome == charged.outcome == "WIN"
+    assert charged.net_bps < free.net_bps
+    assert charged.net_r < free.net_r
+
+
+def test_no_entry_and_no_data_are_reported_separately():
+    no_entry = simulate_trade_path(
+        [_bar(900_000, high=99, low=95)],
+        variant="C", symbol="ETHUSDT", timeframe="15m",
+        signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+    )
+    no_data = simulate_trade_path(
+        [], variant="C", symbol="ETHUSDT", timeframe="15m",
+        signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+    )
+    assert no_entry.outcome == "NO_ENTRY"
+    assert no_data.outcome == "NO_DATA"
+
+
+def test_summary_reports_net_metrics_and_separates_unfilled_signals():
+    trades = [
+        simulate_trade_path(
+            [_bar(900_000, high=103, low=100), _bar(1_800_000, high=106, low=102)],
+            variant="A", symbol="BTCUSDT", timeframe="15m",
+            signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        ),
+        simulate_trade_path(
+            [_bar(900_000, high=103, low=100), _bar(1_800_000, high=102, low=97)],
+            variant="A", symbol="ETHUSDT", timeframe="15m",
+            signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        ),
+        simulate_trade_path(
+            [_bar(900_000, high=99, low=95)],
+            variant="A", symbol="SOLUSDT", timeframe="15m",
+            signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        ),
+    ]
+    summary = summarize_trades(trades)
+    assert summary["signals"] == 3
+    assert summary["closed"] == 2
+    assert summary["no_entry"] == 1
+    assert summary["win_rate_pct"] is not None
+    assert summary["profit_factor"] is not None
+    assert summary["expectancy_net_r"] is not None
+    assert summary["max_drawdown_r"] >= 0
+    assert summary["false_positive_rate_pct"] is not None
+
+
+def test_variant_comparison_keeps_A_B_C_separate():
+    trades = []
+    for variant in ("A", "B", "C"):
+        trades.append(simulate_trade_path(
+            [_bar(900_000, high=103, low=100), _bar(1_800_000, high=106, low=102)],
+            variant=variant, symbol="BTCUSDT", timeframe="15m",
+            signal_candle_open_ms=0, direction="BUY", plan=_plan(),
+        ))
+    report = compare_variants(trades)
+    assert set(report) == {"A", "B", "C"}
+    assert all(report[name]["closed"] == 1 for name in report)
