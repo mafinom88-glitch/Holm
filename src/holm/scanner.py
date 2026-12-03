@@ -238,7 +238,10 @@ async def analyze_crypto(
             if summary is not None:
                 order_flow["15m"] = summary
         except Exception as exc:
-            log.warning("Aggregate-trade enrichment unavailable for %s: %s", symbol, type(exc).__name__)
+            log.warning(
+                "Aggregate-trade enrichment unavailable for %s: %s",
+                symbol, type(exc).__name__,
+            )
     market = "Futures"
     return _combine_timeframes(
         symbol, market, analyses, candles_by_tf, min_score, live_price, order_flow
