@@ -1271,3 +1271,34 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
 
     assert checked == ["BTCUSDT"]
     assert app.bot_data["waiting_setups"] == queued
+
+
+
+@pytest.mark.asyncio
+async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
+    from holm.engine_runtime import EngineRegistry
+
+    replies = []
+
+    class Message:
+        async def reply_text(self, text):
+            replies.append(text)
+
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=123),
+        effective_message=Message(),
+    )
+    registry = EngineRegistry()
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={
+        "settings": SimpleNamespace(allowed_chat_ids={123}),
+        "engine_registry": registry,
+    }))
+
+    await telegram_bot.engines(update, context)
+
+    report = "\n".join(replies)
+    assert "محركات Holm الستة عشر" in report
+    assert "major_liquidity" in report
+    assert "high_volatility" in report
+    assert "self_healing" in report
+    assert "READ_ONLY" in report
