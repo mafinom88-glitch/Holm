@@ -855,15 +855,7 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
             app.bot_data["known_market_symbols"] = set(universe)
             set_state("known_market_symbols", [list(item) for item in universe])
         else:
-            added = sorted(set(universe) - known)
-            for market, symbol in added:
-                message = (
-                    f"أصل/زوج تداول جديد اكتُشف على Binance — {market.upper()}\n"
-                    f"الرمز: {symbol}\n"
-                    "سيُدرج تلقائياً ضمن دورة المسح؛ هذا إشعار إدراج وليس توصية شراء."
-                )
-                for chat_id in settings.allowed_chat_ids:
-                    await app.bot.send_message(chat_id=chat_id, text=message)
+            # Universe changes are internal scan metadata, not user-facing trade alerts.
             known.update(universe)
             set_state("known_market_symbols", [list(item) for item in sorted(known)])
         await _send_changed_opportunities(app, results, "active_alerts")
