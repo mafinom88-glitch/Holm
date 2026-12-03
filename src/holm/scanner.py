@@ -313,7 +313,10 @@ async def scan_market_universe_batch(
             batch_with_engines.append((item, f"discovery_{(index % 7) + 1:02d}"))
             already_selected.add(item)
 
-    next_cursor = cursor + max(1, len(discovery_batch))
+    next_cursor = (
+        (cursor + max(1, len(discovery_batch))) % len(remainder)
+        if remainder else 0
+    )
 
     async def analyze_one(item: tuple[str, str], engine_name: str):
         market, symbol = item
