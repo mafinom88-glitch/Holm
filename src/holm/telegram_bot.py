@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -10,6 +11,7 @@ from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup,
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
+from holm.engine_runtime import EngineRegistry, SelfHealingEngine, record_analysis_validators
 from holm.config import Settings
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
@@ -955,48 +957,95 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
     app = context.application
     settings: Settings = app.bot_data["settings"]
     client: BinancePublicClient = app.bot_data["market_client"]
-    try:
-        results, cursor, universe = await scan_market_universe_batch(
-            client, settings, app.bot_data["crypto_scan_cursor"],
-            settings.crypto_symbols_per_cycle,
-        )
-        # Re-analyze queued symbols every cycle, independent of the rotating universe cursor.
-        queued = app.bot_data.setdefault("waiting_setups", {})
-        queued_symbols = sorted({
-            str(item.get("symbol"))
-            for item in queued.values()
-            if isinstance(item, dict) and item.get("symbol")
-        })
-        scanned_symbols = {str(item.symbol).split()[0] for item in results}
-        for symbol in queued_symbols:
-            if symbol in scanned_symbols:
-                continue
+    lock: asyncio.Lock = app.bot_data["scan_lock"]
+    if lock.locked():
+        log.warning("Autonomous scan skipped because the previous scan is still active")
+        return
+
+    async with lock:
+        registry: EngineRegistry = app.bot_data["engine_registry"]
+        coordinator_started = registry.start("coordinator")
+        try:
+            results, cursor, universe = await scan_market_universe_batch(
+                client, settings, app.bot_data["crypto_scan_cursor"],
+                settings.crypto_symbols_per_cycle, engine_registry=registry,
+            )
+
+            waiting_started = registry.start("waiting_rechecker")
             try:
-                result = await analyze_crypto(
-                    client, symbol, settings.min_signal_score, settings
+                # Re-analyze queued symbols every cycle, independent of the rotating cursor.
+                queued = app.bot_data.setdefault("waiting_setups", {})
+                queued_symbols = sorted({
+                    str(item.get("symbol"))
+                    for item in queued.values()
+                    if isinstance(item, dict) and item.get("symbol")
+                })
+                scanned_symbols = {str(item.symbol).split()[0] for item in results}
+                for symbol in queued_symbols:
+                    if symbol in scanned_symbols:
+                        continue
+                    try:
+                        async with asyncio.timeout(settings.analysis_timeout_seconds):
+                            result = await analyze_crypto(
+                                client, symbol, settings.min_signal_score, settings
+                            )
+                        results.append(result)
+                        scanned_symbols.add(symbol)
+                    except Exception:
+                        log.exception("Waiting setup recheck failed for %s", symbol)
+                app.bot_data["waiting_setups"] = _refresh_waiting_setups(
+                    results, queued, settings.min_signal_score, int(time.time() * 1000)
                 )
-                results.append(result)
-                scanned_symbols.add(symbol)
-            except Exception:
-                log.exception("Waiting setup recheck failed for %s", symbol)
-        app.bot_data["waiting_setups"] = _refresh_waiting_setups(
-            results, queued, settings.min_signal_score, int(time.time() * 1000)
-        )
-        set_state("waiting_setups", app.bot_data["waiting_setups"])
-        app.bot_data["crypto_scan_cursor"] = cursor
-        set_state("crypto_scan_cursor", cursor)
-        app.bot_data["crypto_universe_size"] = len(universe)
-        known: set[tuple[str, str]] | None = app.bot_data["known_market_symbols"]
-        if known is None:
-            app.bot_data["known_market_symbols"] = set(universe)
-            set_state("known_market_symbols", [list(item) for item in universe])
-        else:
-            # Universe changes are internal scan metadata, not user-facing trade alerts.
-            known.update(universe)
-            set_state("known_market_symbols", [list(item) for item in sorted(known)])
-        await _send_changed_opportunities(app, results, "active_alerts")
-    except Exception:
-        log.exception("Autonomous full-universe crypto scan failed")
+                set_state("waiting_setups", app.bot_data["waiting_setups"])
+                registry.success(
+                    "waiting_rechecker", waiting_started,
+                    items=len(app.bot_data["waiting_setups"]),
+                )
+            except Exception as exc:
+                registry.failure("waiting_rechecker", waiting_started, exc)
+                raise
+
+            record_analysis_validators(registry, results)
+            app.bot_data["crypto_scan_cursor"] = cursor
+            set_state("crypto_scan_cursor", cursor)
+            app.bot_data["crypto_universe_size"] = len(universe)
+            known: set[tuple[str, str]] | None = app.bot_data["known_market_symbols"]
+            if known is None:
+                app.bot_data["known_market_symbols"] = set(universe)
+                set_state("known_market_symbols", [list(item) for item in universe])
+            else:
+                # Universe changes are internal metadata, not user-facing trade alerts.
+                known.update(universe)
+                set_state("known_market_symbols", [list(item) for item in sorted(known)])
+
+            quality_started = registry.start("quality_monitor")
+            try:
+                await _send_changed_opportunities(app, results, "active_alerts")
+                registry.success("quality_monitor", quality_started, items=len(results))
+            except Exception as exc:
+                registry.failure("quality_monitor", quality_started, exc)
+                raise
+
+            registry.success("coordinator", coordinator_started, items=len(results))
+            app.bot_data["last_scan_error"] = None
+        except Exception as exc:
+            registry.failure("coordinator", coordinator_started, exc)
+            app.bot_data["last_scan_error"] = type(exc).__name__
+            log.exception("Autonomous full-universe crypto scan failed")
+
+
+async def scheduled_health_check(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Recover a stale scan safely; never overlap a running scan or patch source code."""
+    app = context.application
+    settings: Settings = app.bot_data["settings"]
+    supervisor: SelfHealingEngine = app.bot_data["self_healing_engine"]
+    result = await supervisor.recover_stale_scan(
+        app.bot_data["scan_lock"],
+        lambda: scheduled_scan(context),
+        stale_after_seconds=max(settings.scan_interval_seconds * 3, 180),
+    )
+    if result in {"failed", "exhausted"}:
+        log.error("Holm self-healing status: %s", result)
 
 
 async def _send_once_per_recipient(
@@ -1167,6 +1216,10 @@ async def _post_init(app: Application) -> None:
         scheduled_performance_review, interval=3600, first=60,
         name="daily-reported-setup-performance-review",
     )
+    app.job_queue.run_repeating(
+        scheduled_health_check, interval=settings.engine_health_interval_seconds,
+        first=settings.engine_health_interval_seconds, name="holm-self-healing-health-check",
+    )
     if app.bot_data["news_client"] is not None:
         app.job_queue.run_repeating(
             scheduled_news_scan, interval=settings.news_scan_interval_seconds, first=15,
@@ -1227,6 +1280,9 @@ def build_application(settings: Settings) -> Application:
     app = Application.builder().token(settings.telegram_token).post_init(_post_init).build()
     app.bot_data["settings"] = settings
     app.bot_data["market_client"] = BinancePublicClient(settings.binance_futures_base_url)
+    app.bot_data["engine_registry"] = EngineRegistry()
+    app.bot_data["self_healing_engine"] = SelfHealingEngine(app.bot_data["engine_registry"])
+    app.bot_data["scan_lock"] = asyncio.Lock()
     app.bot_data["news_client"] = (
         FinnhubNewsClient(settings.news_api_key) if settings.news_api_key else None
     )
