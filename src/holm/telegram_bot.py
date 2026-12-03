@@ -152,9 +152,11 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
 
 
  
-def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
+def _confirmed_trade_levels(
+    item, timeframe: str, now_ms: int | None = None
+) -> dict | None:
     """Return entry/SL/TP only when the setup is actionable at the live price."""
-    if _entry_readiness_score(item, timeframe) != 100:
+    if _entry_readiness_score(item, timeframe, now_ms) != 100:
         return None
     plan = getattr(item, "plan", None)
     live_price = getattr(item, "live_price", None)
@@ -879,7 +881,7 @@ def _refresh_waiting_setups(
                 waiting.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe, now_ms)
-            if _confirmed_trade_levels(frame, timeframe) is not None:
+            if _confirmed_trade_levels(frame, timeframe, now_ms) is not None:
                 waiting.pop(key, None)
                 continue
             if readiness < _WAITING_SETUP_MIN_READINESS and key not in waiting:
