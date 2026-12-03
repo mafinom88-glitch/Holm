@@ -8,6 +8,7 @@ from statistics import mean
 
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
+from holm.hybrid import evaluate_hybrid
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
 
@@ -38,6 +39,11 @@ def _combine_timeframes(
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
+    hybrid_by_timeframe = {
+        timeframe: evaluate_hybrid({timeframe: candles})
+        for timeframe, candles in candles_by_tf.items()
+    }
+    overall_hybrid = evaluate_hybrid(candles_by_tf)
     for timeframe in TIMEFRAME_ORDER:
         result = analyses.get(timeframe)
         candles = candles_by_tf.get(timeframe, [])
@@ -81,6 +87,10 @@ def _combine_timeframes(
             f"{symbol} {timeframe}", result.direction, result.score, result.quality,
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
+            hybrid_result=(
+                hybrid_by_timeframe[timeframe].__dict__
+                if timeframe in hybrid_by_timeframe else None
+            ),
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
@@ -122,6 +132,7 @@ def _combine_timeframes(
         primary.plan,
         per_timeframe,
         live_price=live_price,
+        hybrid_result=overall_hybrid.__dict__,
     )
 
 
