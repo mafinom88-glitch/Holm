@@ -113,3 +113,28 @@ def test_wyckoff_spring_uses_a_sweep_below_the_range_then_reclaim():
     })
     result = evaluate_hybrid({"1h": rows})
     assert any(item.strategy == "wyckoff_spring" for item in result.evidence)
+
+
+
+def test_aggregate_trade_summary_calculates_signed_delta_vwap_and_poc():
+    from holm.hybrid import summarize_aggregate_trades
+
+    summary = summarize_aggregate_trades([
+        {"p": "100", "q": "2", "m": False},
+        {"p": "102", "q": "1", "m": True},
+        {"p": "101", "q": "1", "m": False},
+    ])
+    assert summary is not None
+    assert summary["delta"] == 2.0
+    assert summary["total_volume"] == 4.0
+    assert summary["vwap"] == 100.75
+    assert summary["trade_count"] == 3
+    assert summary["complete"] is True
+
+
+def test_malformed_aggregate_trade_data_is_not_used_as_order_flow():
+    from holm.hybrid import summarize_aggregate_trades
+
+    assert summarize_aggregate_trades([
+        {"p": "nan", "q": "1", "m": False},
+    ]) is None
