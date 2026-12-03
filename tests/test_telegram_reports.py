@@ -1336,8 +1336,6 @@ async def test_waiting_rechecks_are_parallel_but_respect_worker_limit(monkeypatc
     monkeypatch.setattr(telegram_bot, "_send_changed_opportunities", fake_send)
     monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
 
-    from holm.engine_runtime import EngineRegistry
-
     queued = {
         f"{symbol} Futures:15m": {
             "symbol": symbol, "timeframe": "15m", "direction": "BUY",
