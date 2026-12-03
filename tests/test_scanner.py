@@ -286,3 +286,17 @@ def test_every_symbol_analysis_attaches_hybrid_evidence_without_overwriting_base
     assert "fixed_quality_score" in result.hybrid_result
     assert result.timeframe_analyses["1h"].hybrid_result is not None
     assert result.timeframe_analyses["1h"].score == 80
+
+
+
+def test_discovery_symbols_keep_a_stable_single_shard_assignment():
+    from holm.scanner import _discovery_engine_for_symbol
+
+    symbols = [f"ALT{index}USDT" for index in range(100)]
+    first = {symbol: _discovery_engine_for_symbol(symbol) for symbol in symbols}
+    second = {symbol: _discovery_engine_for_symbol(symbol) for symbol in reversed(symbols)}
+    assert first == second
+    assert set(first.values()).issubset({
+        f"discovery_{index:02d}" for index in range(1, 8)
+    })
+    assert len(set(first.values())) > 1
