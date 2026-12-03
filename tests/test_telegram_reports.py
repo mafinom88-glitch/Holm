@@ -141,7 +141,7 @@ def test_each_timeframe_report_shows_entry_decision_prices_and_market_type():
     assert report.count("سعر الدخول: غير جاهز — منطقة الانتظار 100 – 101") == 4
     assert report.count("وقف الخسارة: 99") == 4
     assert report.count("الهدف: 104") == 4
-    assert report.count("نسبة النجاح التاريخية: غير متاحة") == 4
+    assert report.count("نسبة النجاح التاريخية العامة لفريم") == 4
     assert "قوة التحليل ليست احتمال ربح" in report
 
 
