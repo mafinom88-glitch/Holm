@@ -84,3 +84,40 @@ async def test_self_healing_never_starts_a_second_scan_while_scan_lock_is_held()
 
     assert result == "busy"
     assert called is False
+
+
+
+def test_validation_engines_count_evidence_without_changing_read_only_pipeline():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    valid_buy = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 3.0,
+        },
+    )
+    invalid_risk = SimpleNamespace(
+        direction="SELL",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 2.0,
+        },
+    )
+    result = SimpleNamespace(timeframe_analyses={
+        "15m": valid_buy, "1h": invalid_risk,
+    })
+
+    record_analysis_validators(registry, [result])
+
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    assert metrics["trend_validator"]["items_processed"] == 2
+    assert metrics["ict_validator"]["items_processed"] == 2
+    assert metrics["risk_validator"]["items_processed"] == 1
