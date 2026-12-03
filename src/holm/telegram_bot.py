@@ -999,9 +999,6 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 client, settings, app.bot_data["crypto_scan_cursor"],
                 settings.crypto_symbols_per_cycle, engine_registry=registry,
             )
-            if universe and not results:
-                raise RuntimeError("NoMarketAnalysesCompleted")
-
             waiting_started = registry.start("waiting_rechecker")
             try:
                 # Re-analyze queued symbols every cycle, independent of the rotating cursor.
@@ -1024,6 +1021,8 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                         scanned_symbols.add(symbol)
                     except Exception:
                         log.exception("Waiting setup recheck failed for %s", symbol)
+                if universe and not results:
+                    raise RuntimeError("NoMarketAnalysesCompleted")
                 app.bot_data["waiting_setups"] = _refresh_waiting_setups(
                     results, queued, settings.min_signal_score, int(time.time() * 1000)
                 )
