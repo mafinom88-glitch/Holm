@@ -180,3 +180,26 @@ def test_low_liquidity_regime_uses_verified_quote_turnover():
     )
     assert result.regime == "low_liquidity"
     assert result.weights == FAMILY_WEIGHTS["low_liquidity"]
+
+
+
+def test_scanner_role_changes_only_adaptive_profile_not_fixed_baseline():
+    frames = {
+        "15m": _candles(trend=0.1),
+        "1h": _candles(trend=0.2),
+        "4h": _candles(trend=0.3),
+        "1d": _candles(trend=0.4),
+    }
+    discovery = evaluate_hybrid(frames, scanner_role="discovery")
+    major = evaluate_hybrid(frames, scanner_role="major_liquidity")
+    high_vol = evaluate_hybrid(frames, scanner_role="high_volatility")
+
+    assert major.weights["order_flow"] > discovery.weights["order_flow"]
+    assert major.weights["structure"] > discovery.weights["structure"]
+    assert high_vol.weights["momentum"] > discovery.weights["momentum"]
+    assert high_vol.weights["smc"] > discovery.weights["smc"]
+    assert (
+        major.fixed_quality_score
+        == discovery.fixed_quality_score
+        == high_vol.fixed_quality_score
+    )
