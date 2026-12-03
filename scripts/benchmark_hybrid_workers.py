@@ -5,10 +5,10 @@ import json
 import math
 import os
 import time
-
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
+
 from holm.hybrid import evaluate_hybrid
 
 
