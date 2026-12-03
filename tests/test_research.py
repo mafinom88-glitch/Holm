@@ -7,6 +7,7 @@ def _plan():
         "entry_high": 101.0,
         "stop_loss": 98.0,
         "take_profit": 105.0,
+        "risk_reward": 2.0,
     }
 
 
@@ -189,7 +190,7 @@ def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
         lambda direction, candles, timeframe: _plan(),
     )
     candles = [{
-        "timestamp": 0, "open": 100.5, "high": 101.0,
+        "timestamp": 0, "open": 100.0, "high": 101.0,
         "low": 99.5, "close": 100.5, "volume": 100.0,
     }]
     signals = research.build_abcs_signals(
