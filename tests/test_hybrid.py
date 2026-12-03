@@ -170,3 +170,13 @@ def test_every_scanner_can_evaluate_identical_hybrid_library_with_fixed_or_adapt
     assert adaptive.fixed_quality_score == fixed.fixed_quality_score
     assert adaptive.adaptive_quality_score >= 0
     assert {item.timeframe for item in adaptive.evidence} >= {"15m", "1h", "4h", "1d"}
+
+
+
+def test_low_liquidity_regime_uses_verified_quote_turnover():
+    result = evaluate_hybrid(
+        {"4h": _candles(trend=0.2)},
+        quote_volume_usdt=1_000_000,
+    )
+    assert result.regime == "low_liquidity"
+    assert result.weights == FAMILY_WEIGHTS["low_liquidity"]
