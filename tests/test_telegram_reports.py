@@ -1234,7 +1234,7 @@ async def test_waiting_command_shows_pending_setups_only_to_authorized_chat():
 async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(monkeypatch):
     checked = []
 
-    async def fake_batch(client, settings, cursor, batch_size):
+    async def fake_batch(client, settings, cursor, batch_size, engine_registry=None):
         return [], cursor, [("futures", "BTCUSDT")]
 
     async def fake_analyze(client, symbol, min_score, settings):
@@ -1256,15 +1256,21 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
             "created_at_ms": 1, "last_checked_at_ms": 1,
         },
     }
+    from holm.engine_runtime import EngineRegistry
+    import asyncio
+
     app = SimpleNamespace(bot_data={
         "settings": SimpleNamespace(
-            min_signal_score=75, crypto_symbols_per_cycle=12,
+            min_signal_score=75, crypto_symbols_per_cycle=15,
+            analysis_timeout_seconds=12,
         ),
         "market_client": object(),
         "crypto_scan_cursor": 0,
         "crypto_universe_size": 0,
         "known_market_symbols": set(),
         "waiting_setups": queued,
+        "scan_lock": asyncio.Lock(),
+        "engine_registry": EngineRegistry(),
     })
 
     await telegram_bot.scheduled_scan(SimpleNamespace(application=app))
