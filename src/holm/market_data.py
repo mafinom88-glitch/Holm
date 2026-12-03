@@ -123,7 +123,7 @@ class BinancePublicClient:
 
     @property
     def volatility_priority(self) -> list[str]:
-        """Eligible markets ranked by absolute 24h price change, most volatile first."""
+        """Eligible markets ranked by 24h high-low range as a percentage of last price."""
         return list(self._volatility_priority)
 
     async def futures_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
@@ -166,9 +166,17 @@ class BinancePublicClient:
                 quote_volume = float(ticker["quoteVolume"])
                 if math.isfinite(quote_volume) and quote_volume >= 0:
                     volumes[symbol] = quote_volume
-                change_pct = float(ticker.get("priceChangePercent", 0.0))
-                if math.isfinite(change_pct):
-                    volatility[symbol] = abs(change_pct)
+                last_price = float(ticker.get("lastPrice", 0.0))
+                high_price = float(ticker.get("highPrice", 0.0))
+                low_price = float(ticker.get("lowPrice", 0.0))
+                if (
+                    math.isfinite(last_price) and math.isfinite(high_price)
+                    and math.isfinite(low_price) and last_price > 0
+                    and high_price >= low_price > 0
+                ):
+                    volatility[symbol] = (
+                        (high_price - low_price) / last_price
+                    ) * 100
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
 

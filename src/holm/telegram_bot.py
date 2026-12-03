@@ -705,6 +705,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "مراقبة تلقائية: مسح دوّار لعقود Binance USD-M Futures الدائمة فقط\n"
         f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
         f"الفرص قيد الانتظار وإعادة الفحص: {len(app.bot_data.get('waiting_setups', {}))}\n"
+        f"دفعة المسح: {settings.crypto_symbols_per_cycle} عملة | "
+        f"حد الأسواق: {settings.max_futures_symbols}\n"
         f"محركات المسح المتزامنة: {settings.scan_worker_count} | "
         f"ميزانية تحليل العملة: {settings.analysis_timeout_seconds} ثانية\n"
         f"آخر خطأ في المسح: {app.bot_data.get('last_scan_error') or 'لا يوجد'}\n"
@@ -722,8 +724,11 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     }
     lines = ["حالة محركات Holm الستة عشر:", "READ_ONLY — مراقبة وتحليل فقط"]
     for item in registry.snapshot():
+        average = item["average_duration_seconds"]
+        average_text = f"{average:.2f}s" if average is not None else "—"
         lines.append(
             f"{item['name']}: {status_ar.get(item['status'], item['status'])} | "
+            f"نشط {item['active']} | متوسط {average_text} | "
             f"عمليات {item['runs']} | نجاح {item['successes']} | "
             f"أخطاء {item['failures']} | عناصر {item['items_processed']}"
         )

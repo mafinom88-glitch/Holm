@@ -1307,6 +1307,8 @@ async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
     assert "high_volatility" in report
     assert "self_healing" in report
     assert "READ_ONLY" in report
+    assert "متوسط" in report
+    assert "نشط" in report
 
 
 

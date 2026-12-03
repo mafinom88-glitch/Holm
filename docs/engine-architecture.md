@@ -7,8 +7,8 @@ Holm remains a Binance USD-M Futures public-market-data analyst. The engine arch
 There are 16 logical engines coordinated in one application process:
 
 1. **Coordinator** — owns scan-cycle synchronization, state persistence, validation pipeline and the single alert-dispatch path.
-2. **Major-liquidity scanner** — reserves up to two scan slots for eligible established major assets. Binance exchange metadata, listing-age and turnover filters remain authoritative.
-3. **High-volatility scanner** — reserves up to two slots for eligible markets ranked by absolute 24-hour percentage change. It never bypasses the liquidity or listing-age filters.
+2. **Major-liquidity scanner** — reserves up to four scan slots for eligible established major assets. Binance exchange metadata, listing-age and turnover filters remain authoritative.
+3. **High-volatility scanner** — reserves up to two slots for eligible markets ranked by the 24-hour high-low price range as a percentage of last price. It never bypasses the liquidity or listing-age filters.
 4–10. **Seven discovery engines** — rotate through the remaining eligible USD-M perpetual markets without duplicating the specialist slots.
 11. **Trend validator** — records directional evidence across the independently analyzed 15m, 1h, 4h and 1d frames. Opposing frames remain independently reportable.
 12. **ICT validator** — records whether a candidate plan contains a valid selected FVG range.

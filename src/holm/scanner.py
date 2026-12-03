@@ -263,21 +263,18 @@ async def scan_market_universe_batch(
         ("futures", symbol) for symbol in MAJOR_CRYPTO_PRIORITY
         if ("futures", symbol) in available
     ]
+    count = min(max(batch_size, 1), len(universe))
+    major_slots = min(4, len(preferred), count)
+    selected_major = preferred[:major_slots]
+    selected_major_set = set(selected_major)
     volatility = [
         ("futures", symbol)
         for symbol in getattr(client, "volatility_priority", [])
         if ("futures", symbol) in available
-        and ("futures", symbol) not in set(preferred)
+        and ("futures", symbol) not in selected_major_set
     ]
-    count = min(max(batch_size, 1), len(universe))
-    major_slots = min(2, len(preferred), count)
     volatility_slots = min(2, len(volatility), count - major_slots)
     discovery_slots = count - major_slots - volatility_slots
-    selected_major = [
-        preferred[(cursor // max(discovery_slots, 1) * max(major_slots, 1) + offset)
-                  % len(preferred)]
-        for offset in range(major_slots)
-    ] if preferred and major_slots else []
     selected_volatility = [
         volatility[(cursor // max(discovery_slots, 1) * max(volatility_slots, 1) + offset)
                    % len(volatility)]
@@ -314,7 +311,7 @@ async def scan_market_universe_batch(
             already_selected.add(item)
 
     next_cursor = (
-        (cursor + max(1, len(discovery_batch))) % len(remainder)
+        (cursor + len(discovery_batch)) % len(remainder)
         if remainder else 0
     )
 
