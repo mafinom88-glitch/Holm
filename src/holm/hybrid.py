@@ -437,7 +437,10 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
 
         # True order-flow delta cannot be inferred from OHLCV.
         flow = (order_flow or {}).get(timeframe)
-        if flow and all(key in flow for key in ("delta", "total_volume")):
+        if (
+            flow and flow.get("complete") is True
+            and all(key in flow for key in ("delta", "total_volume"))
+        ):
             try:
                 delta = float(flow["delta"])
                 total = float(flow["total_volume"])
@@ -452,6 +455,31 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
                     "Signed Binance aggregate-trade volume delta",
                     source="aggregate_trades",
                 ))
+            try:
+                trade_vwap = float(flow.get("vwap", 0.0))
+                trade_poc = float(flow.get("poc", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                trade_vwap = trade_poc = 0.0
+            if isfinite(trade_vwap) and trade_vwap > 0:
+                deviation = (last - trade_vwap) / trade_vwap
+                if abs(deviation) >= 0.0015:
+                    side = "BUY" if deviation > 0 else "SELL"
+                    evidence.append(_evidence(
+                        "trade_vwap", "auction", timeframe, side,
+                        min(0.7, abs(deviation) * 60), 0.72,
+                        "Price relative to VWAP calculated from actual aggregate trades",
+                        source="aggregate_trades",
+                    ))
+            if isfinite(trade_poc) and trade_poc > 0:
+                deviation = (last - trade_poc) / trade_poc
+                if abs(deviation) >= 0.002:
+                    side = "BUY" if deviation > 0 else "SELL"
+                    evidence.append(_evidence(
+                        "trade_volume_poc", "auction", timeframe, side,
+                        min(0.6, abs(deviation) * 40), 0.65,
+                        "Price relative to point of control from actual aggregate-trade volume",
+                        source="aggregate_trades",
+                    ))
         else:
             unavailable.append(f"{timeframe}:true_order_flow_not_fetched")
 
@@ -482,6 +510,55 @@ def _direction_from_timeframe(candles: list[dict[str, Any]]) -> str:
     if fast < slow and closes[-1] < fast:
         return "SELL"
     return "NEUTRAL"
+
+
+def summarize_aggregate_trades(rows: list[dict[str, Any]]) -> dict[str, float | int | bool] | None:
+    """Build true trade-delta, trade-VWAP and trade-volume POC from complete aggTrades."""
+    if not rows:
+        return None
+    parsed: list[tuple[float, float, bool]] = []
+    try:
+        for row in rows:
+            price = float(row["p"])
+            quantity = float(row["q"])
+            buyer_is_maker = row["m"]
+            if (
+                not isinstance(buyer_is_maker, bool)
+                or not isfinite(price) or not isfinite(quantity)
+                or price <= 0 or quantity <= 0
+            ):
+                return None
+            parsed.append((price, quantity, buyer_is_maker))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    total_volume = sum(quantity for _, quantity, _ in parsed)
+    if total_volume <= 0:
+        return None
+    delta = sum(
+        -quantity if buyer_is_maker else quantity
+        for _, quantity, buyer_is_maker in parsed
+    )
+    trade_vwap = sum(price * quantity for price, quantity, _ in parsed) / total_volume
+    low = min(price for price, _, _ in parsed)
+    high = max(price for price, _, _ in parsed)
+    bins: dict[int, float] = {}
+    bucket_count = min(30, max(1, int(len(parsed) ** 0.5 * 2)))
+    width = (high - low) / bucket_count if high > low else 0.0
+    if width > 0:
+        for price, quantity, _ in parsed:
+            bucket = min(bucket_count - 1, max(0, int((price - low) / width)))
+            bins[bucket] = bins.get(bucket, 0.0) + quantity
+        point_of_control = low + (max(bins, key=bins.get) + 0.5) * width
+    else:
+        point_of_control = low
+    return {
+        "delta": delta,
+        "total_volume": total_volume,
+        "vwap": trade_vwap,
+        "poc": point_of_control,
+        "trade_count": len(parsed),
+        "complete": True,
+    }
 
 
 def _score(evidence: list[StrategyEvidence], weights: dict[str, float]
