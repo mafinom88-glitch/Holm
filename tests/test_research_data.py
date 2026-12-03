@@ -115,4 +115,4 @@ def test_collector_verifies_checksum_and_writes_research_manifest(tmp_path):
     assert {item["rows"] for item in manifest["files"]} == {1}
     assert (tmp_path / "manifest.json").exists()
     assert (tmp_path / "BTCUSDT_15m.csv.gz").exists()
-    assert (tmp_path / "BTCUSDT_aggTrades.csv.gz").exists()
+    assert (tmp_path / "BTCUSDT_aggTrades_15m.csv.gz").exists()
