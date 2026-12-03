@@ -102,7 +102,7 @@ def test_summary_reports_net_metrics_and_separates_unfilled_signals():
             signal_candle_open_ms=0, direction="BUY", plan=_plan(),
         ),
     ]
-    summary = summarize_trades(trades)
+    summary = summarize_trades(trades, risk_per_trade_pct=1.0)
     assert summary["signals"] == 3
     assert summary["closed"] == 2
     assert summary["no_entry"] == 1
@@ -110,6 +110,7 @@ def test_summary_reports_net_metrics_and_separates_unfilled_signals():
     assert summary["profit_factor"] is not None
     assert summary["expectancy_net_r"] is not None
     assert summary["max_drawdown_r"] >= 0
+    assert summary["max_drawdown_pct"] is not None
     assert summary["false_positive_rate_pct"] is not None
 
 
