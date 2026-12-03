@@ -1119,3 +1119,25 @@ def test_historical_win_rate_text_uses_only_verified_resolved_results(monkeypatc
     assert "70.0%" in text
     assert "21 نجاح" in text
     assert "ليست احتمالاً" in text
+
+
+@pytest.mark.asyncio
+async def test_scheduled_news_refreshes_trade_context_without_standalone_messages():
+    from types import SimpleNamespace
+
+    items = [SimpleNamespace(title="fresh market headline")]
+
+    class NewsClient:
+        async def latest(self):
+            return items
+
+    class Bot:
+        async def send_message(self, **kwargs):
+            raise AssertionError("news must not be sent as a standalone message")
+
+    app = SimpleNamespace(
+        bot=Bot(),
+        bot_data={"news_client": NewsClient(), "news_items": []},
+    )
+    await telegram_bot.scheduled_news_scan(SimpleNamespace(application=app))
+    assert app.bot_data["news_items"] == items
