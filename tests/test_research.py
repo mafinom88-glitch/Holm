@@ -161,6 +161,11 @@ def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(mon
     )
     for signal in signals.values():
         assert signal.near_ready_score == 90
+        assert len(signal.missing_conditions) == 2
+        assert set(signal.missing_conditions) == {
+            "directional_candle_not_confirmed",
+            "live_price_outside_entry_zone",
+        }
         assert signal.near_ready
         assert not signal.ready
         assert signal.readiness_score < 100
@@ -200,4 +205,5 @@ def test_ready_and_near_ready_are_separate_from_quality_score(monkeypatch):
     assert signals["A"].quality_score == 91
     assert signals["C"].quality_score == 93
     assert signals["A"].ready and signals["C"].ready
+    assert signals["A"].missing_conditions == ()
     assert not signals["A"].near_ready and not signals["C"].near_ready
