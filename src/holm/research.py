@@ -281,7 +281,9 @@ def _wilson_interval(wins: int, sample_size: int, z: float = 1.96) -> tuple[floa
     )
 
 
-def summarize_trades(trades: list[SimulatedTrade]) -> dict[str, Any]:
+def summarize_trades(
+    trades: list[SimulatedTrade], *, risk_per_trade_pct: float | None = None
+) -> dict[str, Any]:
     """Return net-of-cost metrics; no-entry and missing-data cases stay separate."""
     decisive = [
         trade for trade in trades
@@ -291,11 +293,25 @@ def summarize_trades(trades: list[SimulatedTrade]) -> dict[str, Any]:
     positive = sum(max(0.0, float(trade.net_r)) for trade in decisive)
     negative = sum(min(0.0, float(trade.net_r)) for trade in decisive)
     net_returns = [float(trade.net_r) for trade in decisive]
-    equity = peak = drawdown = 0.0
+    equity = peak = 100.0
+    max_drawdown_pct = None
+    if risk_per_trade_pct is not None:
+        if not isfinite(risk_per_trade_pct) or not 0 < risk_per_trade_pct <= 10:
+            raise ValueError("risk_per_trade_pct must be greater than 0 and at most 10")
+        risk_fraction = risk_per_trade_pct / 100.0
+        max_drawdown_pct = 0.0
+        for value in net_returns:
+            equity *= max(0.0, 1.0 + value * risk_fraction)
+            peak = max(peak, equity)
+            if peak > 0:
+                max_drawdown_pct = max(
+                    max_drawdown_pct, (peak - equity) / peak * 100.0
+                )
+    equity_r = peak_r = drawdown_r = 0.0
     for value in net_returns:
-        equity += value
-        peak = max(peak, equity)
-        drawdown = max(drawdown, peak - equity)
+        equity_r += value
+        peak_r = max(peak_r, equity_r)
+        drawdown_r = max(drawdown_r, peak_r - equity_r)
     win_rate = len(wins) / len(decisive) * 100 if decisive else None
     interval = _wilson_interval(len(wins), len(decisive))
     return {
@@ -314,7 +330,11 @@ def summarize_trades(trades: list[SimulatedTrade]) -> dict[str, Any]:
         "expectancy_net_bps": round(
             sum(float(trade.net_bps or 0) for trade in decisive) / len(decisive), 3
         ) if decisive else None,
-        "max_drawdown_r": round(drawdown, 5),
+        "max_drawdown_r": round(drawdown_r, 5),
+        "risk_per_trade_pct": risk_per_trade_pct,
+        "max_drawdown_pct": (
+            round(max_drawdown_pct, 3) if max_drawdown_pct is not None else None
+        ),
         "false_positive_rate_pct": round(
             sum(trade.false_positive for trade in decisive) / len(decisive) * 100, 2
         ) if decisive else None,
