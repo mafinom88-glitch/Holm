@@ -36,6 +36,7 @@ class EngineRegistry:
     """In-process health and workload counters for Holm's coordinated engines."""
 
     def __init__(self) -> None:
+        self._created_at = time.time()
         self._state: dict[str, dict[str, Any]] = {
             spec.name: {
                 "role": spec.role,
@@ -99,7 +100,7 @@ class EngineRegistry:
         if stamp is None:
             stamp = self._state[name]["last_started_at"]
         if stamp is None:
-            return None
+            stamp = self._created_at
         return max(0.0, time.time() - float(stamp))
 
 
