@@ -52,3 +52,33 @@ def test_abcs_runner_accepts_same_snapshot_dataset_and_emits_empty_sample_report
     assert set(report["chronological_splits"]) == {
         "train", "validation", "out_of_sample",
     }
+
+
+def test_load_klines_accepts_headerless_binance_positional_csv(tmp_path):
+    path = tmp_path / "headerless.csv.gz"
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([
+            0, "100", "101", "99", "100.5", "12",
+            899999, "1200", "8", "6", "600", "0",
+        ])
+    rows = _runner._load_klines(path)
+    assert len(rows) == 1
+    assert rows[0]["timestamp"] == 0
+    assert rows[0]["close_time"] == 899999
+    assert rows[0]["quote_volume"] == 1200.0
+
+
+def test_load_klines_accepts_utf8_bom_and_whitespace_in_header(tmp_path):
+    path = tmp_path / "bom.csv.gz"
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([
+            " open_time ", "open", "high", "low", "close", "volume",
+            "close_time", "quote_volume",
+        ])
+        writer.writerow([0, "100", "101", "99", "100.5", "12", 899999, "1200"])
+    rows = _runner._load_klines(path)
+    assert len(rows) == 1
+    assert rows[0]["timestamp"] == 0
+    assert rows[0]["quote_volume"] == 1200.0
