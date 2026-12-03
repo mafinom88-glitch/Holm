@@ -76,6 +76,7 @@ class BinancePublicClient:
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
         self._request_semaphore = asyncio.Semaphore(15)
         self._volatility_priority: list[str] = []
+        self._quote_volume_by_symbol: dict[str, float] = {}
         self._cooldown_until = 0.0
         self._order_flow_weight_budget = 100
         self._order_flow_weight_used = 0
@@ -127,6 +128,11 @@ class BinancePublicClient:
     def volatility_priority(self) -> list[str]:
         """Eligible markets ranked by 24h high-low range as a percentage of last price."""
         return list(self._volatility_priority)
+
+    @property
+    def quote_volume_by_symbol(self) -> dict[str, float]:
+        """Return the latest verified 24h quote turnover per futures symbol."""
+        return dict(self._quote_volume_by_symbol)
 
     async def futures_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
         return await self._get(
@@ -248,6 +254,7 @@ class BinancePublicClient:
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
 
+        self._quote_volume_by_symbol = volumes
         now_ms = int(time.time() * 1000)
         minimum_age_ms = max(0, int(min_listing_age_days)) * 86_400_000
         eligible: list[tuple[float, str]] = []
