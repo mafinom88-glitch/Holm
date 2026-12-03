@@ -1261,7 +1261,7 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
     app = SimpleNamespace(bot_data={
         "settings": SimpleNamespace(
             min_signal_score=75, crypto_symbols_per_cycle=15,
-            analysis_timeout_seconds=12,
+            scan_worker_count=15, analysis_timeout_seconds=12,
         ),
         "market_client": object(),
         "crypto_scan_cursor": 0,
