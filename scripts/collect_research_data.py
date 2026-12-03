@@ -8,7 +8,8 @@ import io
 import json
 import tempfile
 import zipfile
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -204,7 +205,7 @@ def collect_dataset(
     }
     start_date = date.fromisoformat(f"{start_month}-01")
     start_ms = int(datetime.combine(
-        start_date, time.min, tzinfo=timezone.utc
+        start_date, time.min, tzinfo=UTC
     ).timestamp() * 1000)
     end_date = date.fromisoformat(f"{end_month}-01")
     if end_date.month == 12:
