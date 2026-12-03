@@ -121,3 +121,28 @@ def test_validation_engines_count_evidence_without_changing_read_only_pipeline()
     assert metrics["trend_validator"]["items_processed"] == 2
     assert metrics["ict_validator"]["items_processed"] == 2
     assert metrics["risk_validator"]["items_processed"] == 1
+
+
+
+@pytest.mark.asyncio
+async def test_repeated_failed_scan_starts_do_not_reset_last_success_age(monkeypatch):
+    import holm.engine_runtime as runtime
+
+    registry = EngineRegistry()
+    created = runtime.time.time()
+    monkeypatch.setattr(runtime.time, "time", lambda: created + 600)
+    started = registry.start("coordinator")
+    registry.failure("coordinator", started, RuntimeError("still failing"))
+    engine = SelfHealingEngine(registry, max_attempts=2, cooldown_seconds=1)
+    calls = 0
+
+    async def failed_recovery():
+        nonlocal calls
+        calls += 1
+
+    result = await engine.recover_stale_scan(
+        asyncio.Lock(), failed_recovery, stale_after_seconds=120
+    )
+
+    assert result == "failed"
+    assert calls == 1
