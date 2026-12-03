@@ -89,13 +89,13 @@ Hard conflicts are explicit states, not score deductions: strong opposing direct
 
 ### 90/100 near-ready notification
 
-Add a separate `NEAR_READY` research/notification state for readiness >=90/100 when all hard safety/data/plan checks pass and only one or two soft entry-confirmation conditions remain. It must:
+Add a separate `NEAR_READY` proximity measure; do not rewrite the existing Readiness Score. The experimental proximity score is 100 when all four soft checks pass and decreases by 5 points per missing soft check, so 90/100 means exactly two soft checks remain incomplete. Only allow the research/notification state when all hard safety/data/plan checks pass. It must:
 - be labeled clearly as “near-ready — not an entry confirmation”;
 - list the exact missing condition(s), current price and snapshot time;
 - never be recorded as a completed READY trade or used to bypass READY/HIGH thresholds;
 - never be sent when data is stale/missing, plan geometry is invalid, risk/reward is below the existing 1.5R floor, or a hard directional conflict exists;
 - have separate deduplication and performance accounting.
-The existing READY/HIGH thresholds and 100/100 confirmed-entry path remain unchanged. The exact mapping of condition weights to the 90 threshold must be tested so a score of 90 means precisely what the user requested, not an arbitrary rounding artifact.
+The existing Readiness Score, READY/HIGH thresholds and 100/100 confirmed-entry path remain unchanged. The 90-point proximity measure is displayed separately and cannot create a READY trade or enter the primary A/B/C trade metrics.
 
 ## A/B/C experiment design
 
