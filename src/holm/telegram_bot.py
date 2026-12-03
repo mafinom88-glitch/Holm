@@ -888,7 +888,7 @@ def _refresh_waiting_setups(
                 continue
             previous = waiting.get(key, {})
             waiting[key] = {
-                "symbol": symbol,
+                "symbol": symbol.split()[0],
                 "timeframe": timeframe,
                 "direction": str(frame.direction),
                 "score": int(frame.score),
