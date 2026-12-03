@@ -120,6 +120,7 @@ class SelfHealingEngine:
         self.cooldown_seconds = max(1, int(cooldown_seconds))
         self._attempts = 0
         self._last_attempt = 0.0
+        self._exhausted_logged = False
 
     async def recover_stale_scan(
         self,
@@ -135,6 +136,7 @@ class SelfHealingEngine:
             age = 0.0
         if age < stale_after_seconds:
             self._attempts = 0
+            self._exhausted_logged = False
             return "healthy"
         if scan_lock.locked():
             return "busy"
@@ -142,7 +144,11 @@ class SelfHealingEngine:
         if now - self._last_attempt < self.cooldown_seconds:
             return "cooldown"
         if self._attempts >= self.max_attempts:
-            log.error("Self-healing scan retry budget exhausted; manual inspection required")
+            if not self._exhausted_logged:
+                log.error(
+                    "Self-healing scan retry budget exhausted; manual inspection required"
+                )
+                self._exhausted_logged = True
             return "exhausted"
 
         started = self.registry.start("self_healing")
