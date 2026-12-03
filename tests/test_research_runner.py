@@ -89,4 +89,4 @@ def test_dataset_symbol_discovery_excludes_aggregated_trade_sidecars(tmp_path):
     (tmp_path / "BTCUSDT_aggTrades_15m.csv.gz").touch()
     (tmp_path / "ETHUSDT_15m.csv.gz").touch()
     assert _runner._dataset_symbols(tmp_path) == ["BTCUSDT", "ETHUSDT"]
-\n
+
