@@ -193,9 +193,9 @@ async def test_universe_exposes_volatility_priority_only_for_eligible_symbols(mo
         if path == "/fapi/v1/exchangeInfo":
             return {"symbols": symbols}
         return [
-            {"symbol": "BTCUSDT", "quoteVolume": "90000000", "priceChangePercent": "2"},
-            {"symbol": "FASTUSDT", "quoteVolume": "80000000", "priceChangePercent": "-18"},
-            {"symbol": "NEWUSDT", "quoteVolume": "10000000", "priceChangePercent": "90"},
+            {"symbol": "BTCUSDT", "quoteVolume": "90000000", "lastPrice": "100", "highPrice": "110", "lowPrice": "90"},
+            {"symbol": "FASTUSDT", "quoteVolume": "80000000", "lastPrice": "90", "highPrice": "110", "lowPrice": "70"},
+            {"symbol": "NEWUSDT", "quoteVolume": "10000000", "lastPrice": "100", "highPrice": "200", "lowPrice": "50"},
         ]
 
     monkeypatch.setattr(client, "_get", fake_get)
