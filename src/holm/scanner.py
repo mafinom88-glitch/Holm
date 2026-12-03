@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
 import logging
+from dataclasses import asdict
 from datetime import UTC, datetime
 from math import isfinite
 from statistics import mean
