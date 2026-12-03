@@ -114,7 +114,7 @@ def test_collector_verifies_checksum_and_writes_research_manifest(tmp_path):
 
     manifest = collect_dataset(
         [symbol], "2026-01", "2026-01", tmp_path,
-        intervals=["15m"], include_aggtrades=True, client=fake,
+        intervals=["15m"], include_aggtrades=True, client=fake, workers=2,
     )
 
     assert len(manifest["artifacts"]) == 2
@@ -123,3 +123,15 @@ def test_collector_verifies_checksum_and_writes_research_manifest(tmp_path):
     assert (tmp_path / "manifest.json").exists()
     assert (tmp_path / "BTCUSDT_15m.csv.gz").exists()
     assert (tmp_path / "BTCUSDT_aggTrades_15m.csv.gz").exists()
+
+
+def test_collector_rejects_worker_counts_outside_supported_range(tmp_path):
+    try:
+        collect_dataset(
+            ["BTCUSDT"], "2026-01", "2026-01", tmp_path,
+            intervals=["15m"], client=_FakeHttp({}), workers=0,
+        )
+    except ValueError as exc:
+        assert "workers must be between 1 and 8" in str(exc)
+    else:
+        raise AssertionError("invalid worker count should be rejected")
