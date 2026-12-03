@@ -266,3 +266,23 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
     assert len(results) == 5
     assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
     assert scanned[2:4] == ["VOL1USDT", "VOL2USDT"]
+
+
+
+def test_every_symbol_analysis_attaches_hybrid_evidence_without_overwriting_baseline(monkeypatch):
+    import holm.scanner as scanner
+
+    monkeypatch.setattr(scanner, "build_trade_plan", lambda *args: None)
+    frames = ("15m", "1h", "4h", "1d")
+    candle_map = {key: _candles() for key in frames}
+    analyses = {key: _analysis("BUY", 80) for key in frames}
+    result = _combine_timeframes(
+        "BTCUSDT", "Futures", analyses, candle_map, 75
+    )
+
+    assert result.score == 80
+    assert result.hybrid_result is not None
+    assert "adaptive_quality_score" in result.hybrid_result
+    assert "fixed_quality_score" in result.hybrid_result
+    assert result.timeframe_analyses["1h"].hybrid_result is not None
+    assert result.timeframe_analyses["1h"].score == 80
