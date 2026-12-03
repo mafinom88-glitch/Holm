@@ -110,9 +110,10 @@ def test_order_flow_coverage_reports_missing_intervals_and_trade_counts():
     }
     report = _runner._coverage(candles, [], flows)
     flow = report["order_flow"]["BTCUSDT"]
-    assert flow["complete_15m_bars"] == 2
-    assert flow["expected_15m_bars_in_kline_span"] == 4
-    assert flow["missing_15m_bars_vs_kline_span"] == 2
-    assert flow["internal_timestamp_gaps"] == 1
-    assert flow["coverage_pct_vs_kline_span"] == 50.0
+    assert flow["trade_active_15m_bars"] == 2
+    assert flow["kline_15m_intervals_in_span"] == 4
+    assert flow["intervals_without_recorded_trades"] == 2
+    assert flow["gaps_between_trade_active_bars"] == 1
+    assert flow["trade_activity_pct_of_kline_span"] == 50.0
     assert flow["total_aggregate_trades"] == 17
+    assert "not data completeness" in flow["interpretation"]
