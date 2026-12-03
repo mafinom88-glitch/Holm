@@ -23,8 +23,8 @@ KLINE_COLUMNS = (
     "taker_buy_quote_volume", "ignore",
 )
 AGG_TRADE_COLUMNS = (
-    "aggregate_trade_id", "price", "quantity", "first_trade_id",
-    "last_trade_id", "timestamp", "buyer_is_maker",
+    "bar_open_ms", "delta", "total_volume", "vwap", "poc",
+    "trade_count", "complete",
 )
 
 
@@ -116,6 +116,65 @@ def _extract_rows(
     return rows, len(columns)
 
 
+def _extract_aggregate_trade_bars(
+    archive_path: Path, *, start_ms: int, end_ms: int
+) -> list[list[str]]:
+    """Stream a sorted monthly aggTrades CSV into compact 15m order-flow bars."""
+    summaries: list[list[str]] = []
+    with zipfile.ZipFile(archive_path) as archive:
+        csv_names = [name for name in archive.namelist() if name.lower().endswith(".csv")]
+        if len(csv_names) != 1:
+            raise ValueError("Expected exactly one CSV member in Binance archive")
+        with archive.open(csv_names[0]) as binary:
+            text = io.TextIOWrapper(binary, encoding="utf-8", newline="")
+            reader = csv.reader(text)
+            current_bar = None
+            total = delta = price_volume = 0.0
+            trade_count = 0
+            volume_at_price: dict[float, float] = {}
+
+            def flush() -> None:
+                if current_bar is None or total <= 0:
+                    return
+                vwap = price_volume / total
+                poc = max(volume_at_price, key=volume_at_price.get)
+                summaries.append([
+                    str(current_bar), str(delta), str(total), str(vwap),
+                    str(poc), str(trade_count), "true",
+                ])
+
+            for row in reader:
+                if len(row) < 7:
+                    continue
+                try:
+                    timestamp = int(row[5])
+                    price = float(row[1])
+                    quantity = float(row[2])
+                    buyer_is_maker = row[6].strip().lower() == "true"
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (
+                    timestamp < start_ms or timestamp > end_ms
+                    or not isfinite(price) or not isfinite(quantity)
+                    or price <= 0 or quantity <= 0
+                ):
+                    continue
+                bar_open = timestamp // 900_000 * 900_000
+                if current_bar is not None and bar_open != current_bar:
+                    flush()
+                    total = delta = price_volume = 0.0
+                    trade_count = 0
+                    volume_at_price = {}
+                current_bar = bar_open
+                total += quantity
+                delta += -quantity if buyer_is_maker else quantity
+                price_volume += price * quantity
+                volume_at_price[price] = volume_at_price.get(price, 0.0) + quantity
+                trade_count += 1
+            flush()
+    return summaries
+
+
 def collect_dataset(
     symbols: list[str],
     start_month: str,
@@ -163,7 +222,7 @@ def collect_dataset(
                 jobs.append((None, True))
             for interval, aggregate_trades in jobs:
                 name = (
-                    f"{symbol}_aggTrades.csv.gz" if aggregate_trades
+                    f"{symbol}_aggTrades_15m.csv.gz" if aggregate_trades
                     else f"{symbol}_{interval}.csv.gz"
                 )
                 destination = output_dir / name
@@ -201,12 +260,17 @@ def collect_dataset(
                             checksum_response.raise_for_status()
                             expected = _read_checksum(checksum_response.content)
                             archive_sha = _verify_sha256(archive_path, expected)
-                            rows, _ = _extract_rows(
-                                archive_path, aggregate_trades=aggregate_trades,
-                                start_ms=start_ms, end_ms=end_ms,
-                            )
+                            if aggregate_trades:
+                                rows = _extract_aggregate_trade_bars(
+                                    archive_path, start_ms=start_ms, end_ms=end_ms
+                                )
+                            else:
+                                rows, _ = _extract_rows(
+                                    archive_path, aggregate_trades=False,
+                                    start_ms=start_ms, end_ms=end_ms,
+                                )
                             for row in rows:
-                                timestamp = int(row[5] if aggregate_trades else row[0])
+                                timestamp = int(row[0])
                                 writer.writerow(row)
                                 rows_written += 1
                                 first_timestamp = timestamp if first_timestamp is None else min(
