@@ -4,7 +4,7 @@ import csv
 import hashlib
 import io
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from scripts.collect_research_data import (
     _archive_paths,
@@ -100,7 +100,7 @@ def test_collector_verifies_checksum_and_writes_research_manifest(tmp_path):
     ])
     trade_zip = _zip_csv([
         "1", "100", "2", "1", "1",
-        int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp() * 1000),
+        int(datetime(2026, 1, 1, tzinfo=UTC).timestamp() * 1000),
         "false",
     ])
     fake = _FakeHttp({kline_url: kline_zip, trade_url: trade_zip})
