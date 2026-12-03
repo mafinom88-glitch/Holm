@@ -1141,3 +1141,97 @@ async def test_scheduled_news_refreshes_trade_context_without_standalone_message
     )
     await telegram_bot.scheduled_news_scan(SimpleNamespace(application=app))
     assert app.bot_data["news_items"] == items
+
+
+def test_near_complete_setup_is_queued_and_removed_when_confirmed():
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {
+        "timestamp": now_ms - 900_000,
+        "open": 100.2, "high": 101.0, "low": 100.0,
+        "close": 100.8, "volume": 100,
+    }
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE", quality="HIGH", direction="BUY", score=88,
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 2.0, "entry_condition": "wait for retest",
+            "invalidation": "15m close below 100",
+        },
+        chart_data=[dict(candle), dict(candle)], live_price=102.0,
+    )
+    result = SimpleNamespace(
+        symbol="BTCUSDT Futures", timeframe_analyses={"15m": frame},
+    )
+
+    waiting = telegram_bot._refresh_waiting_setups([result], {}, 75, now_ms)
+
+    key = "BTCUSDT Futures:15m"
+    assert key in waiting
+    assert waiting[key]["symbol"] == "BTCUSDT"
+    assert waiting[key]["readiness"] < 100
+    assert "خرج من منطقة الدخول" in waiting[key]["missing_condition"]
+
+    # The next scan sees the live price back inside the zone with confirmation.
+    frame.live_price = 100.5
+    refreshed = telegram_bot._refresh_waiting_setups([result], waiting, 75, now_ms + 1)
+    assert key not in refreshed
+
+
+def test_waiting_setup_is_removed_when_strategy_is_invalidated_or_expired():
+    now_ms = int(telegram_bot.time.time() * 1000)
+    key = "BTCUSDT Futures:15m"
+    saved = {
+        key: {
+            "symbol": "BTCUSDT", "timeframe": "15m", "direction": "BUY",
+            "score": 85, "readiness": 60, "missing_condition": "wait",
+            "created_at_ms": now_ms - 7 * 60 * 60 * 1000,
+            "last_checked_at_ms": now_ms,
+        },
+        "ETHUSDT Futures:1h": {
+            "symbol": "ETHUSDT", "timeframe": "1h", "direction": "BUY",
+            "score": 85, "readiness": 60, "missing_condition": "wait",
+            "created_at_ms": now_ms, "last_checked_at_ms": now_ms,
+        },
+    }
+    invalid = SimpleNamespace(
+        status="NO_SIGNAL", quality="HIGH", direction="NEUTRAL",
+        score=0, plan=None,
+    )
+    result = SimpleNamespace(
+        symbol="ETHUSDT Futures", timeframe_analyses={"1h": invalid},
+    )
+
+    refreshed = telegram_bot._refresh_waiting_setups([result], saved, 75, now_ms)
+
+    assert refreshed == {}
+
+
+@pytest.mark.asyncio
+async def test_waiting_command_shows_pending_setups_only_to_authorized_chat():
+    replies = []
+
+    class Message:
+        async def reply_text(self, text):
+            replies.append(text)
+
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=123),
+        effective_message=Message(),
+    )
+    context = SimpleNamespace(application=SimpleNamespace(bot_data={
+        "settings": SimpleNamespace(allowed_chat_ids={123}),
+        "waiting_setups": {
+            "BTCUSDT Futures:15m": {
+                "symbol": "BTCUSDT", "timeframe": "15m", "direction": "BUY",
+                "score": 88, "readiness": 80,
+                "missing_condition": "انتظار: السعر الحالي خرج من منطقة الدخول",
+            },
+        },
+    }))
+
+    await telegram_bot.waiting(update, context)
+
+    assert len(replies) == 1
+    assert "BTCUSDT" in replies[0]
+    assert "لن تُرسل كصفقات إلا بعد اكتمال الشروط" in replies[0]
