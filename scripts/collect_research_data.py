@@ -187,6 +187,8 @@ def collect_dataset(
     client: httpx.Client | None = None,
     workers: int = 4,
 ) -> dict[str, Any]:
+    if workers < 1 or workers > 8:
+        raise ValueError("workers must be between 1 and 8")
     intervals = intervals or list(INTERVALS)
     if any(interval not in INTERVALS for interval in intervals):
         raise ValueError("Unsupported interval requested")
@@ -216,9 +218,6 @@ def collect_dataset(
     end_ms = int(datetime.combine(
         next_month, time.min, tzinfo=UTC
     ).timestamp() * 1000) - 1
-
-    if workers < 1 or workers > 8:
-        raise ValueError("workers must be between 1 and 8")
 
     def collect_one_file(job: tuple[str, str | None, bool]) -> dict[str, Any]:
         symbol, interval, aggregate_trades = job
