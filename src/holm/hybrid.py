@@ -602,11 +602,17 @@ def evaluate_hybrid(
     order_flow: dict[str, dict[str, float]] | None = None,
     quote_volume_usdt: float | None = None,
     adaptive: bool = True,
+    enabled_families: set[str] | None = None,
+    enabled_strategies: set[str] | None = None,
 ) -> HybridResult:
     """Evaluate a complete hybrid evidence stack without changing entry readiness."""
     evidence, unavailable, regime = _strategy_evidence(
         candles_by_timeframe, order_flow, quote_volume_usdt
     )
+    if enabled_families is not None:
+        evidence = [item for item in evidence if item.family in enabled_families]
+    if enabled_strategies is not None:
+        evidence = [item for item in evidence if item.strategy in enabled_strategies]
     weights = dict(FAMILY_WEIGHTS.get(regime, FAMILY_WEIGHTS["default"])) if adaptive else dict(
         FAMILY_WEIGHTS["default"]
     )
