@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from math import isfinite, sqrt
-
 from typing import Any
 
 
