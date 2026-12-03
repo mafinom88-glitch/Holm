@@ -95,6 +95,7 @@ def build_abcs_signals(
     live_price: float | None = None,
     context_candles: dict[str, list[dict[str, Any]]] | None = None,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    quote_volume_usdt: float | None = None,
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
 ) -> dict[str, VariantSignal]:
@@ -103,6 +104,7 @@ def build_abcs_signals(
     hybrid = evaluate_hybrid(
         context_candles or {timeframe: candles},
         order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
         enabled_families=enabled_families,
         enabled_strategies=enabled_strategies,
     )
