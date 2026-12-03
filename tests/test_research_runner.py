@@ -90,3 +90,29 @@ def test_dataset_symbol_discovery_excludes_aggregated_trade_sidecars(tmp_path):
     (tmp_path / "ETHUSDT_15m.csv.gz").touch()
     assert _runner._dataset_symbols(tmp_path) == ["BTCUSDT", "ETHUSDT"]
 
+
+
+
+def test_order_flow_coverage_reports_missing_intervals_and_trade_counts():
+    candles = {
+        "BTCUSDT": {
+            "15m": [
+                {"timestamp": index * 900_000, "close_time": index * 900_000 + 899_999}
+                for index in range(4)
+            ]
+        }
+    }
+    flows = {
+        "BTCUSDT": {
+            0: {"trade_count": 10},
+            1_800_000: {"trade_count": 7},
+        }
+    }
+    report = _runner._coverage(candles, [], flows)
+    flow = report["order_flow"]["BTCUSDT"]
+    assert flow["complete_15m_bars"] == 2
+    assert flow["expected_15m_bars_in_kline_span"] == 4
+    assert flow["missing_15m_bars_vs_kline_span"] == 2
+    assert flow["internal_timestamp_gaps"] == 1
+    assert flow["coverage_pct_vs_kline_span"] == 50.0
+    assert flow["total_aggregate_trades"] == 17
