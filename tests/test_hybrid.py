@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from holm.hybrid import (
+    FAMILY_WEIGHTS,
+    StrategyEvidence,
+    _score,
+    evaluate_hybrid,
+)
+
+
+def _candles(count: int = 100, trend: float = 0.2) -> list[dict[str, float | int]]:
+    rows = []
+    price = 100.0
+    for index in range(count):
+        prior = price
+        price += trend
+        rows.append({
+            "timestamp": index * 3_600_000,
+            "open": prior,
+            "high": max(prior, price) + 0.15,
+            "low": min(prior, price) - 0.15,
+            "close": price,
+            "volume": 100.0 + (index % 5),
+        })
+    return rows
+
+
+def test_hybrid_returns_separate_fixed_and_adaptive_quality_scores():
+    result = evaluate_hybrid({
+        "15m": _candles(),
+        "1h": _candles(),
+        "4h": _candles(),
+        "1d": _candles(),
+    })
+    assert 0 <= result.adaptive_quality_score <= 100
+    assert 0 <= result.fixed_quality_score <= 100
+    assert result.regime in FAMILY_WEIGHTS
+    assert result.direction in {"BUY", "SELL", "NEUTRAL"}
+
+
+def test_correlated_indicators_are_averaged_inside_their_family():
+    evidence = [
+        StrategyEvidence("ma", "structure", "1h", "BUY", 0.8, 0.8, "trend"),
+        StrategyEvidence("breakout", "structure", "1h", "BUY", 0.8, 0.8, "breakout"),
+        StrategyEvidence("momentum", "structure", "1h", "BUY", 0.8, 0.8, "momentum"),
+    ]
+    score, families, conflict, reason, direction = _score(
+        evidence, FAMILY_WEIGHTS["default"]
+    )
+    assert families == {"structure": 0.8}
+    assert score == 90
+    assert not conflict
+    assert reason is None
+    assert direction == "BUY"
+
+
+def test_material_opposing_families_are_a_hard_conflict():
+    evidence = [
+        StrategyEvidence("bos", "structure", "1h", "BUY", 0.9, 0.9, "bull BOS"),
+        StrategyEvidence("sweep", "smc", "1h", "SELL", 0.9, 0.9, "bear sweep"),
+    ]
+    _, families, conflict, reason, direction = _score(
+        evidence, FAMILY_WEIGHTS["default"]
+    )
+    assert families["structure"] > 0
+    assert families["smc"] < 0
+    assert conflict
+    assert "BUY=structure" in reason
+    assert direction == "NEUTRAL"
+
+
+def test_ohlcv_does_not_claim_true_order_flow_when_trade_data_is_absent():
+    result = evaluate_hybrid({"1h": _candles()})
+    assert any("true_order_flow_not_fetched" in item for item in result.unavailable)
+    assert not any(item.source == "aggregate_trades" for item in result.evidence)
+
+
+def test_order_flow_evidence_is_only_emitted_when_trade_delta_is_supplied():
+    result = evaluate_hybrid(
+        {"1h": _candles()},
+        order_flow={"1h": {"delta": 25.0, "total_volume": 100.0}},
+    )
+    assert any(
+        item.strategy == "aggregate_trade_delta"
+        and item.source == "aggregate_trades"
+        for item in result.evidence
+    )
+
+
+def test_adaptive_weights_change_with_detected_regime():
+    bullish = _candles(trend=0.4)
+    ranging = _candles(trend=0.0)
+    bullish_result = evaluate_hybrid({"4h": bullish}, adaptive=True)
+    fixed_result = evaluate_hybrid({"4h": bullish}, adaptive=False)
+    range_result = evaluate_hybrid({"4h": ranging}, adaptive=True)
+    assert bullish_result.weights == FAMILY_WEIGHTS["bull"]
+    assert fixed_result.weights == FAMILY_WEIGHTS["default"]
+    assert range_result.regime in {"range", "accumulation", "distribution"}
+
+
+def test_invalid_or_insufficient_data_is_reported_without_directional_claim():
+    result = evaluate_hybrid({"1h": _candles(20)})
+    assert result.direction == "NEUTRAL"
+    assert "1h:invalid_or_insufficient_ohlcv" in result.unavailable
+
+
+def test_wyckoff_spring_uses_a_sweep_below_the_range_then_reclaim():
+    rows = _candles(80, trend=0.0)
+    for row in rows:
+        row.update({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 100.0})
+    rows[-1].update({
+        "open": 99.6, "high": 100.2, "low": 98.8, "close": 99.8, "volume": 200.0,
+    })
+    result = evaluate_hybrid({"1h": rows})
+    assert any(item.strategy == "wyckoff_spring" for item in result.evidence)
