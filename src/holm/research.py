@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from math import isfinite, sqrt
+
 from typing import Any
 
 
@@ -186,7 +187,6 @@ def summarize_trades(trades: list[SimulatedTrade]) -> dict[str, Any]:
         if trade.outcome in {"WIN", "LOSS", "AMBIGUOUS"} and trade.net_r is not None
     ]
     wins = [trade for trade in decisive if trade.outcome == "WIN"]
-    losses = [trade for trade in decisive if trade.outcome in {"LOSS", "AMBIGUOUS"}]
     positive = sum(max(0.0, float(trade.net_r)) for trade in decisive)
     negative = sum(min(0.0, float(trade.net_r)) for trade in decisive)
     net_returns = [float(trade.net_r) for trade in decisive]
