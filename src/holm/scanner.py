@@ -9,7 +9,7 @@ from statistics import mean
 
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
-from holm.hybrid import evaluate_hybrid
+from holm.hybrid import evaluate_hybrid, summarize_aggregate_trades
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
 
@@ -37,14 +37,19 @@ def _combine_timeframes(
     symbol: str, market: str, analyses: dict[str, Analysis],
     candles_by_tf: dict[str, list[dict]], min_score: int,
     live_price: float | None = None,
+    order_flow: dict[str, dict[str, float | int | bool]] | None = None,
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
     hybrid_by_timeframe = {
-        timeframe: evaluate_hybrid({timeframe: candles})
+        timeframe: evaluate_hybrid(
+            {timeframe: candles},
+            order_flow={timeframe: (order_flow or {}).get(timeframe)}
+            if (order_flow or {}).get(timeframe) else None,
+        )
         for timeframe, candles in candles_by_tf.items()
     }
-    overall_hybrid = evaluate_hybrid(candles_by_tf)
+    overall_hybrid = evaluate_hybrid(candles_by_tf, order_flow=order_flow)
     for timeframe in TIMEFRAME_ORDER:
         result = analyses.get(timeframe)
         candles = candles_by_tf.get(timeframe, [])
@@ -210,9 +215,33 @@ async def analyze_crypto(
             continue
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
+    order_flow: dict[str, dict[str, float | int | bool]] = {}
+    entry_candles = candles_by_tf.get("15m")
+    preliminary = evaluate_hybrid(candles_by_tf)
+    entry_analysis = analyses.get("15m")
+    order_flow_candidate = (
+        entry_candles is not None
+        and (
+            (entry_analysis is not None and entry_analysis.score >= min_score)
+            or preliminary.fixed_quality_score >= min_score
+            or preliminary.adaptive_quality_score >= min_score
+        )
+    )
+    fetch_trades = getattr(client, "futures_aggregate_trades", None)
+    if order_flow_candidate and callable(fetch_trades):
+        start_ms = int(entry_candles[-1]["timestamp"])
+        try:
+            rows = await fetch_trades(
+                symbol, start_ms, start_ms + 900_000 - 1,
+            )
+            summary = summarize_aggregate_trades(rows) if rows is not None else None
+            if summary is not None:
+                order_flow["15m"] = summary
+        except Exception as exc:
+            log.warning("Aggregate-trade enrichment unavailable for %s: %s", symbol, type(exc).__name__)
     market = "Futures"
     return _combine_timeframes(
-        symbol, market, analyses, candles_by_tf, min_score, live_price
+        symbol, market, analyses, candles_by_tf, min_score, live_price, order_flow
     )
 
 
