@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from math import isfinite, sqrt
+from typing import Any
+
+
+TIMEFRAME_MS = {
+    "15m": 900_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
+}
+
+
+@dataclass(frozen=True)
+class SimulatedTrade:
+    variant: str
+    symbol: str
+    timeframe: str
+    regime: str
+    scanner: str
+    outcome: str
+    net_r: float | None
+    net_bps: float | None
+    bars_held: int
+    false_positive: bool
+    strategy_ids: tuple[str, ...] = ()
+
+
+def _valid_plan(plan: dict[str, Any], direction: str) -> bool:
+    try:
+        entry_low = float(plan["entry_low"])
+        entry_high = float(plan["entry_high"])
+        stop = float(plan["stop_loss"])
+        target = float(plan["take_profit"])
+        values = (entry_low, entry_high, stop, target)
+        if not all(isfinite(value) and value > 0 for value in values):
+            return False
+        if entry_low > entry_high:
+            return False
+        if direction == "BUY":
+            return stop < entry_low <= entry_high < target
+        if direction == "SELL":
+            return target < entry_low <= entry_high < stop
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return False
+
+
+def simulate_trade_path(
+    candles: list[dict[str, Any]],
+    *,
+    variant: str,
+    symbol: str,
+    timeframe: str,
+    signal_candle_open_ms: int,
+    direction: str,
+    plan: dict[str, Any],
+    regime: str = "unknown",
+    scanner: str = "unknown",
+    strategy_ids: tuple[str, ...] = (),
+    fee_bps_per_side: float = 5.0,
+    slippage_bps_per_side: float = 3.0,
+    max_bars: int = 500,
+) -> SimulatedTrade:
+    """Conservative OHLC replay. Entry/exit ambiguity is charged as an adverse stop."""
+    if timeframe not in TIMEFRAME_MS or direction not in {"BUY", "SELL"}:
+        raise ValueError("Unsupported timeframe or direction")
+    if not _valid_plan(plan, direction):
+        raise ValueError("Invalid entry/stop/target geometry")
+    if (
+        not isfinite(fee_bps_per_side) or fee_bps_per_side < 0
+        or not isfinite(slippage_bps_per_side) or slippage_bps_per_side < 0
+    ):
+        raise ValueError("Fees and slippage must be finite non-negative bps")
+
+    first_eligible_open = signal_candle_open_ms + TIMEFRAME_MS[timeframe]
+    bars = sorted(
+        (
+            row for row in candles
+            if int(row.get("timestamp", -1)) >= first_eligible_open
+        ),
+        key=lambda row: int(row["timestamp"]),
+    )[:max(1, int(max_bars))]
+    base = {
+        "variant": variant,
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "regime": regime,
+        "scanner": scanner,
+        "strategy_ids": strategy_ids,
+    }
+    if not bars:
+        return SimulatedTrade(**base, outcome="NO_DATA", net_r=None, net_bps=None,
+                              bars_held=0, false_positive=False)
+
+    low, high = float(plan["entry_low"]), float(plan["entry_high"])
+    stop, target = float(plan["stop_loss"]), float(plan["take_profit"])
+    slip = slippage_bps_per_side / 10_000
+    fee_cost_bps = fee_bps_per_side * 2
+    entry: float | None = None
+    entry_index: int | None = None
+
+    def calculate(exit_price: float, outcome: str, bars_held: int) -> SimulatedTrade:
+        assert entry is not None
+        if direction == "BUY":
+            net_entry = entry * (1 + slip)
+            net_exit = exit_price * (1 - slip)
+            gross_bps = (net_exit / net_entry - 1) * 10_000
+            risk_bps = abs(net_entry - stop) / net_entry * 10_000
+        else:
+            net_entry = entry * (1 - slip)
+            net_exit = exit_price * (1 + slip)
+            gross_bps = (net_entry / net_exit - 1) * 10_000
+            risk_bps = abs(stop - net_entry) / net_entry * 10_000
+        net_bps = gross_bps - fee_cost_bps
+        net_r = net_bps / risk_bps if risk_bps > 0 else None
+        false_positive = outcome in {"LOSS", "AMBIGUOUS"} or (
+            outcome == "NO_EXIT" and net_r is not None and net_r <= 0
+        )
+        return SimulatedTrade(
+            **base,
+            outcome=outcome,
+            net_r=round(net_r, 5) if net_r is not None else None,
+            net_bps=round(net_bps, 3),
+            bars_held=bars_held,
+            false_positive=false_positive,
+        )
+
+    for index, candle in enumerate(bars):
+        candle_high, candle_low = float(candle["high"]), float(candle["low"])
+        if entry is None:
+            if candle_high < low or candle_low > high:
+                continue
+            entry = high if direction == "BUY" else low
+            entry_index = index
+            stop_hit = candle_low <= stop if direction == "BUY" else candle_high >= stop
+            target_hit = candle_high >= target if direction == "BUY" else candle_low <= target
+            if stop_hit and target_hit:
+                return calculate(stop, "AMBIGUOUS", 1)
+            if stop_hit:
+                return calculate(stop, "LOSS", 1)
+            if target_hit:
+                return calculate(target, "WIN", 1)
+            continue
+
+        stop_hit = candle_low <= stop if direction == "BUY" else candle_high >= stop
+        target_hit = candle_high >= target if direction == "BUY" else candle_low <= target
+        held = index - int(entry_index) + 1
+        if stop_hit and target_hit:
+            return calculate(stop, "AMBIGUOUS", held)
+        if stop_hit:
+            return calculate(stop, "LOSS", held)
+        if target_hit:
+            return calculate(target, "WIN", held)
+
+    if entry is None:
+        return SimulatedTrade(**base, outcome="NO_ENTRY", net_r=None, net_bps=None,
+                              bars_held=len(bars), false_positive=False)
+    last_close = float(bars[-1]["close"])
+    return calculate(last_close, "NO_EXIT", len(bars) - int(entry_index))
+
+
+def _wilson_interval(wins: int, sample_size: int, z: float = 1.96) -> tuple[float, float] | None:
+    if sample_size <= 0:
+        return None
+    proportion = wins / sample_size
+    denominator = 1 + z * z / sample_size
+    center = (proportion + z * z / (2 * sample_size)) / denominator
+    margin = (
+        z * sqrt(
+            proportion * (1 - proportion) / sample_size
+            + z * z / (4 * sample_size * sample_size)
+        ) / denominator
+    )
+    return round(max(0.0, center - margin) * 100, 2), round(
+        min(1.0, center + margin) * 100, 2
+    )
+
+
+def summarize_trades(trades: list[SimulatedTrade]) -> dict[str, Any]:
+    """Return net-of-cost metrics; no-entry and missing-data cases stay separate."""
+    decisive = [
+        trade for trade in trades
+        if trade.outcome in {"WIN", "LOSS", "AMBIGUOUS"} and trade.net_r is not None
+    ]
+    wins = [trade for trade in decisive if trade.outcome == "WIN"]
+    losses = [trade for trade in decisive if trade.outcome in {"LOSS", "AMBIGUOUS"}]
+    positive = sum(max(0.0, float(trade.net_r)) for trade in decisive)
+    negative = sum(min(0.0, float(trade.net_r)) for trade in decisive)
+    net_returns = [float(trade.net_r) for trade in decisive]
+    equity = peak = drawdown = 0.0
+    for value in net_returns:
+        equity += value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    win_rate = len(wins) / len(decisive) * 100 if decisive else None
+    interval = _wilson_interval(len(wins), len(decisive))
+    return {
+        "signals": len(trades),
+        "closed": len(decisive),
+        "wins": len(wins),
+        "losses": sum(trade.outcome == "LOSS" for trade in decisive),
+        "ambiguous_adverse": sum(trade.outcome == "AMBIGUOUS" for trade in decisive),
+        "no_entry": sum(trade.outcome == "NO_ENTRY" for trade in trades),
+        "no_exit": sum(trade.outcome == "NO_EXIT" for trade in trades),
+        "no_data": sum(trade.outcome == "NO_DATA" for trade in trades),
+        "win_rate_pct": round(win_rate, 2) if win_rate is not None else None,
+        "win_rate_95pct_ci": interval,
+        "profit_factor": round(positive / abs(negative), 4) if negative < 0 else None,
+        "expectancy_net_r": round(sum(net_returns) / len(net_returns), 5) if net_returns else None,
+        "expectancy_net_bps": round(
+            sum(float(trade.net_bps or 0) for trade in decisive) / len(decisive), 3
+        ) if decisive else None,
+        "max_drawdown_r": round(drawdown, 5),
+        "false_positive_rate_pct": round(
+            sum(trade.false_positive for trade in decisive) / len(decisive) * 100, 2
+        ) if decisive else None,
+    }
+
+
+def compare_variants(trades: list[SimulatedTrade]) -> dict[str, dict[str, Any]]:
+    variants = sorted({trade.variant for trade in trades})
+    return {
+        variant: summarize_trades([trade for trade in trades if trade.variant == variant])
+        for variant in variants
+    }
+
+
+def trades_as_dicts(trades: list[SimulatedTrade]) -> list[dict[str, Any]]:
+    return [asdict(trade) for trade in trades]
