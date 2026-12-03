@@ -162,3 +162,56 @@ class SelfHealingEngine:
             self.registry.failure("self_healing", started, exc)
             log.exception("Self-healing scan recovery attempt failed")
             return "failed"
+
+
+
+def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> None:
+    """Run non-vetoing evidence audits; final entry/risk gates remain authoritative."""
+    frames = [
+        frame
+        for result in results
+        for frame in (getattr(result, "timeframe_analyses", {}) or {}).values()
+    ]
+
+    started = registry.start("trend_validator")
+    directional = sum(
+        getattr(frame, "direction", "NEUTRAL") in {"BUY", "SELL"}
+        for frame in frames
+    )
+    registry.success("trend_validator", started, items=directional)
+
+    started = registry.start("ict_validator")
+    ict_valid = 0
+    for frame in frames:
+        plan = getattr(frame, "plan", None) or {}
+        try:
+            low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
+            if 0 < low < high:
+                ict_valid += 1
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    registry.success("ict_validator", started, items=ict_valid)
+
+    started = registry.start("risk_validator")
+    risk_valid = 0
+    for frame in frames:
+        plan = getattr(frame, "plan", None) or {}
+        try:
+            entry_low = float(plan["entry_low"])
+            entry_high = float(plan["entry_high"])
+            stop = float(plan["stop_loss"])
+            target = float(plan["take_profit"])
+            rr = float(plan["risk_reward"])
+            direction = getattr(frame, "direction", "")
+            geometry = (
+                0 < stop < entry_low <= entry_high < target
+                if direction == "BUY"
+                else 0 < target < entry_low <= entry_high < stop
+                if direction == "SELL"
+                else False
+            )
+            if geometry and rr >= 1.5:
+                risk_valid += 1
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    registry.success("risk_validator", started, items=risk_valid)
