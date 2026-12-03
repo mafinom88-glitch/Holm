@@ -15,7 +15,6 @@ from typing import Any
 
 import httpx
 
-
 BASE_URL = "https://data.binance.vision"
 INTERVALS = ("15m", "1h", "4h", "1d")
 KLINE_COLUMNS = (
@@ -213,7 +212,7 @@ def collect_dataset(
     else:
         next_month = date(end_date.year, end_date.month + 1, 1)
     end_ms = int(datetime.combine(
-        next_month, time.min, tzinfo=timezone.utc
+        next_month, time.min, tzinfo=UTC
     ).timestamp() * 1000) - 1
 
     try:
