@@ -999,6 +999,8 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 client, settings, app.bot_data["crypto_scan_cursor"],
                 settings.crypto_symbols_per_cycle, engine_registry=registry,
             )
+            if universe and not results:
+                raise RuntimeError("NoMarketAnalysesCompleted")
 
             waiting_started = registry.start("waiting_rechecker")
             try:
