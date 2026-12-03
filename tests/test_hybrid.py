@@ -4,6 +4,7 @@ from holm.hybrid import (
     FAMILY_WEIGHTS,
     StrategyEvidence,
     _score,
+    compute_strategy_evidence,
     evaluate_hybrid,
 )
 
@@ -203,3 +204,34 @@ def test_scanner_role_changes_only_adaptive_profile_not_fixed_baseline():
         == discovery.fixed_quality_score
         == high_vol.fixed_quality_score
     )
+
+
+
+def test_precomputed_evidence_reuses_identical_snapshot_without_changing_scores():
+    frames = {
+        "15m": _candles(trend=0.1),
+        "1h": _candles(trend=0.2),
+        "4h": _candles(trend=0.3),
+    }
+    evidence_snapshot = compute_strategy_evidence(frames)
+    direct = evaluate_hybrid(frames)
+    reused = evaluate_hybrid(frames, precomputed_evidence=evidence_snapshot)
+
+    assert reused.evidence == direct.evidence
+    assert reused.unavailable == direct.unavailable
+    assert reused.regime == direct.regime
+    assert reused.fixed_quality_score == direct.fixed_quality_score
+    assert reused.adaptive_quality_score == direct.adaptive_quality_score
+    assert reused.direction == direct.direction
+
+
+def test_precomputed_evidence_supports_isolated_family_filtering():
+    frames = {"1h": _candles(trend=0.4)}
+    snapshot = compute_strategy_evidence(frames)
+    isolated = evaluate_hybrid(
+        frames,
+        precomputed_evidence=snapshot,
+        enabled_families={"structure"},
+    )
+    assert isolated.evidence
+    assert {item.family for item in isolated.evidence} == {"structure"}
