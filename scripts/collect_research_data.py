@@ -8,7 +8,7 @@ import io
 import json
 import tempfile
 import zipfile
-from datetime import date
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,14 @@ def _read_checksum(content: bytes) -> str:
     if not parts or len(parts[0]) != 64:
         raise ValueError("Invalid Binance archive checksum file")
     return parts[0].lower()
+
+
+def _hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _verify_sha256(path: Path, expected: str) -> str:
@@ -135,13 +143,18 @@ def collect_dataset(
         "artifacts": [],
         "missing_archives": [],
     }
-    start_ms = int(date.fromisoformat(f"{start_month}-01").strftime("%s")) * 1000
+    start_date = date.fromisoformat(f"{start_month}-01")
+    start_ms = int(datetime.combine(
+        start_date, time.min, tzinfo=timezone.utc
+    ).timestamp() * 1000)
     end_date = date.fromisoformat(f"{end_month}-01")
     if end_date.month == 12:
         next_month = date(end_date.year + 1, 1, 1)
     else:
         next_month = date(end_date.year, end_date.month + 1, 1)
-    end_ms = int(next_month.strftime("%s")) * 1000 - 1
+    end_ms = int(datetime.combine(
+        next_month, time.min, tzinfo=timezone.utc
+    ).timestamp() * 1000) - 1
 
     try:
         for symbol in manifest["symbols"]:
@@ -154,6 +167,10 @@ def collect_dataset(
                     else f"{symbol}_{interval}.csv.gz"
                 )
                 destination = output_dir / name
+                if destination.exists():
+                    raise FileExistsError(
+                        f"{destination} already exists; use a clean output directory"
+                    )
                 columns = AGG_TRADE_COLUMNS if aggregate_trades else KLINE_COLUMNS
                 rows_written = 0
                 first_timestamp = None
@@ -172,12 +189,14 @@ def collect_dataset(
                         )
                         with tempfile.TemporaryDirectory() as temp_dir:
                             archive_path = Path(temp_dir) / "archive.zip"
-                            response = http.get(url)
-                            if response.status_code == 404:
-                                manifest["missing_archives"].append(url)
-                                continue
-                            response.raise_for_status()
-                            archive_path.write_bytes(response.content)
+                            with http.stream("GET", url) as response:
+                                if response.status_code == 404:
+                                    manifest["missing_archives"].append(url)
+                                    continue
+                                response.raise_for_status()
+                                with archive_path.open("wb") as archive_file:
+                                    for chunk in response.iter_bytes(1024 * 1024):
+                                        archive_file.write(chunk)
                             checksum_response = http.get(checksum_url)
                             checksum_response.raise_for_status()
                             expected = _read_checksum(checksum_response.content)
@@ -209,7 +228,7 @@ def collect_dataset(
                     "rows": rows_written,
                     "first_timestamp": first_timestamp,
                     "last_timestamp": last_timestamp,
-                    "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+                    "sha256": _hash_file(destination),
                 })
         manifest_path = output_dir / "manifest.json"
         manifest_path.write_text(
