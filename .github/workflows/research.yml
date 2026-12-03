@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: holm-hybrid-research-dataset
+  group: holm-hybrid-research-dataset-v2
   cancel-in-progress: false
 
 jobs:
