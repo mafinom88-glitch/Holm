@@ -109,6 +109,18 @@ def _scanner_for(symbol: str, timestamp: int, high_vol: dict[int, set[str]]) -> 
     return f"discovery_{bucket:02d}"
 
 
+def _plan_fingerprint(signal) -> tuple[Any, ...] | None:
+    if not signal.plan:
+        return None
+    return (
+        signal.direction,
+        round(float(signal.plan["entry_low"]), 8),
+        round(float(signal.plan["entry_high"]), 8),
+        round(float(signal.plan["stop_loss"]), 8),
+        round(float(signal.plan["take_profit"]), 8),
+    )
+
+
 def _coverage(
     candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
     missing_archives: list[str],
@@ -181,6 +193,8 @@ def run_replay(
     }
     trades_by_cost = {name: [] for name in cost_scenarios}
     near_ready_counts = {variant: 0 for variant in ("A", "B", "C")}
+    near_ready_conversions = {variant: 0 for variant in ("A", "B", "C")}
+    near_ready_expired = {variant: 0 for variant in ("A", "B", "C")}
     signal_counts = {variant: 0 for variant in ("A", "B", "C")}
 
     for symbol, frames in candles_by_symbol.items():
@@ -194,6 +208,7 @@ def run_replay(
             if len(candles) < 82:
                 continue
             next_allowed = {variant: 0 for variant in ("A", "B", "C")}
+            pending_near = {variant: None for variant in ("A", "B", "C")}
             for index in range(80, len(candles) - 1):
                 current = candles[index]
                 signal_close = int(current["close_time"])
@@ -231,10 +246,27 @@ def run_replay(
                     signal_counts[variant] += 1
                     if index < next_allowed[variant]:
                         continue
-                    if signal.near_ready:
-                        near_ready_counts[variant] += 1
+                    fingerprint = _plan_fingerprint(signal)
+                    pending = pending_near[variant]
+                    if pending and (
+                        fingerprint != pending["fingerprint"]
+                        or index - pending["index"] > 4
+                    ):
+                        near_ready_expired[variant] += 1
+                        pending_near[variant] = None
+                        pending = None
+                    if signal.near_ready and fingerprint is not None:
+                        if pending is None:
+                            near_ready_counts[variant] += 1
+                            pending_near[variant] = {
+                                "index": index, "fingerprint": fingerprint,
+                            }
                     if not signal.ready or not signal.plan:
                         continue
+                    pending = pending_near[variant]
+                    if pending and fingerprint == pending["fingerprint"]:
+                        near_ready_conversions[variant] += 1
+                        pending_near[variant] = None
                     scanner = _scanner_for(
                         symbol, signal_close, high_vol_roles
                     )
@@ -316,6 +348,8 @@ def run_replay(
         "by_scanner": _group_metrics(trades, "scanner", risk_per_trade_pct),
         "chronological_splits": splits,
         "near_ready_events_not_counted_as_trades": near_ready_counts,
+        "near_ready_conversions_to_ready": near_ready_conversions,
+        "near_ready_expired_or_invalidated": near_ready_expired,
         "candidate_evaluations": signal_counts,
         "coverage": _coverage(
             candles_by_symbol, manifest.get("missing_archives", [])
