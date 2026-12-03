@@ -19,6 +19,7 @@ from holm.performance import (
     evaluate_setup,
     finish_report,
     get_state,
+    historical_win_rate,
     record_report,
     set_state,
 )
@@ -191,10 +192,25 @@ def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
     }
 
 
-def _historical_rate_text() -> str:
+def _historical_rate_text(timeframe: str | None = None) -> str:
+    if timeframe is None:
+        return "نسبة النجاح التاريخية: غير متاحة دون تحديد فريم؛ لا نخمّن النسبة."
+    try:
+        stats = historical_win_rate(timeframe, min_sample=30)
+    except Exception:
+        log.exception("Could not calculate historical win rate for %s", timeframe)
+        stats = {"wins": 0, "losses": 0, "sample_size": 0, "win_rate_pct": None}
+    sample = int(stats["sample_size"] or 0)
+    rate = stats["win_rate_pct"]
+    if rate is None:
+        return (
+            f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: غير متاحة "
+            f"(النتائج المحسومة {sample}/30 على الأقل)."
+        )
     return (
-        "نسبة النجاح التاريخية: غير متاحة (لا توجد عينة كافية من نتائج "
-        "إشارات مغلقة وموثقة). قوة التحليل ليست احتمال ربح."
+        f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: {rate:.1f}% "
+        f"({stats['wins']} نجاح من {sample} نتيجة محسومة؛ الخسائر {stats['losses']}). "
+        "هذه إحصائية تاريخية وليست احتمالاً مضموناً للصفقة الحالية."
     )
 
 
@@ -388,7 +404,7 @@ def _render(result, news_items: list[NewsItem] | None = None) -> str:
                     "وقف الخسارة: غير متاح",
                     "الهدف: غير متاح",
                 ])
-            report.append(_historical_rate_text())
+            report.append(_historical_rate_text(timeframe))
             if item.cautions:
                 report.append("ملاحظات: " + "؛ ".join(
                     _translate_line(note) for note in item.cautions[:2]
