@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 
 def _plan_fingerprint(plan: dict[str, Any] | None) -> tuple[Any, ...] | None:
