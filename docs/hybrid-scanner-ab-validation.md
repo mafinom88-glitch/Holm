@@ -36,7 +36,7 @@ It does **not** yet provide a complete, separately testable implementation of Wy
 
 The current three validators mostly count/inspect evidence; they do not constitute independent strategy engines. The current `Analysis.score` is a fixed additive heuristic and mixes several correlated observations. The current performance database stores reported plan levels and later outcomes, but not the complete point-in-time market snapshots needed to replay A/B/C fairly. It currently supports win/loss/ambiguous/no-entry/no-exit review, not net-of-cost Profit Factor, Expectancy or Maximum Drawdown.
 
-The baseline public client fetches OHLCV klines and last price. The research branch adds candidate-only public aggregate-trade enrichment for the latest closed 15m bar. Binance documents `GET /fapi/v1/aggTrades` at IP weight 20 per request, with a maximum 1000 trades per page, a query window shorter than one hour and a 48-hour recent-history limit. The experimental client uses a shared per-cycle weight budget, bounded pagination and abstains if it cannot prove the requested window complete. Candle-derived VWAP/volume profile remain labeled estimates; trade VWAP, signed aggressor delta and POC are only used when complete aggregate-trade data are available. <https://developers.binance.info/en/docs/catalog/core-trading-derivatives-trading-usd-m-futures/api/rest-api/market-data>
+The baseline public client fetches OHLCV klines and last price. The research branch adds candidate-only public aggregate-trade enrichment for the latest closed 15m bar. Binance documents `GET /fapi/v1/aggTrades` at IP weight 20 per request, with a maximum 1000 trades per page, a query window shorter than one hour and a 48-hour recent-history limit. The experimental client uses a shared per-cycle weight budget, bounded pagination and abstains if it cannot prove the requested window complete. Candle-derived VWAP/volume profile remain labeled estimates; trade VWAP, signed aggressor delta and POC are only used when complete aggregate-trade data are available. [Binance USD-M Futures market-data API](https://developers.binance.info/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data). Historical USD-M klines and aggTrades are also available from [Binance Public Data](https://github.com/binance/binance-public-data); the collector verifies the archive SHA-256 checksum before accepting each monthly file.
 
 ## Target architecture
 
@@ -99,6 +99,11 @@ The existing Readiness Score, READY/HIGH thresholds and 100/100 confirmed-entry 
 
 ## A/B/C experiment design
 
+The isolated branch now contains:
+- `scripts/collect_research_data.py`: checksum-verifies Binance Vision monthly USD-M Futures kline and aggTrades archives, stores compact gzip datasets and a manifest, and aggregates trade flow into 15m bars to avoid retaining raw trade files.
+- `scripts/run_abcs_research.py`: replays A/B/C on the same closed-candle snapshots, applies conservative fill ordering and fee/slippage assumptions, reports metrics by timeframe/regime/scanner/strategy, and separates near-ready counts from completed trade outcomes.
+- `src/holm/research.py`: contains the trade simulator, A/B/C candidate builder, and net performance metrics.
+
 All variants receive the exact same immutable historical snapshots, symbol universe, candle-close times, execution assumptions and walk-forward splits.
 
 - **A — Baseline:** current main-branch analyzer and current entry/READY gates, frozen as the control.
@@ -118,7 +123,8 @@ The current SQLite reports are insufficient for a complete historical A/B/C repl
 - Track no-entry, ambiguous, timeout, stale-data and invalidated setups separately.
 - Report Win Rate, Profit Factor, net Expectancy in R and bps, Maximum Drawdown, false-positive rate, trade count, exposure/time-in-market and outcomes by market regime, timeframe, scanner and strategy.
 - Report confidence intervals and minimum sample sizes; no strategy is promoted on a tiny sample.
-- Run ablation tests for every strategy and meaningful strategy family, plus scanner-by-scanner and full-system comparisons.
+- Run low-cost, base-cost and stressed fee/slippage sensitivity on the same generated signals.
+- The hybrid evaluator exposes per-strategy and per-family enable filters for isolated ablation. The full historical ablation matrix (each strategy alone, each family, and selected combinations) remains a required experiment before the final A/B/C report.
 
 ### Runtime and integration validation
 
