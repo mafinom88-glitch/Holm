@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import argparse
+import bisect
+import csv
+import gzip
+import hashlib
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from holm.research import (
+    SimulatedTrade,
+    build_abcs_signals,
+    compare_variants,
+    simulate_trade_path,
+)
+from holm.scanner import MAJOR_CRYPTO_PRIORITY
+
+
+TIMEFRAMES = ("15m", "1h", "4h", "1d")
+TIMEFRAME_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+
+
+def _load_klines(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
+        for item in csv.DictReader(handle):
+            row = {
+                "timestamp": int(item["open_time"]),
+                "close_time": int(item["close_time"]),
+                "open": float(item["open"]),
+                "high": float(item["high"]),
+                "low": float(item["low"]),
+                "close": float(item["close"]),
+                "volume": float(item["volume"]),
+            }
+            if (
+                row["timestamp"] >= 0 and row["close_time"] >= row["timestamp"]
+                and row["low"] > 0 and row["high"] >= max(row["open"], row["close"])
+                and row["low"] <= min(row["open"], row["close"])
+                and row["volume"] >= 0
+            ):
+                rows.append(row)
+    rows.sort(key=lambda item: item["timestamp"])
+    deduped = {row["timestamp"]: row for row in rows}
+    return [deduped[key] for key in sorted(deduped)]
+
+
+def _load_trade_flow(path: Path) -> dict[int, dict[str, float | int | bool]]:
+    result = {}
+    if not path.exists():
+        return result
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            try:
+                timestamp = int(row["bar_open_ms"])
+                values = {
+                    "delta": float(row["delta"]),
+                    "total_volume": float(row["total_volume"]),
+                    "vwap": float(row["vwap"]),
+                    "poc": float(row["poc"]),
+                    "trade_count": int(row["trade_count"]),
+                    "complete": row["complete"].strip().lower() == "true",
+                }
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            if (
+                values["complete"] and values["total_volume"] > 0
+                and all(math.isfinite(float(values[key])) for key in ("delta", "vwap", "poc"))
+            ):
+                result[timestamp] = values
+    return result
+
+
+def _scanner_assignments(
+    candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
+) -> dict[int, set[str]]:
+    major = set(MAJOR_CRYPTO_PRIORITY)
+    candidates: dict[int, list[tuple[str, float]]] = defaultdict(list)
+    for symbol, frames in candles_by_symbol.items():
+        candles = frames.get("15m", [])
+        for index in range(95, len(candles)):
+            window = candles[index - 95:index + 1]
+            close = float(candles[index]["close"])
+            if close <= 0:
+                continue
+            high = max(float(item["high"]) for item in window)
+            low = min(float(item["low"]) for item in window)
+            range_pct = (high - low) / close * 100
+            candidates[int(candles[index]["close_time"])].append((symbol, range_pct))
+    result: dict[int, set[str]] = {}
+    for timestamp, values in candidates.items():
+        non_major = [(symbol, value) for symbol, value in values if symbol not in major]
+        non_major.sort(key=lambda item: item[1], reverse=True)
+        count = max(1, math.ceil(len(non_major) * 0.2)) if non_major else 0
+        result[timestamp] = {symbol for symbol, _ in non_major[:count]}
+    return result
+
+
+def _scanner_for(symbol: str, timestamp: int, high_vol: dict[int, set[str]]) -> str:
+    if symbol in set(MAJOR_CRYPTO_PRIORITY):
+        return "major_liquidity"
+    if symbol in high_vol.get(timestamp, set()):
+        return "high_volatility"
+    bucket = hashlib.sha256(symbol.encode("utf-8")).digest()[0] % 7 + 1
+    return f"discovery_{bucket:02d}"
+
+
+def _coverage(
+    candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
+    missing_archives: list[str],
+) -> dict[str, Any]:
+    report: dict[str, Any] = {"missing_archives": missing_archives, "symbols": {}}
+    for symbol, frames in candles_by_symbol.items():
+        report["symbols"][symbol] = {}
+        for timeframe in TIMEFRAMES:
+            rows = frames.get(timeframe, [])
+            interval = TIMEFRAME_MS[timeframe]
+            gaps = sum(
+                max(0, (rows[index]["timestamp"] - rows[index - 1]["timestamp"]) // interval - 1)
+                for index in range(1, len(rows))
+            )
+            report["symbols"][symbol][timeframe] = {
+                "candles": len(rows),
+                "first_close_ms": rows[0]["close_time"] if rows else None,
+                "last_close_ms": rows[-1]["close_time"] if rows else None,
+                "missing_intervals": gaps,
+            }
+    return report
+
+
+def _group_metrics(
+    trades: list[SimulatedTrade], key: str, risk_per_trade_pct: float
+) -> dict[str, Any]:
+    values = sorted({getattr(trade, key) for trade in trades})
+    return {
+        str(value): compare_variants(
+            [trade for trade in trades if getattr(trade, key) == value],
+            risk_per_trade_pct=risk_per_trade_pct,
+        )
+        for value in values
+    }
+
+
+def run_replay(
+    dataset_dir: Path,
+    *,
+    min_quality_score: int = 75,
+    fee_bps_per_side: float = 5.0,
+    slippage_bps_per_side: float = 3.0,
+    risk_per_trade_pct: float = 1.0,
+    max_bars: int = 500,
+) -> dict[str, Any]:
+    symbols = sorted(
+        path.name.removesuffix("_15m.csv.gz")
+        for path in dataset_dir.glob("*_15m.csv.gz")
+    )
+    if not symbols:
+        raise ValueError("No 15m kline datasets found")
+    candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    flows_by_symbol: dict[str, dict[int, dict[str, float | int | bool]]] = {}
+    for symbol in symbols:
+        candles_by_symbol[symbol] = {}
+        for timeframe in TIMEFRAMES:
+            path = dataset_dir / f"{symbol}_{timeframe}.csv.gz"
+            if path.exists():
+                candles_by_symbol[symbol][timeframe] = _load_klines(path)
+        flows_by_symbol[symbol] = _load_trade_flow(
+            dataset_dir / f"{symbol}_aggTrades_15m.csv.gz"
+        )
+
+    high_vol_roles = _scanner_assignments(candles_by_symbol)
+    trades: list[SimulatedTrade] = []
+    near_ready_counts = {variant: 0 for variant in ("A", "B", "C")}
+    signal_counts = {variant: 0 for variant in ("A", "B", "C")}
+
+    for symbol, frames in candles_by_symbol.items():
+        flow_by_bar = flows_by_symbol[symbol]
+        close_times = {
+            timeframe: [int(row["close_time"]) for row in rows]
+            for timeframe, rows in frames.items()
+        }
+        for timeframe in TIMEFRAMES:
+            candles = frames.get(timeframe, [])
+            if len(candles) < 82:
+                continue
+            next_allowed = {variant: 0 for variant in ("A", "B", "C")}
+            for index in range(80, len(candles) - 1):
+                current = candles[index]
+                signal_close = int(current["close_time"])
+                context: dict[str, list[dict[str, Any]]] = {}
+                for context_tf, context_rows in frames.items():
+                    end_index = bisect.bisect_right(
+                        close_times[context_tf], signal_close
+                    )
+                    history = context_rows[max(0, end_index - 250):end_index]
+                    if len(history) >= 30:
+                        context[context_tf] = history
+                if len(context.get(timeframe, [])) < 40:
+                    continue
+
+                flow = {}
+                fifteen = frames.get("15m", [])
+                if fifteen:
+                    pos = bisect.bisect_right(
+                        close_times["15m"], signal_close
+                    )
+                    if pos:
+                        latest_15m = fifteen[pos - 1]
+                        summary = flow_by_bar.get(int(latest_15m["timestamp"]))
+                        if summary:
+                            flow["15m"] = summary
+
+                signals = build_abcs_signals(
+                    symbol, timeframe, context[timeframe],
+                    min_quality_score=min_quality_score,
+                    live_price=float(current["close"]),
+                    context_candles=context,
+                    order_flow=flow or None,
+                )
+                for variant, signal in signals.items():
+                    signal_counts[variant] += 1
+                    if index < next_allowed[variant]:
+                        continue
+                    if signal.near_ready:
+                        near_ready_counts[variant] += 1
+                    if not signal.ready or not signal.plan:
+                        continue
+                    scanner = _scanner_for(
+                        symbol, signal_close, high_vol_roles
+                    )
+                    trade = simulate_trade_path(
+                        candles[index + 1:],
+                        variant=variant,
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        signal_candle_open_ms=int(current["timestamp"]),
+                        direction=signal.direction,
+                        plan=signal.plan,
+                        regime=signal.regime,
+                        scanner=scanner,
+                        strategy_ids=signal.strategy_ids,
+                        fee_bps_per_side=fee_bps_per_side,
+                        slippage_bps_per_side=slippage_bps_per_side,
+                        max_bars=max_bars,
+                    )
+                    trades.append(trade)
+                    next_allowed[variant] = index + max(1, trade.bars_held)
+
+    timestamps = sorted({trade.signal_timestamp_ms for trade in trades})
+    train_end = timestamps[int(len(timestamps) * 0.6)] if timestamps else None
+    validation_end = timestamps[int(len(timestamps) * 0.8)] if timestamps else None
+    splits = {}
+    for name, lower, upper in (
+        ("train", None, train_end),
+        ("validation", train_end, validation_end),
+        ("out_of_sample", validation_end, None),
+    ):
+        subset = [
+            trade for trade in trades
+            if (lower is None or trade.signal_timestamp_ms > lower)
+            and (upper is None or trade.signal_timestamp_ms <= upper)
+        ]
+        splits[name] = compare_variants(
+            subset, risk_per_trade_pct=risk_per_trade_pct
+        )
+
+    manifest_path = dataset_dir / "manifest.json"
+    manifest = (
+        json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest_path.exists() else {}
+    )
+    return {
+        "schema_version": 1,
+        "experiment": "A=current baseline; B=hybrid fixed weights; C=hybrid adaptive weights",
+        "cost_assumptions": {
+            "fee_bps_per_side": fee_bps_per_side,
+            "slippage_bps_per_side": slippage_bps_per_side,
+            "risk_per_trade_pct_for_drawdown": risk_per_trade_pct,
+        },
+        "primary_metrics": compare_variants(
+            trades, risk_per_trade_pct=risk_per_trade_pct
+        ),
+        "by_timeframe": _group_metrics(trades, "timeframe", risk_per_trade_pct),
+        "by_regime": _group_metrics(trades, "regime", risk_per_trade_pct),
+        "by_scanner": _group_metrics(trades, "scanner", risk_per_trade_pct),
+        "chronological_splits": splits,
+        "near_ready_events_not_counted_as_trades": near_ready_counts,
+        "candidate_evaluations": signal_counts,
+        "coverage": _coverage(
+            candles_by_symbol, manifest.get("missing_archives", [])
+        ),
+        "trade_count": len(trades),
+        "trades": [trade.__dict__ for trade in trades],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Run identical-snapshot A/B/C replay on a Binance Vision dataset"
+    )
+    parser.add_argument("--dataset-dir", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=Path("abcs-report.json"))
+    parser.add_argument("--min-score", type=int, default=75)
+    parser.add_argument("--fee-bps-per-side", type=float, default=5.0)
+    parser.add_argument("--slippage-bps-per-side", type=float, default=3.0)
+    parser.add_argument("--risk-per-trade-pct", type=float, default=1.0)
+    parser.add_argument("--max-bars", type=int, default=500)
+    args = parser.parse_args()
+    report = run_replay(
+        args.dataset_dir,
+        min_quality_score=args.min_score,
+        fee_bps_per_side=args.fee_bps_per_side,
+        slippage_bps_per_side=args.slippage_bps_per_side,
+        risk_per_trade_pct=args.risk_per_trade_pct,
+        max_bars=args.max_bars,
+    )
+    args.output.write_text(
+        json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    print(json.dumps({
+        "output": str(args.output),
+        "trade_count": report["trade_count"],
+        "metrics": report["primary_metrics"],
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
