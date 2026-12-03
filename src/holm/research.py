@@ -90,11 +90,16 @@ def build_abcs_signals(
     live_price: float | None = None,
     context_candles: dict[str, list[dict[str, Any]]] | None = None,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    enabled_families: set[str] | None = None,
+    enabled_strategies: set[str] | None = None,
 ) -> dict[str, VariantSignal]:
     """Create A/B/C candidates from one and the same closed-candle snapshot."""
     baseline = analyze_candles(symbol, candles, min_quality_score)
     hybrid = evaluate_hybrid(
-        context_candles or {timeframe: candles}, order_flow=order_flow
+        context_candles or {timeframe: candles},
+        order_flow=order_flow,
+        enabled_families=enabled_families,
+        enabled_strategies=enabled_strategies,
     )
     price = float(live_price if live_price is not None else candles[-1]["close"])
     evidence_ids = tuple(sorted({item.strategy for item in hybrid.evidence}))
@@ -130,7 +135,7 @@ def build_abcs_signals(
             ready=bool(plan and readiness == 100),
             near_ready=bool(plan and 90 <= near_score < 100),
             plan=plan,
-            strategy_ids=evidence_ids,
+            strategy_ids=() if variant == "A" else evidence_ids,
         )
     return output
 
