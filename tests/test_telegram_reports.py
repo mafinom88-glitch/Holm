@@ -1,8 +1,10 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 import holm.telegram_bot as telegram_bot
+from holm.engine_runtime import EngineRegistry
 from holm.telegram_bot import _render
 
 
@@ -1256,9 +1258,6 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
             "created_at_ms": 1, "last_checked_at_ms": 1,
         },
     }
-    from holm.engine_runtime import EngineRegistry
-    import asyncio
-
     app = SimpleNamespace(bot_data={
         "settings": SimpleNamespace(
             min_signal_score=75, crypto_symbols_per_cycle=15,
