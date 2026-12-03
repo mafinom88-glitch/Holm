@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time
 from math import isfinite
 from pathlib import Path
@@ -184,6 +185,7 @@ def collect_dataset(
     intervals: list[str] | None = None,
     include_aggtrades: bool = True,
     client: httpx.Client | None = None,
+    workers: int = 4,
 ) -> dict[str, Any]:
     intervals = intervals or list(INTERVALS)
     if any(interval not in INTERVALS for interval in intervals):
@@ -215,85 +217,116 @@ def collect_dataset(
         next_month, time.min, tzinfo=UTC
     ).timestamp() * 1000) - 1
 
-    try:
-        for symbol in manifest["symbols"]:
-            jobs = [(interval, False) for interval in intervals]
-            if include_aggtrades:
-                jobs.append((None, True))
-            for interval, aggregate_trades in jobs:
-                name = (
-                    f"{symbol}_aggTrades_15m.csv.gz" if aggregate_trades
-                    else f"{symbol}_{interval}.csv.gz"
-                )
-                destination = output_dir / name
-                if destination.exists():
-                    raise FileExistsError(
-                        f"{destination} already exists; use a clean output directory"
-                    )
-                columns = AGG_TRADE_COLUMNS if aggregate_trades else KLINE_COLUMNS
-                rows_written = 0
-                first_timestamp = None
-                last_timestamp = None
-                header_written = destination.exists() and destination.stat().st_size > 0
+    if workers < 1 or workers > 8:
+        raise ValueError("workers must be between 1 and 8")
 
-                with gzip.open(destination, "at", encoding="utf-8", newline="") as compressed:
-                    writer = csv.writer(compressed)
-                    if not header_written:
-                        writer.writerow(columns)
-                        header_written = True
-                    for year, month in _month_range(start_month, end_month):
-                        url, checksum_url = _archive_paths(
-                            symbol, year, month, interval=interval,
-                            aggregate_trades=aggregate_trades,
+    def collect_one_file(job: tuple[str, str | None, bool]) -> dict[str, Any]:
+        symbol, interval, aggregate_trades = job
+        name = (
+            f"{symbol}_aggTrades_15m.csv.gz" if aggregate_trades
+            else f"{symbol}_{interval}.csv.gz"
+        )
+        destination = output_dir / name
+        if destination.exists():
+            raise FileExistsError(
+                f"{destination} already exists; use a clean output directory"
+            )
+        columns = AGG_TRADE_COLUMNS if aggregate_trades else KLINE_COLUMNS
+        rows_written = 0
+        first_timestamp = None
+        last_timestamp = None
+        file_artifacts = []
+        missing = []
+
+        with gzip.open(destination, "wt", encoding="utf-8", newline="") as compressed:
+            writer = csv.writer(compressed)
+            writer.writerow(columns)
+            for year, month in _month_range(start_month, end_month):
+                url, checksum_url = _archive_paths(
+                    symbol, year, month, interval=interval,
+                    aggregate_trades=aggregate_trades,
+                )
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    archive_path = Path(temp_dir) / "archive.zip"
+                    with http.stream("GET", url) as response:
+                        if response.status_code == 404:
+                            missing.append(url)
+                            continue
+                        response.raise_for_status()
+                        with archive_path.open("wb") as archive_file:
+                            for chunk in response.iter_bytes(1024 * 1024):
+                                archive_file.write(chunk)
+                    checksum_response = http.get(checksum_url)
+                    checksum_response.raise_for_status()
+                    expected = _read_checksum(checksum_response.content)
+                    archive_sha = _verify_sha256(archive_path, expected)
+                    if aggregate_trades:
+                        rows = _extract_aggregate_trade_bars(
+                            archive_path, start_ms=start_ms, end_ms=end_ms
                         )
-                        with tempfile.TemporaryDirectory() as temp_dir:
-                            archive_path = Path(temp_dir) / "archive.zip"
-                            with http.stream("GET", url) as response:
-                                if response.status_code == 404:
-                                    manifest["missing_archives"].append(url)
-                                    continue
-                                response.raise_for_status()
-                                with archive_path.open("wb") as archive_file:
-                                    for chunk in response.iter_bytes(1024 * 1024):
-                                        archive_file.write(chunk)
-                            checksum_response = http.get(checksum_url)
-                            checksum_response.raise_for_status()
-                            expected = _read_checksum(checksum_response.content)
-                            archive_sha = _verify_sha256(archive_path, expected)
-                            if aggregate_trades:
-                                rows = _extract_aggregate_trade_bars(
-                                    archive_path, start_ms=start_ms, end_ms=end_ms
-                                )
-                            else:
-                                rows, _ = _extract_rows(
-                                    archive_path, aggregate_trades=False,
-                                    start_ms=start_ms, end_ms=end_ms,
-                                )
-                            for row in rows:
-                                timestamp = int(row[0])
-                                writer.writerow(row)
-                                rows_written += 1
-                                first_timestamp = timestamp if first_timestamp is None else min(
-                                    first_timestamp, timestamp
-                                )
-                                last_timestamp = timestamp if last_timestamp is None else max(
-                                    last_timestamp, timestamp
-                                )
-                            manifest["artifacts"].append({
-                                "url": url,
-                                "sha256": archive_sha,
-                                "rows": len(rows),
-                                "symbol": symbol,
-                                "interval": interval or "aggTrades",
-                                "month": f"{year}-{month:02d}",
-                            })
-                manifest.setdefault("files", []).append({
-                    "path": name,
-                    "rows": rows_written,
-                    "first_timestamp": first_timestamp,
-                    "last_timestamp": last_timestamp,
-                    "sha256": _hash_file(destination),
-                })
+                    else:
+                        rows, _ = _extract_rows(
+                            archive_path, aggregate_trades=False,
+                            start_ms=start_ms, end_ms=end_ms,
+                        )
+                    for row in rows:
+                        timestamp = int(row[0])
+                        writer.writerow(row)
+                        rows_written += 1
+                        first_timestamp = (
+                            timestamp if first_timestamp is None
+                            else min(first_timestamp, timestamp)
+                        )
+                        last_timestamp = (
+                            timestamp if last_timestamp is None
+                            else max(last_timestamp, timestamp)
+                        )
+                    file_artifacts.append({
+                        "url": url,
+                        "sha256": archive_sha,
+                        "rows": len(rows),
+                        "symbol": symbol,
+                        "interval": interval or "aggTrades",
+                        "month": f"{year}-{month:02d}",
+                    })
+
+        return {
+            "file": {
+                "path": name,
+                "rows": rows_written,
+                "first_timestamp": first_timestamp,
+                "last_timestamp": last_timestamp,
+                "sha256": _hash_file(destination),
+            },
+            "artifacts": file_artifacts,
+            "missing_archives": missing,
+        }
+
+    try:
+        jobs = [
+            (symbol, interval, aggregate_trades)
+            for symbol in manifest["symbols"]
+            for interval, aggregate_trades in (
+                [(value, False) for value in intervals]
+                + ([(None, True)] if include_aggtrades else [])
+            )
+        ]
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(collect_one_file, jobs))
+
+        manifest["files"] = sorted(
+            (result["file"] for result in results),
+            key=lambda item: item["path"],
+        )
+        manifest["artifacts"] = sorted(
+            (artifact for result in results for artifact in result["artifacts"]),
+            key=lambda item: (
+                item["symbol"], item["interval"], item["month"]
+            ),
+        )
+        manifest["missing_archives"] = sorted(
+            url for result in results for url in result["missing_archives"]
+        )
         manifest_path = output_dir / "manifest.json"
         manifest_path.write_text(
             json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
@@ -314,11 +347,13 @@ def main() -> None:
     parser.add_argument("--intervals", nargs="+", default=list(INTERVALS))
     parser.add_argument("--output", type=Path, default=Path("research/data"))
     parser.add_argument("--skip-aggtrades", action="store_true")
+    parser.add_argument("--workers", type=int, default=4, help="Concurrent archive groups (1-8)")
     args = parser.parse_args()
     manifest = collect_dataset(
         args.symbols, args.start_month, args.end_month, args.output,
         intervals=args.intervals,
         include_aggtrades=not args.skip_aggtrades,
+        workers=args.workers,
     )
     print(json.dumps({
         "files": len(manifest.get("files", [])),
