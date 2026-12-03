@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import hashlib
+import io
+import json
+import tempfile
+import zipfile
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+
+BASE_URL = "https://data.binance.vision"
+INTERVALS = ("15m", "1h", "4h", "1d")
+KLINE_COLUMNS = (
+    "open_time", "open", "high", "low", "close", "volume", "close_time",
+    "quote_volume", "trade_count", "taker_buy_base_volume",
+    "taker_buy_quote_volume", "ignore",
+)
+AGG_TRADE_COLUMNS = (
+    "aggregate_trade_id", "price", "quantity", "first_trade_id",
+    "last_trade_id", "timestamp", "buyer_is_maker",
+)
+
+
+def _month_range(start_month: str, end_month: str) -> list[tuple[int, int]]:
+    start = date.fromisoformat(f"{start_month}-01")
+    end = date.fromisoformat(f"{end_month}-01")
+    if start > end:
+        raise ValueError("start month must not be after end month")
+    result = []
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        result.append((year, month))
+        month += 1
+        if month == 13:
+            year += 1
+            month = 1
+    return result
+
+
+def _archive_paths(
+    symbol: str, year: int, month: int, *, interval: str | None,
+    aggregate_trades: bool,
+) -> tuple[str, str]:
+    month_text = f"{year}-{month:02d}"
+    if aggregate_trades:
+        directory = f"data/futures/um/monthly/aggTrades/{symbol}"
+        filename = f"{symbol}-aggTrades-{month_text}.zip"
+    else:
+        if interval not in INTERVALS:
+            raise ValueError(f"Unsupported research interval: {interval}")
+        directory = f"data/futures/um/monthly/klines/{symbol}/{interval}"
+        filename = f"{symbol}-{interval}-{month_text}.zip"
+    return f"{BASE_URL}/{directory}/{filename}", f"{BASE_URL}/{directory}/{filename}.CHECKSUM"
+
+
+def _read_checksum(content: bytes) -> str:
+    parts = content.decode("ascii").strip().split()
+    if not parts or len(parts[0]) != 64:
+        raise ValueError("Invalid Binance archive checksum file")
+    return parts[0].lower()
+
+
+def _verify_sha256(path: Path, expected: str) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    if actual != expected.lower():
+        raise ValueError(f"SHA-256 mismatch for {path.name}")
+    return actual
+
+
+def _extract_rows(
+    archive_path: Path,
+    *,
+    aggregate_trades: bool,
+    start_ms: int,
+    end_ms: int,
+) -> tuple[list[list[str]], int]:
+    columns = AGG_TRADE_COLUMNS if aggregate_trades else KLINE_COLUMNS
+    timestamp_index = 5 if aggregate_trades else 0
+    rows: list[list[str]] = []
+    with zipfile.ZipFile(archive_path) as archive:
+        csv_names = [name for name in archive.namelist() if name.lower().endswith(".csv")]
+        if len(csv_names) != 1:
+            raise ValueError("Expected exactly one CSV member in Binance archive")
+        with archive.open(csv_names[0]) as binary:
+            text = io.TextIOWrapper(binary, encoding="utf-8", newline="")
+            reader = csv.reader(text)
+            for row in reader:
+                if len(row) < len(columns):
+                    continue
+                try:
+                    timestamp = int(row[timestamp_index])
+                except (TypeError, ValueError):
+                    # Binance archives may include a header row.
+                    continue
+                if start_ms <= timestamp <= end_ms:
+                    rows.append(row[:len(columns)])
+    return rows, len(columns)
+
+
+def collect_dataset(
+    symbols: list[str],
+    start_month: str,
+    end_month: str,
+    output_dir: Path,
+    *,
+    intervals: list[str] | None = None,
+    include_aggtrades: bool = True,
+    client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    intervals = intervals or list(INTERVALS)
+    if any(interval not in INTERVALS for interval in intervals):
+        raise ValueError("Unsupported interval requested")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    own_client = client is None
+    http = client or httpx.Client(timeout=60.0, follow_redirects=True)
+    manifest: dict[str, Any] = {
+        "schema_version": 1,
+        "market": "Binance USD-M Futures",
+        "source": BASE_URL,
+        "symbols": sorted({symbol.upper() for symbol in symbols}),
+        "months": [f"{year}-{month:02d}" for year, month in _month_range(start_month, end_month)],
+        "intervals": intervals,
+        "aggregate_trades_included": include_aggtrades,
+        "artifacts": [],
+        "missing_archives": [],
+    }
+    start_ms = int(date.fromisoformat(f"{start_month}-01").strftime("%s")) * 1000
+    end_date = date.fromisoformat(f"{end_month}-01")
+    if end_date.month == 12:
+        next_month = date(end_date.year + 1, 1, 1)
+    else:
+        next_month = date(end_date.year, end_date.month + 1, 1)
+    end_ms = int(next_month.strftime("%s")) * 1000 - 1
+
+    try:
+        for symbol in manifest["symbols"]:
+            jobs = [(interval, False) for interval in intervals]
+            if include_aggtrades:
+                jobs.append((None, True))
+            for interval, aggregate_trades in jobs:
+                name = (
+                    f"{symbol}_aggTrades.csv.gz" if aggregate_trades
+                    else f"{symbol}_{interval}.csv.gz"
+                )
+                destination = output_dir / name
+                columns = AGG_TRADE_COLUMNS if aggregate_trades else KLINE_COLUMNS
+                rows_written = 0
+                first_timestamp = None
+                last_timestamp = None
+                header_written = destination.exists() and destination.stat().st_size > 0
+
+                with gzip.open(destination, "at", encoding="utf-8", newline="") as compressed:
+                    writer = csv.writer(compressed)
+                    if not header_written:
+                        writer.writerow(columns)
+                        header_written = True
+                    for year, month in _month_range(start_month, end_month):
+                        url, checksum_url = _archive_paths(
+                            symbol, year, month, interval=interval,
+                            aggregate_trades=aggregate_trades,
+                        )
+                        with tempfile.TemporaryDirectory() as temp_dir:
+                            archive_path = Path(temp_dir) / "archive.zip"
+                            response = http.get(url)
+                            if response.status_code == 404:
+                                manifest["missing_archives"].append(url)
+                                continue
+                            response.raise_for_status()
+                            archive_path.write_bytes(response.content)
+                            checksum_response = http.get(checksum_url)
+                            checksum_response.raise_for_status()
+                            expected = _read_checksum(checksum_response.content)
+                            archive_sha = _verify_sha256(archive_path, expected)
+                            rows, _ = _extract_rows(
+                                archive_path, aggregate_trades=aggregate_trades,
+                                start_ms=start_ms, end_ms=end_ms,
+                            )
+                            for row in rows:
+                                timestamp = int(row[5] if aggregate_trades else row[0])
+                                writer.writerow(row)
+                                rows_written += 1
+                                first_timestamp = timestamp if first_timestamp is None else min(
+                                    first_timestamp, timestamp
+                                )
+                                last_timestamp = timestamp if last_timestamp is None else max(
+                                    last_timestamp, timestamp
+                                )
+                            manifest["artifacts"].append({
+                                "url": url,
+                                "sha256": archive_sha,
+                                "rows": len(rows),
+                                "symbol": symbol,
+                                "interval": interval or "aggTrades",
+                                "month": f"{year}-{month:02d}",
+                            })
+                manifest.setdefault("files", []).append({
+                    "path": name,
+                    "rows": rows_written,
+                    "first_timestamp": first_timestamp,
+                    "last_timestamp": last_timestamp,
+                    "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+                })
+        manifest_path = output_dir / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        return manifest
+    finally:
+        if own_client:
+            http.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Download checksum-verified public Binance USD-M research data"
+    )
+    parser.add_argument("--symbols", nargs="+", required=True)
+    parser.add_argument("--start-month", required=True, help="YYYY-MM")
+    parser.add_argument("--end-month", required=True, help="YYYY-MM")
+    parser.add_argument("--intervals", nargs="+", default=list(INTERVALS))
+    parser.add_argument("--output", type=Path, default=Path("research/data"))
+    parser.add_argument("--skip-aggtrades", action="store_true")
+    args = parser.parse_args()
+    manifest = collect_dataset(
+        args.symbols, args.start_month, args.end_month, args.output,
+        intervals=args.intervals,
+        include_aggtrades=not args.skip_aggtrades,
+    )
+    print(json.dumps({
+        "files": len(manifest.get("files", [])),
+        "artifacts": len(manifest["artifacts"]),
+        "missing_archives": len(manifest["missing_archives"]),
+        "output": str(args.output),
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
