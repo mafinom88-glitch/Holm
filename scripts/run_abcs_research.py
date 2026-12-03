@@ -227,18 +227,25 @@ def _coverage(
             for index in range(1, len(ordered))
         )
         order_flow_report[symbol] = {
-            "complete_15m_bars": observed,
-            "expected_15m_bars_in_kline_span": expected,
-            "missing_15m_bars_vs_kline_span": max(0, expected - observed),
-            "internal_timestamp_gaps": gaps,
-            "coverage_pct_vs_kline_span": (
+            # aggTrades only emits intervals containing at least one trade.
+            # An absent interval is therefore not evidence of a missing archive
+            # or data loss; it may simply have had no trades.
+            "trade_active_15m_bars": observed,
+            "kline_15m_intervals_in_span": expected,
+            "intervals_without_recorded_trades": max(0, expected - observed),
+            "gaps_between_trade_active_bars": gaps,
+            "trade_activity_pct_of_kline_span": (
                 round(observed / expected * 100, 2) if expected else None
             ),
             "total_aggregate_trades": sum(
                 int(value.get("trade_count", 0)) for value in rows.values()
             ),
-            "first_bar_open_ms": ordered[0] if ordered else None,
-            "last_bar_open_ms": ordered[-1] if ordered else None,
+            "first_trade_active_bar_open_ms": ordered[0] if ordered else None,
+            "last_trade_active_bar_open_ms": ordered[-1] if ordered else None,
+            "interpretation": (
+                "Trade activity density only; not data completeness. "
+                "No-trade intervals are not classified as data gaps."
+            ),
         }
     report["order_flow"] = order_flow_report
     return report
