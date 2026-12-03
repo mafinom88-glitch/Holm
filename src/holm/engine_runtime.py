@@ -194,7 +194,9 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
         plan = getattr(frame, "plan", None) or {}
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
-            if 0 < low < high:
+            entry_low = float(plan["entry_low"])
+            entry_high = float(plan["entry_high"])
+            if 0 < low < high and low == entry_low and high == entry_high:
                 ict_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
@@ -209,16 +211,21 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             entry_high = float(plan["entry_high"])
             stop = float(plan["stop_loss"])
             target = float(plan["take_profit"])
-            rr = float(plan["risk_reward"])
+            declared_rr = float(plan["risk_reward"])
             direction = getattr(frame, "direction", "")
-            geometry = (
-                0 < stop < entry_low <= entry_high < target
-                if direction == "BUY"
-                else 0 < target < entry_low <= entry_high < stop
-                if direction == "SELL"
-                else False
-            )
-            if geometry and rr >= 1.5:
+            if direction == "BUY":
+                geometry = 0 < stop < entry_low <= entry_high < target
+                risk = entry_high - stop
+                reward = target - entry_high
+            elif direction == "SELL":
+                geometry = 0 < target < entry_low <= entry_high < stop
+                risk = stop - entry_low
+                reward = entry_low - target
+            else:
+                geometry = False
+                risk = reward = 0.0
+            actual_rr = reward / risk if risk > 0 else 0.0
+            if geometry and declared_rr >= 1.5 and actual_rr >= 1.5:
                 risk_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
