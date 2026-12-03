@@ -21,6 +21,7 @@ class SimulatedTrade:
     variant: str
     symbol: str
     timeframe: str
+    signal_timestamp_ms: int
     regime: str
     scanner: str
     outcome: str
@@ -193,6 +194,7 @@ def simulate_trade_path(
         "variant": variant,
         "symbol": symbol,
         "timeframe": timeframe,
+        "signal_timestamp_ms": signal_candle_open_ms,
         "regime": regime,
         "scanner": scanner,
         "strategy_ids": strategy_ids,
@@ -345,10 +347,15 @@ def summarize_trades(
     }
 
 
-def compare_variants(trades: list[SimulatedTrade]) -> dict[str, dict[str, Any]]:
+def compare_variants(
+    trades: list[SimulatedTrade], *, risk_per_trade_pct: float | None = None
+) -> dict[str, dict[str, Any]]:
     variants = sorted({trade.variant for trade in trades})
     return {
-        variant: summarize_trades([trade for trade in trades if trade.variant == variant])
+        variant: summarize_trades(
+            [trade for trade in trades if trade.variant == variant],
+            risk_per_trade_pct=risk_per_trade_pct,
+        )
         for variant in variants
     }
 
