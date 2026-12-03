@@ -106,9 +106,17 @@ def build_abcs_signals(
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
     precomputed_evidence: tuple[list[Any], list[str], str] | None = None,
+    include_baseline: bool = True,
 ) -> dict[str, VariantSignal]:
-    """Create A/B/C candidates from one and the same closed-candle snapshot."""
-    baseline = analyze_candles(symbol, candles, min_quality_score)
+    """Create candidates from one closed-candle snapshot.
+
+    Isolated hybrid ablations can skip the unrelated baseline analysis to avoid
+    repeating its CPU-heavy candle scan for every family/strategy variant.
+    """
+    baseline = (
+        analyze_candles(symbol, candles, min_quality_score)
+        if include_baseline else None
+    )
     hybrid = evaluate_hybrid(
         context_candles or {timeframe: candles},
         order_flow=order_flow,
@@ -120,11 +128,16 @@ def build_abcs_signals(
     )
     price = float(live_price if live_price is not None else candles[-1]["close"])
     evidence_ids = tuple(sorted({item.strategy for item in hybrid.evidence}))
-    candidates = (
-        ("A", baseline.direction, baseline.score, baseline.status == "ALERT_CANDIDATE", False),
+    candidates = []
+    if baseline is not None:
+        candidates.append((
+            "A", baseline.direction, baseline.score,
+            baseline.status == "ALERT_CANDIDATE", False,
+        ))
+    candidates.extend((
         ("B", hybrid.fixed_direction, hybrid.fixed_quality_score, True, hybrid.conflict),
         ("C", hybrid.direction, hybrid.adaptive_quality_score, True, hybrid.conflict),
-    )
+    ))
     output: dict[str, VariantSignal] = {}
     for variant, direction, score, eligible, conflict in candidates:
         plan = None
