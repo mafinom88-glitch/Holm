@@ -2,6 +2,7 @@ import pytest
 
 from holm.analysis import Analysis
 from holm.config import Settings
+from holm.engine_runtime import EngineRegistry
 from holm.scanner import _combine_timeframes
 
 
@@ -223,7 +224,7 @@ async def test_scan_batch_runs_symbol_analyses_concurrently_with_worker_limit(mo
 
     monkeypatch.setattr(scanner, "analyze_crypto", fake_analyze)
     settings = Settings(scan_worker_count=3, analysis_timeout_seconds=3)
-    registry = __import__("holm.engine_runtime", fromlist=["EngineRegistry"]).EngineRegistry()
+    registry = EngineRegistry()
 
     results, _, _ = await scanner.scan_market_universe_batch(
         Client(), settings, 0, 8, engine_registry=registry,
