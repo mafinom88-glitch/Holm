@@ -253,3 +253,40 @@ def test_historical_readiness_matches_production_readiness_formula():
     assert historical == production == 65
     assert near_score == 90
     assert len(missing) == 2
+
+def test_isolated_hybrid_ablation_skips_baseline_analysis(monkeypatch):
+    from types import SimpleNamespace
+
+    import holm.research as research
+
+    def fail_baseline(*args, **kwargs):
+        raise AssertionError("baseline analysis must be skipped for isolated ablations")
+
+    monkeypatch.setattr(research, "analyze_candles", fail_baseline)
+    monkeypatch.setattr(
+        research, "evaluate_hybrid",
+        lambda frames, **kwargs: SimpleNamespace(
+            fixed_direction="BUY", fixed_quality_score=80,
+            direction="BUY", adaptive_quality_score=82,
+            regime="bull", conflict=False, evidence=(),
+        ),
+    )
+    monkeypatch.setattr(
+        research, "build_trade_plan",
+        lambda direction, candles, timeframe: _plan(),
+    )
+    candles = [
+        {
+            "timestamp": 0, "open": 100.0, "high": 100.5,
+            "low": 99.5, "close": 100.0, "volume": 100.0,
+        },
+        {
+            "timestamp": 900_000, "open": 100.0, "high": 101.0,
+            "low": 99.5, "close": 100.5, "volume": 100.0,
+        },
+    ]
+    signals = research.build_abcs_signals(
+        "BTCUSDT", "15m", candles, live_price=100.5,
+        include_baseline=False,
+    )
+    assert set(signals) == {"B", "C"}
