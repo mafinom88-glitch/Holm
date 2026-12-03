@@ -140,3 +140,33 @@ def test_malformed_aggregate_trade_data_is_not_used_as_order_flow():
     assert summarize_aggregate_trades([
         {"p": "nan", "q": "1", "m": False},
     ]) is None
+
+
+
+def test_family_and_strategy_ablation_filters_remove_other_evidence():
+    candles = _candles(trend=0.4)
+    family_result = evaluate_hybrid(
+        {"1h": candles}, enabled_families={"structure"}
+    )
+    strategy_result = evaluate_hybrid(
+        {"1h": candles}, enabled_strategies={"trend_alignment"}
+    )
+    assert family_result.family_scores
+    assert set(family_result.family_scores) == {"structure"}
+    assert strategy_result.evidence
+    assert {item.strategy for item in strategy_result.evidence} == {"trend_alignment"}
+
+
+def test_every_scanner_can_evaluate_identical_hybrid_library_with_fixed_or_adaptive_weights():
+    frames = {
+        "15m": _candles(trend=0.1),
+        "1h": _candles(trend=0.2),
+        "4h": _candles(trend=0.3),
+        "1d": _candles(trend=0.4),
+    }
+    fixed = evaluate_hybrid(frames, adaptive=False)
+    adaptive = evaluate_hybrid(frames, adaptive=True)
+    assert fixed.fixed_quality_score == fixed.adaptive_quality_score
+    assert adaptive.fixed_quality_score == fixed.fixed_quality_score
+    assert adaptive.adaptive_quality_score >= 0
+    assert {item.timeframe for item in adaptive.evidence} >= {"15m", "1h", "4h", "1d"}
