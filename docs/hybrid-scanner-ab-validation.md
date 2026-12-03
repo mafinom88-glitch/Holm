@@ -36,7 +36,7 @@ It does **not** yet provide a complete, separately testable implementation of Wy
 
 The current three validators mostly count/inspect evidence; they do not constitute independent strategy engines. The current `Analysis.score` is a fixed additive heuristic and mixes several correlated observations. The current performance database stores reported plan levels and later outcomes, but not the complete point-in-time market snapshots needed to replay A/B/C fairly. It currently supports win/loss/ambiguous/no-entry/no-exit review, not net-of-cost Profit Factor, Expectancy or Maximum Drawdown.
 
-The current public client fetches OHLCV klines and last price. Candle-derived VWAP/volume profile are estimates, not true trade-level measurements. True order-flow delta requires public aggregate trades (and possibly depth snapshots); these must be fetched selectively under a shared request budget and clearly marked unavailable when not fetched.
+The baseline public client fetches OHLCV klines and last price. The research branch adds candidate-only public aggregate-trade enrichment for the latest closed 15m bar. Binance documents `GET /fapi/v1/aggTrades` at IP weight 20 per request, with a maximum 1000 trades per page, a query window shorter than one hour and a 48-hour recent-history limit. The experimental client uses a shared per-cycle weight budget, bounded pagination and abstains if it cannot prove the requested window complete. Candle-derived VWAP/volume profile remain labeled estimates; trade VWAP, signed aggressor delta and POC are only used when complete aggregate-trade data are available. <https://developers.binance.info/en/docs/catalog/core-trading-derivatives-trading-usd-m-futures/api/rest-api/market-data>
 
 ## Target architecture
 
@@ -56,7 +56,7 @@ Every scanner calls the same versioned hybrid strategy library against an immuta
 - Cache key: venue, symbol, interval, candle close timestamp and data type.
 - Snapshot schema includes source, exchange timestamp, receive timestamp, freshness, completeness and quality flags.
 - Candle indicators are computed once per snapshot and reused by all strategy modules.
-- Order-flow/depth data are candidate-triggered, not fetched for every market. If unavailable or over budget, those strategy families abstain rather than inventing a signal.
+- Aggregate trades are candidate-triggered, not fetched for every market. The initial experimental per-cycle IP-weight budget is 100 (at most five single-page weight-20 requests; pagination consumes additional budget). If unavailable, incomplete or over budget, trade-level order-flow strategies abstain rather than inventing a signal.
 - Keep a bounded worker pool and explicit CPU/memory/request budgets. Measure actual VPS capacity before changing production concurrency. No unbounded task-per-market fan-out.
 - The 12-second target is a measured per-symbol completion objective/deadline, never an artificial sleep. Record p50/p95/p99 and timeout rates.
 
