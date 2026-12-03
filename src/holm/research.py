@@ -44,6 +44,7 @@ class VariantSignal:
     conflict: bool
     readiness_score: int
     near_ready_score: int
+    missing_conditions: tuple[str, ...]
     ready: bool
     near_ready: bool
     plan: dict[str, Any] | None
@@ -56,7 +57,7 @@ def _historical_readiness(
 ) -> tuple[int, int]:
     """Mirror current readiness gates and separately count two-soft-condition proximity."""
     if not candles or not _valid_plan(plan or {}, direction):
-        return 0, 0
+        return 0, 0, ()
     if not isfinite(live_price) or live_price <= 0:
         return 0, 0
     last = candles[-1]
@@ -74,11 +75,15 @@ def _historical_readiness(
     readiness += 15 if close_inside else 0
     readiness += 15 if directional else 0
     readiness += 20 if price_inside else 0
-    missing_soft = sum(not condition for condition in (
-        touched, close_inside, directional, price_inside,
-    ))
-    near_score = 100 - 5 * missing_soft
-    return readiness, near_score
+    conditions = (
+        ("entry_zone_not_touched", touched),
+        ("close_not_inside_entry_zone", close_inside),
+        ("directional_candle_not_confirmed", directional),
+        ("live_price_outside_entry_zone", price_inside),
+    )
+    missing = tuple(name for name, passed in conditions if not passed)
+    near_score = 100 - 5 * len(missing)
+    return readiness, near_score, missing
 
 
 def build_abcs_signals(
@@ -119,9 +124,9 @@ def build_abcs_signals(
             plan = build_trade_plan(direction, candles, timeframe)
         if plan and float(plan.get("risk_reward", 0.0)) < 1.5:
             plan = None
-        readiness, near_score = _historical_readiness(
+        readiness, near_score, missing = _historical_readiness(
             candles, direction, plan, price
-        ) if plan else (0, 0)
+        ) if plan else (0, 0, ())
         output[variant] = VariantSignal(
             variant=variant,
             symbol=symbol,
@@ -132,6 +137,7 @@ def build_abcs_signals(
             conflict=conflict,
             readiness_score=readiness,
             near_ready_score=near_score,
+            missing_conditions=missing,
             ready=bool(plan and readiness == 100),
             near_ready=bool(plan and 90 <= near_score < 100),
             plan=plan,
