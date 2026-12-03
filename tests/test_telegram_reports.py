@@ -1228,3 +1228,46 @@ async def test_waiting_command_shows_pending_setups_only_to_authorized_chat():
     assert len(replies) == 1
     assert "BTCUSDT" in replies[0]
     assert "لن تُرسل كصفقات إلا بعد اكتمال الشروط" in replies[0]
+
+
+@pytest.mark.asyncio
+async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(monkeypatch):
+    checked = []
+
+    async def fake_batch(client, settings, cursor, batch_size):
+        return [], cursor, [("futures", "BTCUSDT")]
+
+    async def fake_analyze(client, symbol, min_score, settings):
+        checked.append(symbol)
+        return SimpleNamespace(symbol=f"{symbol} Futures", timeframe_analyses={})
+
+    async def fake_send(app, results, active_key):
+        return None
+
+    monkeypatch.setattr(telegram_bot, "scan_market_universe_batch", fake_batch)
+    monkeypatch.setattr(telegram_bot, "analyze_crypto", fake_analyze)
+    monkeypatch.setattr(telegram_bot, "_send_changed_opportunities", fake_send)
+    monkeypatch.setattr(telegram_bot, "set_state", lambda *args, **kwargs: None)
+
+    queued = {
+        "BTCUSDT Futures:15m": {
+            "symbol": "BTCUSDT", "timeframe": "15m", "direction": "BUY",
+            "score": 88, "readiness": 60, "missing_condition": "wait",
+            "created_at_ms": 1, "last_checked_at_ms": 1,
+        },
+    }
+    app = SimpleNamespace(bot_data={
+        "settings": SimpleNamespace(
+            min_signal_score=75, crypto_symbols_per_cycle=12,
+        ),
+        "market_client": object(),
+        "crypto_scan_cursor": 0,
+        "crypto_universe_size": 0,
+        "known_market_symbols": set(),
+        "waiting_setups": queued,
+    })
+
+    await telegram_bot.scheduled_scan(SimpleNamespace(application=app))
+
+    assert checked == ["BTCUSDT"]
+    assert app.bot_data["waiting_setups"] == queued
