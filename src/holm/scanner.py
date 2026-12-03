@@ -10,6 +10,7 @@ from statistics import mean
 
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
+from holm.coordinator import coordinate_hybrid_results
 from holm.hybrid import evaluate_hybrid, summarize_aggregate_trades
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
@@ -382,6 +383,9 @@ async def scan_market_universe_batch(
                 result = await analyze_crypto(
                     client, symbol, settings.min_signal_score, settings,
                 )
+            result.scanner_engine = engine_name
+            for frame in result.timeframe_analyses.values():
+                frame.scanner_engine = engine_name
             if engine_registry and started is not None:
                 engine_registry.success(engine_name, started, items=1)
             return result
@@ -412,6 +416,17 @@ async def scan_market_universe_batch(
         for item, engine_name in batch_with_engines
     ))
     results = [result for result in scanned if result is not None]
+    coordinated = coordinate_hybrid_results(results)
+    for result in results:
+        result.coordinator_result = {
+            timeframe: coordinated[(result.symbol.upper(), timeframe)]
+            for timeframe in result.timeframe_analyses
+            if (result.symbol.upper(), timeframe) in coordinated
+        }
+        for timeframe, frame in result.timeframe_analyses.items():
+            frame.coordinator_result = coordinated.get(
+                (result.symbol.upper(), timeframe)
+            )
     return results, next_cursor, universe
 
 
