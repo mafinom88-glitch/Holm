@@ -55,11 +55,17 @@ def _historical_readiness(
     candles: list[dict[str, Any]], direction: str,
     plan: dict[str, Any] | None, live_price: float,
 ) -> tuple[int, int, tuple[str, ...]]:
-    """Mirror current readiness gates and separately count two-soft-condition proximity."""
+    """Mirror the production readiness formula; proximity remains a separate score."""
     if not candles or not _valid_plan(plan or {}, direction):
-        return 0, 0, ()
+        return 0, 0, ("valid_plan_missing",)
+    readiness = 10
+    if len(candles) < 2:
+        return readiness, 0, ("closed_confirmation_candle_unavailable",)
+    readiness += 15
     if not isfinite(live_price) or live_price <= 0:
-        return 0, 0, ()
+        return readiness, 0, ("live_price_unavailable",)
+    readiness += 10
+
     last = candles[-1]
     low, high = float(plan["entry_low"]), float(plan["entry_high"])
     touched = float(last["low"]) <= high and float(last["high"]) >= low
@@ -70,11 +76,11 @@ def _historical_readiness(
         else float(last["close"]) < float(last["open"])
     )
     price_inside = low <= live_price <= high
-    readiness = 10 + 15 + 10
     readiness += 15 if touched else 0
     readiness += 15 if close_inside else 0
     readiness += 15 if directional else 0
     readiness += 20 if price_inside else 0
+
     conditions = (
         ("entry_zone_not_touched", touched),
         ("close_not_inside_entry_zone", close_inside),
