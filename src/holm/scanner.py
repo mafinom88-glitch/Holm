@@ -41,6 +41,7 @@ def _combine_timeframes(
     live_price: float | None = None,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
     quote_volume_usdt: float | None = None,
+    scanner_role: str = "discovery",
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
@@ -50,12 +51,14 @@ def _combine_timeframes(
             order_flow={timeframe: (order_flow or {}).get(timeframe)}
             if (order_flow or {}).get(timeframe) else None,
             quote_volume_usdt=quote_volume_usdt,
+            scanner_role=scanner_role,
         )
         for timeframe, candles in candles_by_tf.items()
     }
     overall_hybrid = evaluate_hybrid(
         candles_by_tf, order_flow=order_flow,
         quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
     )
     for timeframe in TIMEFRAME_ORDER:
         result = analyses.get(timeframe)
@@ -158,7 +161,7 @@ def _invalid_frame(symbol: str, timeframe: str, quality: str, reason: str) -> An
 
 async def analyze_crypto(
     client: BinancePublicClient, symbol: str, min_score: int = 75,
-    settings: Settings | None = None
+    settings: Settings | None = None, scanner_role: str = "discovery"
 ) -> Analysis:
     async def fetch(interval: str) -> list:
         return await client.futures_klines(symbol, interval, 200)
@@ -226,7 +229,8 @@ async def analyze_crypto(
     entry_candles = candles_by_tf.get("15m")
     quote_volume = getattr(client, "quote_volume_by_symbol", {}).get(symbol)
     preliminary = evaluate_hybrid(
-        candles_by_tf, quote_volume_usdt=quote_volume
+        candles_by_tf, quote_volume_usdt=quote_volume,
+        scanner_role=scanner_role,
     )
     entry_analysis = analyses.get("15m")
     order_flow_candidate = (
@@ -380,8 +384,14 @@ async def scan_market_universe_batch(
         started = engine_registry.start(engine_name) if engine_registry else None
         try:
             async with asyncio.timeout(settings.analysis_timeout_seconds):
+                role = (
+                    "major_liquidity" if engine_name == "major_liquidity"
+                    else "high_volatility" if engine_name == "high_volatility"
+                    else "discovery"
+                )
                 result = await analyze_crypto(
                     client, symbol, settings.min_signal_score, settings,
+                    scanner_role=role,
                 )
             result.scanner_engine = engine_name
             for frame in result.timeframe_analyses.values():
