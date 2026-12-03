@@ -212,14 +212,35 @@ def _coverage(
                 "last_close_ms": rows[-1]["close_time"] if rows else None,
                 "missing_intervals": gaps,
             }
-    report["order_flow"] = {
-        symbol: {
-            "complete_15m_bars": len(rows),
-            "first_bar_open_ms": min(rows) if rows else None,
-            "last_bar_open_ms": max(rows) if rows else None,
+    order_flow_report: dict[str, Any] = {}
+    for symbol, rows in (flows_by_symbol or {}).items():
+        ordered = sorted(rows)
+        kline_rows = candles_by_symbol.get(symbol, {}).get("15m", [])
+        expected = 0
+        if kline_rows:
+            first_open = int(kline_rows[0]["timestamp"])
+            last_open = int(kline_rows[-1]["timestamp"])
+            expected = max(0, (last_open - first_open) // TIMEFRAME_MS["15m"] + 1)
+        observed = len(ordered)
+        gaps = sum(
+            max(0, (ordered[index] - ordered[index - 1]) // TIMEFRAME_MS["15m"] - 1)
+            for index in range(1, len(ordered))
+        )
+        order_flow_report[symbol] = {
+            "complete_15m_bars": observed,
+            "expected_15m_bars_in_kline_span": expected,
+            "missing_15m_bars_vs_kline_span": max(0, expected - observed),
+            "internal_timestamp_gaps": gaps,
+            "coverage_pct_vs_kline_span": (
+                round(observed / expected * 100, 2) if expected else None
+            ),
+            "total_aggregate_trades": sum(
+                int(value.get("trade_count", 0)) for value in rows.values()
+            ),
+            "first_bar_open_ms": ordered[0] if ordered else None,
+            "last_bar_open_ms": ordered[-1] if ordered else None,
         }
-        for symbol, rows in (flows_by_symbol or {}).items()
-    }
+    report["order_flow"] = order_flow_report
     return report
 
 
