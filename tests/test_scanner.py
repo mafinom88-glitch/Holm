@@ -104,7 +104,7 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
@@ -176,7 +176,7 @@ async def test_major_crypto_assets_are_prioritized_before_long_tail(monkeypatch)
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
@@ -214,7 +214,7 @@ async def test_scan_batch_runs_symbol_analyses_concurrently_with_worker_limit(mo
     active = 0
     peak = 0
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -254,7 +254,7 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
