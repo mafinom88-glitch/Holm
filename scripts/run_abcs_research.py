@@ -174,6 +174,12 @@ def run_replay(
 
     high_vol_roles = _scanner_assignments(candles_by_symbol)
     trades: list[SimulatedTrade] = []
+    cost_scenarios = {
+        "low_cost": (fee_bps_per_side * 0.5, slippage_bps_per_side * 0.5),
+        "base": (fee_bps_per_side, slippage_bps_per_side),
+        "stress": (fee_bps_per_side * 1.5, slippage_bps_per_side * 2.0),
+    }
+    trades_by_cost = {name: [] for name in cost_scenarios}
     near_ready_counts = {variant: 0 for variant in ("A", "B", "C")}
     signal_counts = {variant: 0 for variant in ("A", "B", "C")}
 
@@ -232,21 +238,25 @@ def run_replay(
                     scanner = _scanner_for(
                         symbol, signal_close, high_vol_roles
                     )
-                    trade = simulate_trade_path(
-                        candles[index + 1:],
-                        variant=variant,
-                        symbol=symbol,
-                        timeframe=timeframe,
-                        signal_candle_open_ms=int(current["timestamp"]),
-                        direction=signal.direction,
-                        plan=signal.plan,
-                        regime=signal.regime,
-                        scanner=scanner,
-                        strategy_ids=signal.strategy_ids,
-                        fee_bps_per_side=fee_bps_per_side,
-                        slippage_bps_per_side=slippage_bps_per_side,
-                        max_bars=max_bars,
-                    )
+                    scenario_trades = {}
+                    for scenario, (fee_bps, slip_bps) in cost_scenarios.items():
+                        scenario_trades[scenario] = simulate_trade_path(
+                            candles[index + 1:],
+                            variant=variant,
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            signal_candle_open_ms=int(current["timestamp"]),
+                            direction=signal.direction,
+                            plan=signal.plan,
+                            regime=signal.regime,
+                            scanner=scanner,
+                            strategy_ids=signal.strategy_ids,
+                            fee_bps_per_side=fee_bps,
+                            slippage_bps_per_side=slip_bps,
+                            max_bars=max_bars,
+                        )
+                        trades_by_cost[scenario].append(scenario_trades[scenario])
+                    trade = scenario_trades["base"]
                     trades.append(trade)
                     next_allowed[variant] = index + max(1, trade.bars_held)
 
@@ -268,6 +278,16 @@ def run_replay(
             subset, risk_per_trade_pct=risk_per_trade_pct
         )
 
+    strategy_ids = sorted({
+        strategy_id for trade in trades for strategy_id in trade.strategy_ids
+    })
+    by_strategy = {
+        strategy_id: compare_variants(
+            [trade for trade in trades if strategy_id in trade.strategy_ids],
+            risk_per_trade_pct=risk_per_trade_pct,
+        )
+        for strategy_id in strategy_ids
+    }
     manifest_path = dataset_dir / "manifest.json"
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -284,6 +304,13 @@ def run_replay(
         "primary_metrics": compare_variants(
             trades, risk_per_trade_pct=risk_per_trade_pct
         ),
+        "cost_sensitivity": {
+            scenario: compare_variants(
+                scenario_trades, risk_per_trade_pct=risk_per_trade_pct
+            )
+            for scenario, scenario_trades in trades_by_cost.items()
+        },
+        "by_strategy_attribution": by_strategy,
         "by_timeframe": _group_metrics(trades, "timeframe", risk_per_trade_pct),
         "by_regime": _group_metrics(trades, "regime", risk_per_trade_pct),
         "by_scanner": _group_metrics(trades, "scanner", risk_per_trade_pct),
