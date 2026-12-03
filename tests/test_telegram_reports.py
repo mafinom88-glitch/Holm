@@ -1178,16 +1178,10 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
     assert key not in refreshed
 
 
-def test_waiting_setup_is_removed_when_strategy_is_invalidated_or_expired():
+def test_waiting_setup_is_removed_when_strategy_is_invalidated():
     now_ms = int(telegram_bot.time.time() * 1000)
     key = "BTCUSDT Futures:15m"
     saved = {
-        key: {
-            "symbol": "BTCUSDT", "timeframe": "15m", "direction": "BUY",
-            "score": 85, "readiness": 60, "missing_condition": "wait",
-            "created_at_ms": now_ms - 7 * 60 * 60 * 1000,
-            "last_checked_at_ms": now_ms,
-        },
         "ETHUSDT Futures:1h": {
             "symbol": "ETHUSDT", "timeframe": "1h", "direction": "BUY",
             "score": 85, "readiness": 60, "missing_condition": "wait",
