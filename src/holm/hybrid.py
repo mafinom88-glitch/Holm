@@ -503,6 +503,19 @@ def _strategy_evidence(candles_by_timeframe: dict[str, list[dict[str, Any]]],
     return evidence, unavailable, regime
 
 
+def compute_strategy_evidence(
+    candles_by_timeframe: dict[str, list[dict[str, Any]]],
+    *,
+    order_flow: dict[str, dict[str, float]] | None = None,
+    quote_volume_usdt: float | None = None,
+) -> tuple[list[StrategyEvidence], list[str], str]:
+    """Compute one market-snapshot evidence set for reuse by ablations."""
+    evidence, unavailable, regime = _strategy_evidence(
+        candles_by_timeframe, order_flow, quote_volume_usdt
+    )
+    return list(evidence), list(unavailable), regime
+
+
 def _direction_from_timeframe(candles: list[dict[str, Any]]) -> str:
     closes = [float(row["close"]) for row in candles]
     fast, slow = mean(closes[-8:]), mean(closes[-21:])
@@ -606,11 +619,16 @@ def evaluate_hybrid(
     adaptive: bool = True,
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
+    precomputed_evidence: tuple[list[StrategyEvidence], list[str], str] | None = None,
 ) -> HybridResult:
-    """Evaluate a complete hybrid evidence stack without changing entry readiness."""
-    evidence, unavailable, regime = _strategy_evidence(
-        candles_by_timeframe, order_flow, quote_volume_usdt
+    """Evaluate a hybrid stack, optionally reusing one exact evidence snapshot."""
+    evidence, unavailable, regime = (
+        precomputed_evidence
+        if precomputed_evidence is not None
+        else _strategy_evidence(candles_by_timeframe, order_flow, quote_volume_usdt)
     )
+    evidence = list(evidence)
+    unavailable = list(unavailable)
     if enabled_families is not None:
         evidence = [item for item in evidence if item.family in enabled_families]
     if enabled_strategies is not None:
