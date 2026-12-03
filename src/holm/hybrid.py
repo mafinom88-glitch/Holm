@@ -27,6 +27,7 @@ class HybridResult:
     direction: str
     fixed_direction: str
     regime: str
+    scanner_role: str
     adaptive_quality_score: int
     fixed_quality_score: int
     conflict: bool
@@ -601,6 +602,7 @@ def evaluate_hybrid(
     *,
     order_flow: dict[str, dict[str, float]] | None = None,
     quote_volume_usdt: float | None = None,
+    scanner_role: str = "discovery",
     adaptive: bool = True,
     enabled_families: set[str] | None = None,
     enabled_strategies: set[str] | None = None,
@@ -613,9 +615,28 @@ def evaluate_hybrid(
         evidence = [item for item in evidence if item.family in enabled_families]
     if enabled_strategies is not None:
         evidence = [item for item in evidence if item.strategy in enabled_strategies]
+    role = scanner_role if scanner_role in {
+        "major_liquidity", "high_volatility", "discovery"
+    } else "discovery"
     weights = dict(FAMILY_WEIGHTS.get(regime, FAMILY_WEIGHTS["default"])) if adaptive else dict(
         FAMILY_WEIGHTS["default"]
     )
+    role_multipliers = {
+        "major_liquidity": {
+            "structure": 1.10, "smc": 1.05, "wyckoff": 1.00,
+            "levels": 0.95, "auction": 1.15, "momentum": 0.90,
+            "order_flow": 1.20,
+        },
+        "high_volatility": {
+            "structure": 0.95, "smc": 1.10, "wyckoff": 0.95,
+            "levels": 0.85, "auction": 0.95, "momentum": 1.15,
+            "order_flow": 1.00,
+        },
+        "discovery": {},
+    }
+    if adaptive:
+        for family, multiplier in role_multipliers[role].items():
+            weights[family] = weights.get(family, 0.0) * multiplier
     score, family_scores, conflict, reason, direction = _score(evidence, weights)
     fixed_score, _, _, _, fixed_direction = _score(
         evidence, FAMILY_WEIGHTS["default"]
@@ -624,6 +645,7 @@ def evaluate_hybrid(
         direction=direction,
         fixed_direction=fixed_direction,
         regime=regime,
+        scanner_role=role,
         adaptive_quality_score=score,
         fixed_quality_score=fixed_score,
         conflict=conflict,
