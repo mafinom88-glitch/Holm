@@ -171,3 +171,35 @@ async def test_universe_excludes_low_volume_and_recently_listed_markets(monkeypa
 
     monkeypatch.setattr(client, "_get", fake_get)
     assert await client.tradable_universe() == [("futures", "BTCUSDT")]
+
+
+
+@pytest.mark.asyncio
+async def test_universe_exposes_volatility_priority_only_for_eligible_symbols(monkeypatch):
+    import time
+
+    client = BinancePublicClient()
+    onboard = int(time.time() * 1000) - 180 * 86_400_000
+    symbols = [
+        {
+            "symbol": symbol, "status": "TRADING", "contractType": "PERPETUAL",
+            "baseAsset": symbol.removesuffix("USDT"), "quoteAsset": "USDT",
+            "onboardDate": onboard,
+        }
+        for symbol in ("BTCUSDT", "FASTUSDT", "NEWUSDT")
+    ]
+
+    async def fake_get(base, path, params):
+        if path == "/fapi/v1/exchangeInfo":
+            return {"symbols": symbols}
+        return [
+            {"symbol": "BTCUSDT", "quoteVolume": "90000000", "priceChangePercent": "2"},
+            {"symbol": "FASTUSDT", "quoteVolume": "80000000", "priceChangePercent": "-18"},
+            {"symbol": "NEWUSDT", "quoteVolume": "70000000", "priceChangePercent": "90"},
+        ]
+
+    monkeypatch.setattr(client, "_get", fake_get)
+    universe = await client.tradable_universe()
+
+    assert universe == [("futures", "BTCUSDT"), ("futures", "FASTUSDT")]
+    assert client.volatility_priority == ["FASTUSDT", "BTCUSDT"]
