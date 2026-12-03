@@ -35,6 +35,7 @@ def _load_klines(path: Path) -> list[dict[str, Any]]:
                 "low": float(item["low"]),
                 "close": float(item["close"]),
                 "volume": float(item["volume"]),
+                "quote_volume": float(item.get("quote_volume", 0.0) or 0.0),
             }
             if (
                 row["timestamp"] >= 0 and row["close_time"] >= row["timestamp"]
@@ -234,12 +235,18 @@ def run_replay(
                         if summary:
                             flow["15m"] = summary
 
+                recent_15m = context.get("15m", [])[-96:]
+                quote_volume = (
+                    sum(float(row.get("quote_volume", 0.0)) for row in recent_15m)
+                    if recent_15m else None
+                )
                 signals = build_abcs_signals(
                     symbol, timeframe, context[timeframe],
                     min_quality_score=min_quality_score,
                     live_price=float(current["close"]),
                     context_candles=context,
                     order_flow=flow or None,
+                    quote_volume_usdt=quote_volume,
                 )
                 for variant, signal in signals.items():
                     signal_counts[variant] += 1
