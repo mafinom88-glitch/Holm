@@ -54,7 +54,7 @@ def _load_klines(path: Path) -> list[dict[str, Any]]:
             if match is not None:
                 positions[field] = match
 
-        has_header = "open_time" in positions and "close_time" in positions
+        has_header = all(field in positions for field in ("open_time", "close_time", "open", "high", "low", "close", "volume"))
         if not has_header:
             # Binance's documented kline CSV column order.
             positions = {
