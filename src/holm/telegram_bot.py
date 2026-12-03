@@ -11,8 +11,8 @@ from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup,
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from holm.chart import render_chart
-from holm.engine_runtime import EngineRegistry, SelfHealingEngine, record_analysis_validators
 from holm.config import Settings
+from holm.engine_runtime import EngineRegistry, SelfHealingEngine, record_analysis_validators
 from holm.market_data import BinancePublicClient
 from holm.news import FinnhubNewsClient, NewsItem, fresh_news
 from holm.performance import (
@@ -705,7 +705,8 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "مراقبة تلقائية: مسح دوّار لعقود Binance USD-M Futures الدائمة فقط\n"
         f"عدد أسواق العملات المكتشفة: {app.bot_data.get('crypto_universe_size', 'جارٍ الاكتشاف')}\n"
         f"الفرص قيد الانتظار وإعادة الفحص: {len(app.bot_data.get('waiting_setups', {}))}\n"
-        f"محركات المسح المتزامنة: {settings.scan_worker_count} | ميزانية تحليل العملة: {settings.analysis_timeout_seconds} ثانية\n"
+        f"محركات المسح المتزامنة: {settings.scan_worker_count} | "
+        f"ميزانية تحليل العملة: {settings.analysis_timeout_seconds} ثانية\n"
         f"آخر خطأ في المسح: {app.bot_data.get('last_scan_error') or 'لا يوجد'}\n"
     )
 
