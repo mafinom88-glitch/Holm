@@ -195,7 +195,7 @@ async def test_universe_exposes_volatility_priority_only_for_eligible_symbols(mo
         return [
             {"symbol": "BTCUSDT", "quoteVolume": "90000000", "priceChangePercent": "2"},
             {"symbol": "FASTUSDT", "quoteVolume": "80000000", "priceChangePercent": "-18"},
-            {"symbol": "NEWUSDT", "quoteVolume": "70000000", "priceChangePercent": "90"},
+            {"symbol": "NEWUSDT", "quoteVolume": "10000000", "priceChangePercent": "90"},
         ]
 
     monkeypatch.setattr(client, "_get", fake_get)
