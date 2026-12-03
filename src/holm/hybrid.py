@@ -25,6 +25,7 @@ class StrategyEvidence:
 @dataclass(frozen=True)
 class HybridResult:
     direction: str
+    fixed_direction: str
     regime: str
     adaptive_quality_score: int
     fixed_quality_score: int
@@ -533,9 +534,12 @@ def evaluate_hybrid(
         FAMILY_WEIGHTS["default"]
     )
     score, family_scores, conflict, reason, direction = _score(evidence, weights)
-    fixed_score, _, _, _, _ = _score(evidence, FAMILY_WEIGHTS["default"])
+    fixed_score, _, _, _, fixed_direction = _score(
+        evidence, FAMILY_WEIGHTS["default"]
+    )
     return HybridResult(
         direction=direction,
+        fixed_direction=fixed_direction,
         regime=regime,
         adaptive_quality_score=score,
         fixed_quality_score=fixed_score,
