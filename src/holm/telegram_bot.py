@@ -194,7 +194,10 @@ def _confirmed_trade_levels(item, timeframe: str) -> dict | None:
 
 def _historical_rate_text(timeframe: str | None = None) -> str:
     if timeframe is None:
-        return "نسبة النجاح التاريخية: غير متاحة دون تحديد فريم؛ لا نخمّن النسبة."
+        return (
+            "نسبة النجاح التاريخية: غير متاحة دون تحديد فريم؛ لا نخمّن النسبة. "
+            "قوة التحليل ليست احتمال ربح."
+        )
     try:
         stats = historical_win_rate(timeframe, min_sample=30)
     except Exception:
@@ -205,12 +208,14 @@ def _historical_rate_text(timeframe: str | None = None) -> str:
     if rate is None:
         return (
             f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: غير متاحة "
-            f"(النتائج المحسومة {sample}/30 على الأقل)."
+            f"(النتائج المحسومة {sample}/30 على الأقل). "
+            "قوة التحليل ليست احتمال ربح."
         )
     return (
         f"نسبة النجاح التاريخية العامة لفريم {_TIMEFRAME_AR[timeframe]}: {rate:.1f}% "
         f"({stats['wins']} نجاح من {sample} نتيجة محسومة؛ الخسائر {stats['losses']}). "
-        "هذه إحصائية تاريخية وليست احتمالاً مضموناً للصفقة الحالية."
+        "هذه إحصائية تاريخية وليست احتمالاً مضموناً للصفقة الحالية. "
+        "قوة التحليل ليست احتمال ربح."
     )
 
 
