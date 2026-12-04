@@ -1,0 +1,106 @@
+name: Holm VPS read-only runtime validation
+
+on:
+  push:
+    branches:
+      - strategy/hybrid-scanner-validation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holm-vps-runtime-validation
+  cancel-in-progress: false
+
+jobs:
+  vps-runtime:
+    name: Measure real scanner on VPS without deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v5
+
+      - name: Prepare strict SSH configuration
+        env:
+          HOLM_VPS_SSH_KEY: ${{ secrets.HOLM_VPS_SSH_KEY }}
+          HOLM_VPS_KNOWN_HOSTS: ${{ secrets.HOLM_VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_SSH_KEY"
+          test -n "$HOLM_VPS_KNOWN_HOSTS"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_runtime_probe"
+          printf '%s\\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/holm_runtime_probe" "$HOME/.ssh/known_hosts"
+
+      - name: Package isolated candidate source
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/holm-runtime-source.tar.gz" \
+            --exclude=.git --exclude=.env --exclude=.venv \
+            --exclude=__pycache__ --exclude=.pytest_cache .
+          test -s "$RUNNER_TEMP/holm-runtime-source.tar.gz"
+
+      - name: Run real read-only scanner probe on VPS
+        env:
+          HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
+          HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_HOST"
+          test -n "$HOLM_VPS_USER"
+          RUN_ID="$GITHUB_RUN_ID"
+          REMOTE_DIR="/tmp/holm-runtime-probe-$RUN_ID"
+          IMAGE="holm-runtime-probe:$RUN_ID"
+          SSH=(ssh -i "$HOME/.ssh/holm_runtime_probe" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
+          SCP=(scp -i "$HOME/.ssh/holm_runtime_probe" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
+          "${SSH[@]}" "$HOLM_VPS_USER@$HOLM_VPS_HOST" \
+            "mkdir -p '$REMOTE_DIR'"
+          "${SCP[@]}" "$RUNNER_TEMP/holm-runtime-source.tar.gz" \
+            "$HOLM_VPS_USER@$HOLM_VPS_HOST:$REMOTE_DIR/source.tar.gz"
+          set +e
+          "${SSH[@]}" "$HOLM_VPS_USER@$HOLM_VPS_HOST" \
+            "RUN_ID='$RUN_ID' REMOTE_DIR='$REMOTE_DIR' IMAGE='$IMAGE' bash -s" <<'REMOTE' | tee "$RUNNER_TEMP/vps-runtime-report.json"
+          set -euo pipefail
+          if docker info >/dev/null 2>&1; then
+            DOCKER=(docker)
+          elif sudo -n docker info >/dev/null 2>&1; then
+            DOCKER=(sudo -n docker)
+          else
+            echo '{"status":"blocked","reason":"Docker unavailable to SSH user and passwordless sudo"}'
+            exit 22
+          fi
+          cleanup() {
+            "${DOCKER[@]}" image rm -f "$IMAGE" >/dev/null 2>&1 || true
+            rm -rf "$REMOTE_DIR"
+          }
+          trap cleanup EXIT
+          mkdir -p "$REMOTE_DIR/source"
+          tar -xzf "$REMOTE_DIR/source.tar.gz" -C "$REMOTE_DIR/source"
+          "${DOCKER[@]}" build --pull -t "$IMAGE" "$REMOTE_DIR/source"
+          "${DOCKER[@]}" run --rm \
+            --name "holm-runtime-probe-$RUN_ID" \
+            --mount "type=bind,src=$REMOTE_DIR/source/scripts,dst=/probe-scripts,readonly" \
+            "$IMAGE" python /probe-scripts/vps_runtime_probe.py --cycles 3 --batch-size 15
+          REMOTE
+          RESULT=$?
+          set -e
+          if [ "$RESULT" -ne 0 ]; then
+            echo "VPS runtime probe failed with exit code $RESULT"
+            exit "$RESULT"
+          fi
+          python -m json.tool "$RUNNER_TEMP/vps-runtime-report.json" >/dev/null
+
+      - name: Upload VPS runtime measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-vps-runtime-${{ github.run_id }}
+          path: ${{ runner.temp }}/vps-runtime-report.json
+          if-no-files-found: warn
+          retention-days: 30
