@@ -38,8 +38,8 @@ jobs:
               DOGEUSDT ADAUSDT LINKUSDT AVAXUSDT LTCUSDT \
               DOTUSDT TRXUSDT 1000SHIBUSDT 1000PEPEUSDT WIFUSDT \
               SUIUSDT ARBUSDT OPUSDT APTUSDT NEARUSDT \
-            --start-month 2026-08 \
-            --end-month 2026-10 \
+            --start-month 2026-06 \
+            --end-month 2026-11 \
             --intervals 15m 1h 4h 1d \
             --workers 4 \
             --output /tmp/holm-research-data
