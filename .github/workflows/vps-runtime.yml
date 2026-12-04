@@ -32,8 +32,17 @@ jobs:
           test -n "$HOLM_VPS_KNOWN_HOSTS"
           mkdir -p "$HOME/.ssh"
           chmod 700 "$HOME/.ssh"
-          printf '%s\\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_runtime_probe"
-          printf '%s\\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          key = os.environ["HOLM_VPS_SSH_KEY"]
+          key = key.replace("\\\\r\\\\n", "\\n").replace("\\\\n", "\\n").replace("\\r\\n", "\\n").strip()
+          Path.home().joinpath(".ssh/holm_runtime_probe").write_text(key + "\\n", encoding="utf-8")
+          Path.home().joinpath(".ssh/known_hosts").write_text(
+              os.environ["HOLM_VPS_KNOWN_HOSTS"].replace("\\r\\n", "\\n").strip() + "\\n",
+              encoding="utf-8",
+          )
+          PY
           chmod 600 "$HOME/.ssh/holm_runtime_probe" "$HOME/.ssh/known_hosts"
 
       - name: Package isolated candidate source
