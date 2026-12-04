@@ -267,10 +267,60 @@ def _group_metrics(
     }
 
 
-def _ablation_report(trades: list[SimulatedTrade], risk_per_trade_pct: float) -> dict[str, Any]:
-    """Summarize independent family/strategy streams with chronological OOS results."""
-    timestamps = sorted({trade.signal_timestamp_ms for trade in trades})
-    oos_start = timestamps[int(len(timestamps) * 0.8)] if timestamps else None
+def _chronological_boundaries(
+    candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
+) -> tuple[int | None, int | None, int | None, int | None]:
+    """Return fixed 60/20/20 calendar boundaries from the dataset time span."""
+    timestamps = [
+        int(row["timestamp"])
+        for frames in candles_by_symbol.values()
+        for rows in frames.values()
+        for row in rows
+    ]
+    if not timestamps:
+        return None, None, None, None
+    start_ms, end_ms = min(timestamps), max(timestamps)
+    span_ms = end_ms - start_ms
+    return (
+        start_ms,
+        start_ms + int(span_ms * 0.6),
+        start_ms + int(span_ms * 0.8),
+        end_ms,
+    )
+
+
+def _chronological_trade_splits(
+    trades: list[SimulatedTrade],
+    train_end_ms: int | None,
+    validation_end_ms: int | None,
+) -> dict[str, list[SimulatedTrade]]:
+    """Apply identical calendar cutoffs to every strategy/variant stream."""
+    if train_end_ms is None or validation_end_ms is None:
+        return {"train": [], "validation": [], "out_of_sample": []}
+    return {
+        "train": [
+            trade for trade in trades
+            if trade.signal_timestamp_ms <= train_end_ms
+        ],
+        "validation": [
+            trade for trade in trades
+            if train_end_ms < trade.signal_timestamp_ms <= validation_end_ms
+        ],
+        "out_of_sample": [
+            trade for trade in trades
+            if trade.signal_timestamp_ms > validation_end_ms
+        ],
+    }
+
+
+def _ablation_report(
+    trades: list[SimulatedTrade],
+    risk_per_trade_pct: float,
+    *,
+    train_end_ms: int | None,
+    validation_end_ms: int | None,
+) -> dict[str, Any]:
+    """Summarize isolated streams using the exact A/B/C calendar split boundaries."""
     grouped: dict[str, list[SimulatedTrade]] = defaultdict(list)
     for trade in trades:
         grouped[trade.variant].append(trade)
@@ -286,14 +336,19 @@ def _ablation_report(trades: list[SimulatedTrade], risk_per_trade_pct: float) ->
             ci = [round(average - margin, 5), round(average + margin, 5)]
         else:
             ci = None
-        oos = [
-            trade for trade in rows
-            if oos_start is not None and trade.signal_timestamp_ms >= oos_start
-        ]
+        split_rows = _chronological_trade_splits(
+            rows, train_end_ms, validation_end_ms
+        )
         result[label] = {
             "all": summarize_trades(rows, risk_per_trade_pct=risk_per_trade_pct),
+            "train": summarize_trades(
+                split_rows["train"], risk_per_trade_pct=risk_per_trade_pct
+            ),
+            "validation": summarize_trades(
+                split_rows["validation"], risk_per_trade_pct=risk_per_trade_pct
+            ),
             "out_of_sample": summarize_trades(
-                oos, risk_per_trade_pct=risk_per_trade_pct
+                split_rows["out_of_sample"], risk_per_trade_pct=risk_per_trade_pct
             ),
             "decisive_net_r_sample_size": count,
             "mean_net_r_approx_95pct_ci": ci,
@@ -307,9 +362,11 @@ def _ablation_report(trades: list[SimulatedTrade], risk_per_trade_pct: float) ->
         "method": (
             "Independent C/adaptive signal stream per isolated family, isolated "
             "strategy, and two-family combination; shared precomputed evidence "
-            "from the exact same closed-candle snapshot; separate trade cooldowns."
+            "from the exact same closed-candle snapshot; separate trade cooldowns. "
+            "Train/validation/OOS use the same calendar boundaries as A/B/C."
         ),
-        "oos_start_timestamp_ms": oos_start,
+        "train_end_timestamp_ms": train_end_ms,
+        "validation_end_timestamp_ms": validation_end_ms,
         "variants": result,
     }
 
@@ -520,23 +577,16 @@ def run_replay(
                     ablation_trades.append(isolated_trade)
                     ablation_next_allowed[label] = index + max(1, isolated_trade.bars_held)
 
-    timestamps = sorted({trade.signal_timestamp_ms for trade in trades})
-    train_end = timestamps[int(len(timestamps) * 0.6)] if timestamps else None
-    validation_end = timestamps[int(len(timestamps) * 0.8)] if timestamps else None
-    splits = {}
-    for name, lower, upper in (
-        ("train", None, train_end),
-        ("validation", train_end, validation_end),
-        ("out_of_sample", validation_end, None),
-    ):
-        subset = [
-            trade for trade in trades
-            if (lower is None or trade.signal_timestamp_ms > lower)
-            and (upper is None or trade.signal_timestamp_ms <= upper)
-        ]
-        splits[name] = compare_variants(
-            subset, risk_per_trade_pct=risk_per_trade_pct
-        )
+    dataset_start, train_end, validation_end, dataset_end = (
+        _chronological_boundaries(candles_by_symbol)
+    )
+    split_trades = _chronological_trade_splits(
+        trades, train_end, validation_end
+    )
+    splits = {
+        name: compare_variants(rows, risk_per_trade_pct=risk_per_trade_pct)
+        for name, rows in split_trades.items()
+    }
 
     strategy_ids = sorted({
         strategy_id for trade in trades for strategy_id in trade.strategy_ids
@@ -575,6 +625,13 @@ def run_replay(
         "by_regime": _group_metrics(trades, "regime", risk_per_trade_pct),
         "by_scanner": _group_metrics(trades, "scanner", risk_per_trade_pct),
         "chronological_splits": splits,
+        "chronological_split_boundaries": {
+            "dataset_start_timestamp_ms": dataset_start,
+            "train_end_timestamp_ms": train_end,
+            "validation_end_timestamp_ms": validation_end,
+            "dataset_end_timestamp_ms": dataset_end,
+            "method": "Calendar-time 60/20/20 split over the full candle dataset span.",
+        },
         "near_ready_events_not_counted_as_trades": near_ready_counts,
         "near_ready_conversions_to_ready": near_ready_conversions,
         "near_ready_expired_or_invalidated": near_ready_expired,
@@ -585,7 +642,9 @@ def run_replay(
         ),
         "strategy_evidence_cooccurrence": by_strategy,
         "strategy_ablation": _ablation_report(
-            ablation_trades, risk_per_trade_pct
+            ablation_trades, risk_per_trade_pct,
+            train_end_ms=train_end,
+            validation_end_ms=validation_end,
         ),
         "trade_count": len(trades),
         "trades": [trade.__dict__ for trade in trades],
