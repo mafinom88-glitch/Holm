@@ -5,15 +5,14 @@ import asyncio
 import json
 import os
 import resource
-import statistics
 import time
 from pathlib import Path
 
+import holm.scanner as scanner
 from holm.config import Settings
 from holm.engine_runtime import EngineRegistry, record_analysis_validators
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
-import holm.scanner as scanner
 
 
 def _read_text(path: str) -> str | None:
