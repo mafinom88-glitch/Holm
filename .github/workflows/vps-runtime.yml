@@ -43,6 +43,13 @@ jobs:
           Path.home().joinpath(".ssh/known_hosts").write_text(known_hosts + chr(10), encoding="utf-8")
           PY
           chmod 600 "$HOME/.ssh/holm_runtime_probe" "$HOME/.ssh/known_hosts"
+          python - <<'PY'
+          from pathlib import Path
+          key = Path.home().joinpath(".ssh/holm_runtime_probe").read_text(encoding="utf-8")
+          lines = key.splitlines()
+          print(f"SSH key format diagnostic: bytes={len(key)} lines={len(lines)} header={lines[0] if lines else 'EMPTY'}")
+          PY
+          ssh-keygen -y -f "$HOME/.ssh/holm_runtime_probe" >/dev/null
 
       - name: Package isolated candidate source
         run: |
