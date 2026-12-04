@@ -16,7 +16,7 @@ jobs:
   historical-abcs:
     name: Collect public data and run A-B-C replay
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
     steps:
       - name: Checkout research branch
         uses: actions/checkout@v5
