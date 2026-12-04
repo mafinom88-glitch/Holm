@@ -107,7 +107,9 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
                 "universe_size": len(universe),
                 "requested_batch_size": batch_size,
                 "completed_analyses": len(results),
-                "failed_or_timed_out_analyses": max(0, min(batch_size, len(universe)) - len(results)),
+                "failed_or_timed_out_analyses": max(
+                    0, min(batch_size, len(universe)) - len(results)
+                ),
                 "elapsed_seconds": round(time.perf_counter() - cycle_started, 3),
                 "symbols": [str(item.symbol).split()[0] for item in results],
             })
@@ -164,10 +166,19 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
         "engine_registry": engine_rows,
         "notes": [
             "This probe calls the real scanner batch and public market-data client.",
-            "No Telegram application, alert dispatch, private endpoint, order, or write operation is invoked.",
+            (
+                "No Telegram application, alert dispatch, private endpoint, order, "
+                "or write operation is invoked."
+            ),
             "This measures one-process async concurrency, not CPU-parallel worker processes.",
-            "Waiting rechecker, quality monitor and self-healing scheduler callbacks are not invoked by this isolated scan probe.",
-            "Peak RSS is the probe process high-water mark; CPU percent is relative to one logical core.",
+            (
+                "Waiting rechecker, quality monitor and self-healing scheduler callbacks "
+                "are not invoked by this isolated scan probe."
+            ),
+            (
+                "Peak RSS is the probe process high-water mark; CPU percent is "
+                "relative to one logical core."
+            ),
         ],
     }
 
