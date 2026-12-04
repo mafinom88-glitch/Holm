@@ -97,7 +97,7 @@ jobs:
           trap cleanup EXIT
           mkdir -p "$REMOTE_DIR/source"
           tar -xzf "$REMOTE_DIR/source.tar.gz" -C "$REMOTE_DIR/source"
-          "${DOCKER[@]}" build --pull -t "$IMAGE" "$REMOTE_DIR/source"
+          "${DOCKER[@]}" build --pull -t "$IMAGE" "$REMOTE_DIR/source" >&2
           "${DOCKER[@]}" run --rm \
             --name "holm-runtime-probe-$RUN_ID" \
             --mount "type=bind,src=$REMOTE_DIR/source/scripts,dst=/probe-scripts,readonly" \
