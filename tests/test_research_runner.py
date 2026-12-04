@@ -117,3 +117,29 @@ def test_order_flow_coverage_reports_missing_intervals_and_trade_counts():
     assert flow["trade_activity_pct_of_kline_span"] == 50.0
     assert flow["total_aggregate_trades"] == 17
     assert "not data completeness" in flow["interpretation"]
+
+
+def test_chronological_boundaries_use_dataset_calendar_span():
+    candles = {
+        "BTCUSDT": {
+            "15m": [{"timestamp": index * 100} for index in range(11)],
+        },
+    }
+    assert _runner._chronological_boundaries(candles) == (0, 600, 800, 1000)
+
+
+def test_chronological_trade_splits_share_fixed_calendar_cutoffs():
+    from types import SimpleNamespace
+
+    trades = [
+        SimpleNamespace(signal_timestamp_ms=100),
+        SimpleNamespace(signal_timestamp_ms=600),
+        SimpleNamespace(signal_timestamp_ms=601),
+        SimpleNamespace(signal_timestamp_ms=800),
+        SimpleNamespace(signal_timestamp_ms=801),
+    ]
+    split = _runner._chronological_trade_splits(trades, 600, 800)
+    assert [trade.signal_timestamp_ms for trade in split["train"]] == [100, 600]
+    assert [trade.signal_timestamp_ms for trade in split["validation"]] == [601, 800]
+    assert [trade.signal_timestamp_ms for trade in split["out_of_sample"]] == [801]
+
