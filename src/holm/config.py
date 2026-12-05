@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     telegram_token: str = ""
     telegram_chat_ids: str = ""
     scan_interval_seconds: int = Field(default=60, ge=15, le=3600)
-    crypto_symbols_per_cycle: int = Field(default=15, ge=1, le=100)
+    crypto_symbols_per_cycle: int = Field(default=19, ge=1, le=100)
     scan_worker_count: int = Field(default=15, ge=1, le=15)
     analysis_timeout_seconds: int = Field(default=12, ge=3, le=30)
     order_flow_weight_budget: int = Field(default=100, ge=0, le=1000)
