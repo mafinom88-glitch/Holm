@@ -15,6 +15,7 @@ from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
 from holm.telegram_bot import (
     _confirmed_trade_levels,
+    _entry_readiness,
     _entry_readiness_score,
     _near_ready_score,
 )
@@ -73,6 +74,7 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
             "readiness_incomplete": 0,
             "blocked_by_live_price_or_risk_geometry": 0,
             "confirmed_ready": 0,
+            "candidate_details": [],
         }
 
     for result in results:
@@ -115,7 +117,19 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
             if readiness != 100:
                 counts["readiness_incomplete"] += 1
                 continue
-            if _confirmed_trade_levels(frame, timeframe, now_ms) is None:
+            confirmed_levels = _confirmed_trade_levels(frame, timeframe, now_ms)
+            gate_message = _entry_readiness(frame, timeframe, now_ms)
+            counts["candidate_details"].append({
+                "symbol": str(getattr(result, "symbol", "UNKNOWN")).split()[0],
+                "direction": str(getattr(frame, "direction", "UNKNOWN")),
+                "quality": quality,
+                "analysis_score": int(getattr(frame, "score", 0)),
+                "entry_readiness": readiness,
+                "near_ready_score": near_ready_score,
+                "confirmed_ready": confirmed_levels is not None,
+                "blocking_reason": "READY" if confirmed_levels is not None else gate_message,
+            })
+            if confirmed_levels is None:
                 counts["blocked_by_live_price_or_risk_geometry"] += 1
             else:
                 counts["confirmed_ready"] += 1
