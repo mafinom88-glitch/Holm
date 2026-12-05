@@ -116,8 +116,10 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
                 counts["near_ready_90_or_95"] += 1
             if readiness != 100:
                 counts["readiness_incomplete"] += 1
-                continue
-            confirmed_levels = _confirmed_trade_levels(frame, timeframe, now_ms)
+            confirmed_levels = (
+                _confirmed_trade_levels(frame, timeframe, now_ms)
+                if readiness == 100 else None
+            )
             gate_message = _entry_readiness(frame, timeframe, now_ms)
             counts["candidate_details"].append({
                 "symbol": str(getattr(result, "symbol", "UNKNOWN")).split()[0],
