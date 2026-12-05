@@ -467,7 +467,9 @@ def run_replay(
                 signals = build_abcs_signals(
                     symbol, timeframe, context[timeframe],
                     min_quality_score=min_quality_score,
-                    live_price=float(current["close"]),
+                    # The next bar open is the first price observable after this closed signal bar.
+                    # Do not reuse the signal close as both confirmation and live-price evidence.
+                    live_price=float(candles[index + 1]["open"]),
                     context_candles=context,
                     order_flow=flow or None,
                     quote_volume_usdt=quote_volume,
