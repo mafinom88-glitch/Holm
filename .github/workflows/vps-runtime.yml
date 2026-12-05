@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - strategy/hybrid-scanner-validation
+    paths:
+      - "src/holm/**"
+      - "scripts/vps_runtime_probe.py"
+      - "Dockerfile.runtime-probe"
+      - "pyproject.toml"
+      - ".github/workflows/vps-runtime.yml"
   workflow_dispatch:
 
 permissions:
@@ -21,6 +27,17 @@ jobs:
     steps:
       - name: Checkout research branch
         uses: actions/checkout@v5
+
+      - name: Set up Python for offline wheelhouse build
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build runtime wheelhouse on GitHub runner
+        run: |
+          set -euo pipefail
+          python -m pip wheel --wheel-dir "$RUNNER_TEMP/holm-runtime-wheelhouse" .
+          test -n "$(find "$RUNNER_TEMP/holm-runtime-wheelhouse" -maxdepth 1 -name '*.whl' -print -quit)"
 
       - name: Prepare strict SSH configuration
         env:
@@ -51,12 +68,17 @@ jobs:
           PY
           ssh-keygen -y -f "$HOME/.ssh/holm_runtime_probe" >/dev/null
 
-      - name: Package isolated candidate source
+      - name: Package isolated runtime context and wheelhouse
         run: |
           set -euo pipefail
-          tar -czf "$RUNNER_TEMP/holm-runtime-source.tar.gz" \
-            --exclude=.git --exclude=.env --exclude=.venv \
-            --exclude=__pycache__ --exclude=.pytest_cache .
+          CONTEXT="$RUNNER_TEMP/holm-runtime-context"
+          mkdir -p "$CONTEXT/scripts" "$CONTEXT/wheelhouse"
+          cp -a scripts/. "$CONTEXT/scripts/"
+          cp -a "$RUNNER_TEMP/holm-runtime-wheelhouse/." "$CONTEXT/wheelhouse/"
+          cp Dockerfile.runtime-probe "$CONTEXT/Dockerfile"
+          test -s "$CONTEXT/Dockerfile"
+          test -n "$(find "$CONTEXT/wheelhouse" -maxdepth 1 -name '*.whl' -print -quit)"
+          tar -C "$CONTEXT" -czf "$RUNNER_TEMP/holm-runtime-source.tar.gz" .
           test -s "$RUNNER_TEMP/holm-runtime-source.tar.gz"
 
       - name: Run real read-only scanner probe on VPS
