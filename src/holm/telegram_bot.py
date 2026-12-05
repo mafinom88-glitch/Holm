@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from math import isfinite
 import re
 import time
 from typing import Any
@@ -68,9 +69,72 @@ def _market_identity(result) -> tuple[str, str, str]:
     return f"{name} ({base})", normalized, "Binance USD-M Futures"
 
 
+def _trade_geometry(item) -> dict | None:
+    """Validate live entry, stop, target and minimum risk/reward without readiness recursion."""
+    plan = getattr(item, "plan", None)
+    live_price = getattr(item, "live_price", None)
+    if not plan or live_price is None:
+        return None
+    try:
+        entry = float(live_price)
+        entry_low = float(plan["entry_low"])
+        entry_high = float(plan["entry_high"])
+        stop = float(plan["stop_loss"])
+        target = float(plan["take_profit"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    values = (entry, entry_low, entry_high, stop, target)
+    if not all(isfinite(value) and value > 0 for value in values):
+        return None
+    if entry_low > entry_high or not entry_low <= entry <= entry_high:
+        return None
+    if item.direction == "BUY":
+        valid_geometry = stop < entry < target
+    elif item.direction == "SELL":
+        valid_geometry = target < entry < stop
+    else:
+        return None
+    risk = abs(entry - stop)
+    reward = abs(target - entry)
+    risk_reward = reward / risk if risk > 0 else 0.0
+    if risk_reward < 1.5:
+        return None
+    return {
+        "entry": entry,
+        "entry_low": entry,
+        "entry_high": entry,
+        "stop_loss": stop,
+        "take_profit": target,
+        "risk_reward": round(risk_reward, 2),
+    }
+
+
+def _entry_soft_missing_conditions(
+    item, closed: dict, entry_low: float, entry_high: float
+) -> list[str]:
+    """Return the soft candle confirmations that may remain for NEAR_READY."""
+    low, high = float(closed["low"]), float(closed["high"])
+    close, open_price = float(closed["close"]), float(closed["open"])
+    touched = low <= entry_high and high >= entry_low
+    close_inside = entry_low <= close <= entry_high
+    directional = (
+        close > open_price if item.direction == "BUY"
+        else close < open_price if item.direction == "SELL"
+        else False
+    )
+    missing = []
+    if not touched:
+        missing.append("الشمعة المغلقة لم تختبر منطقة الدخول")
+    if not close_inside:
+        missing.append("إغلاق الشمعة خارج منطقة الدخول")
+    if not directional:
+        missing.append("اتجاه إغلاق الشمعة لا يؤكد اتجاه الصفقة")
+    return missing
+
+
 def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
-    """Only call an entry ready after a closed confirmation candle and a live in-zone price."""
-    plan = item.plan
+    """Describe hard entry blockers and all remaining soft candle confirmations."""
+    plan = getattr(item, "plan", None)
     if not plan:
         return "لا دخول: لا توجد خطة مكتملة لهذا الفريم."
     candles = getattr(item, "chart_data", None) or []
@@ -78,7 +142,10 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
         return "انتظار: لا توجد شموع كافية لتأكيد جاهزية الدخول."
     seconds = _TIMEFRAME_SECONDS[timeframe]
     current_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    try:
+        entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "انتظار: منطقة الدخول غير صالحة."
     closed = next(
         (candle for candle in reversed(candles)
          if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms),
@@ -87,42 +154,47 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     if closed is None:
         return "انتظار: يجب إغلاق شمعة مؤكدة على هذا الفريم أولاً."
     live_price = getattr(item, "live_price", None)
-    if live_price is None:
-        return "انتظار: لم تتوفر قراءة سعر لحظية؛ لا يمكن تأكيد جاهزية الدخول الآن."
-    current_price = float(live_price)
-    close = float(closed["close"])
-    touched = float(closed["low"]) <= entry_high and float(closed["high"]) >= entry_low
-    close_inside = entry_low <= close <= entry_high
-    bullish = float(closed["close"]) > float(closed["open"])
-    bearish = float(closed["close"]) < float(closed["open"])
-    confirmed = touched and close_inside and (
-        bullish if item.direction == "BUY" else bearish
+    try:
+        current_price = float(live_price)
+    except (TypeError, ValueError, OverflowError):
+        return "انتظار: لم تتوفر قراءة سعر لحظية صالحة."
+    if not isfinite(current_price) or current_price <= 0:
+        return "انتظار: لم تتوفر قراءة سعر لحظية صالحة."
+    if not entry_low <= current_price <= entry_high:
+        return "انتظار: السعر الحالي خرج من منطقة الدخول؛ لا تطارد السعر."
+    if _trade_geometry(item) is None:
+        return "انتظار: هندسة الدخول أو الوقف/الهدف أو العائد إلى المخاطرة لا تحقق الحد الأدنى 1.5R."
+    missing = _entry_soft_missing_conditions(item, closed, entry_low, entry_high)
+    if missing:
+        return "انتظار: " + "؛ ".join(missing)
+    return (
+        "جاهزة الآن وفق آخر شمعة مغلقة؛ السعر ما زال داخل منطقة الدخول. "
+        "تحقق من السعر لحظة اتخاذ القرار."
     )
-    price_inside = entry_low <= current_price <= entry_high
-    if confirmed and price_inside:
-        return (
-            "جاهزة الآن وفق آخر شمعة مغلقة؛ السعر ما زال داخل منطقة الدخول. "
-            "تحقق من السعر لحظة اتخاذ القرار."
-        )
-    if not touched:
-        return "انتظار: لم تعد الشمعة المغلقة تختبر منطقة الدخول؛ انتظر إعادة الاختبار."
-    if not price_inside:
-        return "انتظار: السعر الحالي خرج من منطقة الدخول؛ انتظر إعادة اختبار جديدة ولا تطارد السعر."
-    if not close_inside or not (bullish if item.direction == "BUY" else bearish):
-        side = "صاعداً" if item.direction == "BUY" else "هابطاً"
-        return f"انتظار: نحتاج إغلاقاً {side} مؤكداً داخل منطقة الدخول."
-    return "انتظار: لم يكتمل تأكيد الدخول؛ انتظر إغلاقاً جديداً داخل المنطقة."
 
 
 def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> int:
-    """Score completion of entry conditions, never probability of profit."""
-    plan = item.plan
+    """Score entry-condition completion, not probability of profit.
+
+    Hard entry, live-price and risk gates must pass before a setup can be
+    NEAR_READY. Each of the three soft candle confirmations contributes five
+    points, so one or two missing soft checks yield 95 or 90 respectively.
+    """
+    plan = getattr(item, "plan", None)
     if not plan:
         return 0
-    score = 10  # A valid, risk-defined plan exists.
+    try:
+        entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return 0
+    if (
+        not isfinite(entry_low) or not isfinite(entry_high)
+        or entry_low <= 0 or entry_low > entry_high
+    ):
+        return 0
     candles = getattr(item, "chart_data", None) or []
     if len(candles) < 2:
-        return score
+        return 60
     seconds = _TIMEFRAME_SECONDS[timeframe]
     current_ms = int(time.time() * 1000) if now_ms is None else now_ms
     closed = next(
@@ -131,33 +203,28 @@ def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> i
         None,
     )
     if closed is None:
-        return score
-    score += 15  # A fully closed confirmation candle is available.
+        return 65
     live_price = getattr(item, "live_price", None)
-    if live_price is not None:
-        score += 10  # A current Futures price is available.
-    entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
-    low, high = float(closed["low"]), float(closed["high"])
-    close, open_price = float(closed["close"]), float(closed["open"])
-    touched = low <= entry_high and high >= entry_low
-    if touched:
-        score += 15
-    close_inside = entry_low <= close <= entry_high
-    if close_inside:
-        score += 15
-    directional = close > open_price if item.direction == "BUY" else close < open_price
-    if directional:
-        score += 15
-    if live_price is not None and entry_low <= float(live_price) <= entry_high:
-        score += 20
-    return score
+    try:
+        current_price = float(live_price)
+    except (TypeError, ValueError, OverflowError):
+        return 70
+    if not isfinite(current_price) or current_price <= 0:
+        return 70
+    if not entry_low <= current_price <= entry_high:
+        return 80
+    if _trade_geometry(item) is None:
+        return 85
+    missing = _entry_soft_missing_conditions(item, closed, entry_low, entry_high)
+    if len(missing) > 2:
+        return 85
+    return 100 - 5 * len(missing)
 
 
- 
 def _confirmed_trade_levels(
     item, timeframe: str, now_ms: int | None = None
 ) -> dict | None:
-    """Return entry/SL/TP only when the setup is actionable at the live price."""
+    """Return entry/SL/TP only when every readiness and live-risk gate passes."""
     readiness = (
         _entry_readiness_score(item, timeframe)
         if now_ms is None
@@ -165,40 +232,10 @@ def _confirmed_trade_levels(
     )
     if readiness != 100:
         return None
-    plan = getattr(item, "plan", None)
-    live_price = getattr(item, "live_price", None)
-    if not plan or live_price is None:
+    geometry = _trade_geometry(item)
+    if geometry is None:
         return None
-    try:
-        entry = float(live_price)
-        stop = float(plan["stop_loss"])
-        target = float(plan["take_profit"])
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
-    if not all(map(lambda value: value > 0 and value < float("inf"), (entry, stop, target))):
-        return None
-    if item.direction == "BUY":
-        valid_geometry = stop < entry < target
-    elif item.direction == "SELL":
-        valid_geometry = target < entry < stop
-    else:
-        return None
-    if not valid_geometry:
-        return None
-    risk = abs(entry - stop)
-    reward = abs(target - entry)
-    risk_reward = reward / risk if risk > 0 else 0.0
-    if risk_reward < 1.5:
-        return None
-    return {
-        **plan,
-        "entry": entry,
-        "entry_low": entry,
-        "entry_high": entry,
-        "stop_loss": stop,
-        "take_profit": target,
-        "risk_reward": round(risk_reward, 2),
-    }
+    return {**item.plan, **geometry}
 
 
 def _historical_rate_text(timeframe: str | None = None) -> str:
@@ -885,7 +922,7 @@ async def _send_changed_opportunities(
 
 
 _WAITING_SETUP_LIMIT = 30
-_WAITING_SETUP_MIN_READINESS = 40
+_WAITING_SETUP_MIN_READINESS = 90
 
 
 def _refresh_waiting_setups(
@@ -924,7 +961,8 @@ def _refresh_waiting_setups(
             if _confirmed_trade_levels(frame, timeframe, now_ms) is not None:
                 waiting.pop(key, None)
                 continue
-            if readiness < _WAITING_SETUP_MIN_READINESS and key not in waiting:
+            if readiness < _WAITING_SETUP_MIN_READINESS:
+                waiting.pop(key, None)
                 continue
             previous = waiting.get(key, {})
             waiting[key] = {
@@ -967,7 +1005,7 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     lines = [
         f"فرص Binance USD-M Futures قيد الانتظار: {len(ordered)}",
-        "هذه ليست إشارات دخول؛ لن تُرسل كصفقات إلا بعد اكتمال الشروط.",
+        "هذه فرص شبه مكتملة ينقصها شرط أو شرطان فقط؛ لن تُرسل كصفقات إلا بعد اكتمال جميع الشروط.",
     ]
     for item in ordered:
         lines.extend([
@@ -975,7 +1013,7 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"• {item['symbol']} — {_TIMEFRAME_AR[item['timeframe']]} — "
             f"{_DIRECTION_AR.get(item['direction'], item['direction'])}",
             f"اكتمال شروط الدخول: {item['readiness']}/100 | قوة التحليل: {item['score']}/100",
-            f"الشرط المتبقي: {item['missing_condition']}",
+            f"الشروط المتبقية: {item['missing_condition']}",
         ])
     message = "\n".join(lines)
     while len(message) > 3900:
