@@ -143,3 +143,17 @@ def test_chronological_trade_splits_share_fixed_calendar_cutoffs():
     assert [trade.signal_timestamp_ms for trade in split["validation"]] == [601, 800]
     assert [trade.signal_timestamp_ms for trade in split["out_of_sample"]] == [801]
 
+
+def test_next_bar_open_uses_first_price_after_closed_signal_candle():
+    candles = [
+        {"open": 100.0, "close": 105.0},
+        {"open": 103.0, "close": 108.0},
+    ]
+    assert _runner._next_bar_open(candles, 0) == 103.0
+
+
+def test_next_bar_open_rejects_missing_following_candle():
+    import pytest
+
+    with pytest.raises(IndexError, match="following candle"):
+        _runner._next_bar_open([{"open": 100.0, "close": 105.0}], 0)
