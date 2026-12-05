@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY wheelhouse /wheelhouse
+RUN python -m pip install --no-cache-dir --no-index --find-links=/wheelhouse holm-market-analyst
+COPY scripts /probe-scripts
+RUN python -c "import holm; print('holm_origin=', holm.__file__)"
