@@ -322,7 +322,7 @@ def test_scan_selector_uses_each_discovery_shard_then_rotates_symbols():
     assignments = discovery_engine_assignments(symbols)
     remainder = [("futures", symbol) for symbol in symbols]
     first = scanner._select_discovery_batch(remainder, 13, 0, assignments)
-    second = scanner._select_discovery_batch(remainder, 13, 13, assignments)
+    second = scanner._select_discovery_batch(remainder, 13, 1, assignments)
     assert len(first) == len(second) == 13
     assert len({assignments[item[1]] for item in first}) == 13
     assert len({assignments[item[1]] for item in second}) == 13
