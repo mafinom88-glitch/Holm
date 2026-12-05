@@ -5,11 +5,15 @@ on:
     branches:
       - strategy/hybrid-scanner-validation
     paths:
-      - "src/holm/**"
+      - "src/holm/hybrid.py"
+      - "src/holm/research.py"
+      - "src/holm/engine_runtime.py"
       - "scripts/collect_research_data.py"
       - "scripts/run_abcs_research.py"
       - "tests/test_research.py"
+      - "tests/test_research_runner.py"
       - "tests/test_hybrid.py"
+      - "pyproject.toml"
 
 permissions:
   contents: read
