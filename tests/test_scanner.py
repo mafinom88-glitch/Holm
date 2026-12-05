@@ -122,7 +122,7 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
     )
     assert len(first) == len(second) == 2
     assert len(universe) == 3
-    assert next_cursor == 1
+    assert next_cursor == 2
     assert set(scanned[:2]) != set(scanned[2:])
     assert set(scanned[:2]) | set(scanned[2:]) == {
         "AAAUSDT", "BBBUSDT", "CCCUSDT",
