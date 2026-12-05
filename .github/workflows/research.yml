@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - strategy/hybrid-scanner-validation
+    paths:
+      - "src/holm/**"
+      - "scripts/collect_research_data.py"
+      - "scripts/run_abcs_research.py"
+      - "tests/test_research.py"
+      - "tests/test_hybrid.py"
 
 permissions:
   contents: read
