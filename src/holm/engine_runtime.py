@@ -23,9 +23,15 @@ DISCOVERY_ENGINE_NAMES = tuple(
 )
 
 
-def discovery_engine_assignments(symbols: list[str] | tuple[str, ...] | set[str]) -> dict[str, str]:
+def discovery_engine_assignments(
+    symbols: list[str] | tuple[str, ...] | set[str],
+) -> dict[str, str]:
     """Balance a fixed market universe deterministically across all discovery shards."""
-    normalized = {str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()}
+    normalized = {
+        str(symbol).strip().upper()
+        for symbol in symbols
+        if str(symbol).strip()
+    }
     ordered = sorted(
         normalized,
         key=lambda symbol: (hashlib.sha256(symbol.encode("utf-8")).digest(), symbol),
