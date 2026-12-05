@@ -411,10 +411,9 @@ async def scan_market_universe_batch(
         )
         for item in discovery_batch
     ]
-    next_cursor = (
-        (cursor + max(1, len(discovery_batch))) % len(remainder)
-        if remainder else 0
-    )
+    # Keep a monotonic cycle cursor; selection applies modulo only when indexing.
+    # This lets discovery shards rotate inside each shard without losing cycle position.
+    next_cursor = cursor + 1 if remainder else 0
 
     async def analyze_one(item: tuple[str, str], engine_name: str):
         market, symbol = item
