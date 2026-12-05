@@ -4,7 +4,12 @@ import pytest
 
 from holm.analysis import Analysis
 from holm.config import Settings
-from holm.engine_runtime import EngineRegistry
+from holm.engine_runtime import (
+    DISCOVERY_ENGINE_NAMES,
+    ENGINE_SPECS,
+    EngineRegistry,
+    discovery_engine_assignments,
+)
 from holm.scanner import _combine_timeframes
 
 
@@ -104,7 +109,7 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
@@ -117,8 +122,11 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
     )
     assert len(first) == len(second) == 2
     assert len(universe) == 3
-    assert next_cursor == 1
-    assert scanned == ['AAAUSDT', 'BBBUSDT', 'CCCUSDT', 'AAAUSDT']
+    assert next_cursor == 2
+    assert set(scanned[:2]) != set(scanned[2:])
+    assert set(scanned[:2]) | set(scanned[2:]) == {
+        "AAAUSDT", "BBBUSDT", "CCCUSDT",
+    }
 
 
 def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
@@ -176,7 +184,7 @@ async def test_major_crypto_assets_are_prioritized_before_long_tail(monkeypatch)
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
@@ -214,7 +222,7 @@ async def test_scan_batch_runs_symbol_analyses_concurrently_with_worker_limit(mo
     active = 0
     peak = 0
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
@@ -254,7 +262,7 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
 
     scanned = []
 
-    async def fake_analyze(client, symbol, min_score, settings):
+    async def fake_analyze(client, symbol, min_score, settings, scanner_role="discovery"):
         scanned.append(symbol)
         return _analysis()
 
@@ -266,3 +274,56 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
     assert len(results) == 5
     assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
     assert scanned[2:4] == ["VOL1USDT", "VOL2USDT"]
+
+
+
+def test_every_symbol_analysis_attaches_hybrid_evidence_without_overwriting_baseline(monkeypatch):
+    import holm.scanner as scanner
+
+    monkeypatch.setattr(scanner, "build_trade_plan", lambda *args: None)
+    frames = ("15m", "1h", "4h", "1d")
+    candle_map = {key: _candles() for key in frames}
+    analyses = {key: _analysis("BUY", 80) for key in frames}
+    result = _combine_timeframes(
+        "BTCUSDT", "Futures", analyses, candle_map, 75
+    )
+
+    assert result.score == 80
+    assert result.hybrid_result is not None
+    assert "adaptive_quality_score" in result.hybrid_result
+    assert "fixed_quality_score" in result.hybrid_result
+    assert result.timeframe_analyses["1h"].hybrid_result is not None
+    assert result.timeframe_analyses["1h"].score == 80
+
+
+
+def test_engine_registry_has_15_scanners_and_7_support_roles():
+    scanner_names = {"major_liquidity", "high_volatility", *DISCOVERY_ENGINE_NAMES}
+    registry_names = {spec.name for spec in ENGINE_SPECS}
+    assert len(scanner_names) == 15
+    assert scanner_names.issubset(registry_names)
+    assert len(registry_names - scanner_names) == 7
+
+
+def test_discovery_assignments_are_stable_and_balanced_across_13_shards():
+    symbols = [f"ALT{index}USDT" for index in range(100)]
+    first = discovery_engine_assignments(symbols)
+    second = discovery_engine_assignments(list(reversed(symbols)))
+    assert first == second
+    assert set(first.values()) == set(DISCOVERY_ENGINE_NAMES)
+    sizes = [sum(engine == name for engine in first.values()) for name in DISCOVERY_ENGINE_NAMES]
+    assert max(sizes) - min(sizes) <= 1
+
+
+def test_scan_selector_uses_each_discovery_shard_then_rotates_symbols():
+    import holm.scanner as scanner
+
+    symbols = [f"ALT{index}USDT" for index in range(26)]
+    assignments = discovery_engine_assignments(symbols)
+    remainder = [("futures", symbol) for symbol in symbols]
+    first = scanner._select_discovery_batch(remainder, 13, 0, assignments)
+    second = scanner._select_discovery_batch(remainder, 13, 13, assignments)
+    assert len(first) == len(second) == 13
+    assert len({assignments[item[1]] for item in first}) == 13
+    assert len({assignments[item[1]] for item in second}) == 13
+    assert set(first).isdisjoint(set(second))

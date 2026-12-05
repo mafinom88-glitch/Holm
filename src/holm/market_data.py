@@ -76,7 +76,10 @@ class BinancePublicClient:
         self._listing_cache: tuple[float, list[dict[str, str]]] | None = None
         self._request_semaphore = asyncio.Semaphore(15)
         self._volatility_priority: list[str] = []
+        self._quote_volume_by_symbol: dict[str, float] = {}
         self._cooldown_until = 0.0
+        self._order_flow_weight_budget = 100
+        self._order_flow_weight_used = 0
 
     async def _get(self, base: str, path: str, params: dict[str, typing.Any]) -> typing.Any:
         """Bound public API concurrency and retry transient/rate-limit failures safely."""
@@ -126,6 +129,11 @@ class BinancePublicClient:
         """Eligible markets ranked by 24h high-low range as a percentage of last price."""
         return list(self._volatility_priority)
 
+    @property
+    def quote_volume_by_symbol(self) -> dict[str, float]:
+        """Return the latest verified 24h quote turnover per futures symbol."""
+        return dict(self._quote_volume_by_symbol)
+
     async def futures_klines(self, symbol: str, interval: str = "1h", limit: int = 200) -> list:
         return await self._get(
             self._futures, "/fapi/v1/klines",
@@ -136,6 +144,72 @@ class BinancePublicClient:
         return await self._get(
             self._futures, "/fapi/v1/ticker/price", {"symbol": symbol.upper()}
         )
+
+    def begin_scan_cycle(self, order_flow_weight_budget: int = 100) -> None:
+        """Reset the shared, weighted budget for candidate-only public trade data."""
+        self._order_flow_weight_budget = max(0, int(order_flow_weight_budget))
+        self._order_flow_weight_used = 0
+
+    async def futures_aggregate_trades(
+        self,
+        symbol: str,
+        start_time_ms: int,
+        end_time_ms: int,
+        *,
+        limit: int = 1000,
+        max_pages: int = 3,
+    ) -> list[dict] | None:
+        """Fetch a complete bounded public aggTrades window or abstain.
+
+        Binance assigns IP weight 20 per request and requires a query window
+        shorter than one hour. Each page consumes the shared scan-cycle budget.
+        """
+        start = int(start_time_ms)
+        end = int(end_time_ms)
+        if start < 0 or end <= start or end - start >= 3_600_000:
+            raise ValueError("Aggregate-trade window must be positive and shorter than one hour")
+        page_limit = min(max(int(limit), 1), 1000)
+        pages_allowed = min(max(int(max_pages), 1), 3)
+        trades: dict[int, dict] = {}
+        from_id: int | None = None
+
+        for page_index in range(pages_allowed):
+            if self._order_flow_weight_used + 20 > self._order_flow_weight_budget:
+                return None
+            self._order_flow_weight_used += 20
+            params: dict[str, typing.Any] = {
+                "symbol": symbol.upper(),
+                "limit": page_limit,
+            }
+            if from_id is None:
+                params.update({"startTime": start, "endTime": end})
+            else:
+                params["fromId"] = from_id
+            rows = await self._get(self._futures, "/fapi/v1/aggTrades", params)
+            if not isinstance(rows, list):
+                return None
+            in_window = []
+            for row in rows:
+                try:
+                    trade_time = int(row["T"])
+                    trade_id = int(row["a"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return None
+                if start <= trade_time <= end:
+                    trades[trade_id] = row
+                    in_window.append(row)
+            if len(rows) < page_limit:
+                return sorted(trades.values(), key=lambda item: int(item["a"]))
+            last = rows[-1]
+            last_time = int(last["T"])
+            if last_time > end:
+                return sorted(trades.values(), key=lambda item: int(item["a"]))
+            from_id = int(last["a"]) + 1
+            if page_index == pages_allowed - 1:
+                return None
+            if not in_window and last_time >= end:
+                return sorted(trades.values(), key=lambda item: int(item["a"]))
+        return None
 
     async def tradable_universe(
         self,
@@ -180,6 +254,7 @@ class BinancePublicClient:
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
 
+        self._quote_volume_by_symbol = volumes
         now_ms = int(time.time() * 1000)
         minimum_age_ms = max(0, int(min_listing_age_days)) * 86_400_000
         eligible: list[tuple[float, str]] = []
