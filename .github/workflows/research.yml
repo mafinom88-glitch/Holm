@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: holm-hybrid-research-dataset-v2
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   historical-abcs:
