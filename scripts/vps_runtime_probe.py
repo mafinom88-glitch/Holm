@@ -13,6 +13,7 @@ from holm.config import Settings
 from holm.engine_runtime import DISCOVERY_ENGINE_NAMES, EngineRegistry, record_analysis_validators
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
+from holm.telegram_bot import _confirmed_trade_levels, _entry_readiness_score
 
 
 def _read_text(path: str) -> str | None:
@@ -50,6 +51,67 @@ def _runtime_limits() -> dict[str, object]:
     }
 
 
+def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str, object]]:
+    """Measure the existing Telegram eligibility gates without sending messages."""
+    now_ms = int(time.time() * 1000)
+    report: dict[str, dict[str, object]] = {}
+    for timeframe in ("15m", "1h", "4h", "1d"):
+        report[timeframe] = {
+            "analyses": 0,
+            "status_counts": {},
+            "quality_counts": {},
+            "alert_candidates": 0,
+            "candidate_score_at_or_above_minimum": 0,
+            "candidates_without_plan": 0,
+            "readiness_histogram": {},
+            "near_ready_90_or_95": 0,
+            "readiness_incomplete": 0,
+            "blocked_by_live_price_or_risk_geometry": 0,
+            "confirmed_ready": 0,
+        }
+
+    for result in results:
+        frames = getattr(result, "timeframe_analyses", {}) or {}
+        for timeframe, counts in report.items():
+            frame = frames.get(timeframe)
+            if frame is None:
+                continue
+            counts["analyses"] += 1
+            status = str(getattr(frame, "status", "UNKNOWN"))
+            quality = str(getattr(frame, "quality", "UNKNOWN"))
+            status_counts = counts["status_counts"]
+            quality_counts = counts["quality_counts"]
+            status_counts[status] = status_counts.get(status, 0) + 1
+            quality_counts[quality] = quality_counts.get(quality, 0) + 1
+            if status != "ALERT_CANDIDATE":
+                continue
+            counts["alert_candidates"] += 1
+            if not getattr(frame, "plan", None):
+                counts["candidates_without_plan"] += 1
+                continue
+            if int(getattr(frame, "score", 0)) >= minimum_score:
+                counts["candidate_score_at_or_above_minimum"] += 1
+            else:
+                continue
+            try:
+                readiness = _entry_readiness_score(frame, timeframe, now_ms)
+            except Exception:
+                readiness = -1
+            histogram = counts["readiness_histogram"]
+            readiness_key = str(readiness)
+            histogram[readiness_key] = histogram.get(readiness_key, 0) + 1
+            if readiness in (90, 95):
+                counts["near_ready_90_or_95"] += 1
+            if readiness != 100:
+                counts["readiness_incomplete"] += 1
+                continue
+            if _confirmed_trade_levels(frame, timeframe, now_ms) is None:
+                counts["blocked_by_live_price_or_risk_geometry"] += 1
+            else:
+                counts["confirmed_ready"] += 1
+    return report
+
+
 async def _run(cycles: int, batch_size: int) -> dict[str, object]:
     if safety_status().get("mode") != "READ_ONLY":
         raise RuntimeError("Holm safety mode is not READ_ONLY")
@@ -71,6 +133,7 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
     peak_active = 0
     symbol_durations: list[float] = []
     cycle_reports: list[dict[str, object]] = []
+    all_results = []
     cursor = 0
 
     async def measured_analyze(*args, **kwargs):
@@ -101,6 +164,7 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
                 ),
                 timeout=600,
             )
+            all_results.extend(results)
             record_analysis_validators(registry, results)
             cycle_reports.append({
                 "cycle": cycle,
@@ -162,6 +226,9 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
             "exercised": exercised,
             "not_exercised_in_this_sample": not_exercised,
         },
+        "signal_diagnostics_by_timeframe": _signal_diagnostics(
+            all_results, settings.min_signal_score
+        ),
         "engine_registry": engine_rows,
         "notes": [
             "This probe calls the real scanner batch and public market-data client.",
@@ -170,6 +237,7 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
                 "or write operation is invoked."
             ),
             "This measures one-process async concurrency, not CPU-parallel worker processes.",
+            "Signal diagnostics evaluate existing alert gates only; no Telegram message is sent.",
             (
                 "Waiting rechecker, quality monitor and self-healing scheduler callbacks "
                 "are not invoked by this isolated scan probe."
