@@ -95,7 +95,10 @@ def test_market_identity_labels_only_binance_usdm_futures():
 
 def test_entry_readiness_requires_closed_confirmation_and_price_in_zone():
     now_ms = 1_800_000_000_000
-    plan = {"entry_low": 100.0, "entry_high": 101.0}
+    plan = {
+        "entry_low": 100.0, "entry_high": 101.0,
+        "stop_loss": 99.0, "take_profit": 104.0,
+    }
     confirmed = {
         "timestamp": now_ms - 900_000,
         "open": 100.2, "high": 101.0, "low": 100.0,
@@ -1255,6 +1258,7 @@ async def test_waiting_command_shows_pending_setups_only_to_authorized_chat():
     assert len(replies) == 1
     assert "BTCUSDT" in replies[0]
     assert "لن تُرسل كصفقات إلا بعد اكتمال الشروط" in replies[0]
+    assert "شرط أو شرطان فقط" in replies[0]
 
 
 @pytest.mark.asyncio
