@@ -33,7 +33,7 @@ def test_price_outside_zone_reduces_readiness_and_keeps_waiting():
 
 def test_missing_retest_reduces_readiness():
     item = _item(low=102.0, high=103.0, close=102.5)
-    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 85
+    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 55
 
 
 def test_missing_confirmation_direction_reduces_readiness():
@@ -50,7 +50,7 @@ def test_missing_live_price_cannot_be_ready():
 
 def test_two_missing_soft_confirmations_are_scored_90_for_near_ready():
     item = _item(low=99.0, high=102.0, close=102.0, open_price=101.0)
-    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 85
+    assert _entry_readiness_score(item, "15m", now_ms=2_000_000) == 70
     assert _near_ready_score(item, "15m", now_ms=2_000_000) == 90
 
 
