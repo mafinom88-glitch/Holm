@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from math import isfinite
 import re
 import time
+from math import isfinite
 from typing import Any
 
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -94,6 +94,8 @@ def _trade_geometry(item) -> dict | None:
         valid_geometry = target < entry < stop
     else:
         return None
+    if not valid_geometry:
+        return None
     risk = abs(entry - stop)
     reward = abs(target - entry)
     risk_reward = reward / risk if risk > 0 else 0.0
@@ -163,7 +165,10 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
     if not entry_low <= current_price <= entry_high:
         return "انتظار: السعر الحالي خرج من منطقة الدخول؛ لا تطارد السعر."
     if _trade_geometry(item) is None:
-        return "انتظار: هندسة الدخول أو الوقف/الهدف أو العائد إلى المخاطرة لا تحقق الحد الأدنى 1.5R."
+        return (
+            "انتظار: هندسة الدخول أو الوقف/الهدف أو العائد إلى المخاطرة "
+            "لا تحقق الحد الأدنى 1.5R."
+        )
     missing = _entry_soft_missing_conditions(item, closed, entry_low, entry_high)
     if missing:
         return "انتظار: " + "؛ ".join(missing)
