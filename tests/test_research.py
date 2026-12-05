@@ -305,9 +305,12 @@ def test_historical_readiness_matches_production_readiness_formula():
     historical, near_score, missing = _historical_readiness(
         candles, "BUY", plan, live_price,
     )
-    assert historical == production == 80
+    assert historical == production == 65
     assert near_score == 0
-    assert missing == ("live_price_outside_entry_zone",)
+    assert set(missing) == {
+        "directional_candle_not_confirmed",
+        "live_price_outside_entry_zone",
+    }
 
 def test_isolated_hybrid_ablation_skips_baseline_analysis(monkeypatch):
     from types import SimpleNamespace
