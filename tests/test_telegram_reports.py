@@ -1174,7 +1174,8 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
     key = "BTCUSDT Futures:15m"
     assert key in waiting
     assert waiting[key]["symbol"] == "BTCUSDT"
-    assert waiting[key]["readiness"] == 95
+    assert waiting[key]["readiness"] == 85
+    assert waiting[key]["near_ready_score"] == 95
     assert "اتجاه إغلاق الشمعة لا يؤكد اتجاه الصفقة" in waiting[key]["missing_condition"]
 
     # The next scan confirms a bearish close while the live Futures price remains in-zone.
