@@ -322,6 +322,8 @@ def _select_discovery_batch(
         engine = assignments.get(item[1].upper())
         if engine in by_engine:
             by_engine[engine].append(item)
+    for group in by_engine.values():
+        group.sort(key=lambda item: item[1])
 
     selected: list[tuple[str, str]] = []
     rotation = cursor % len(DISCOVERY_ENGINE_NAMES)
@@ -417,7 +419,7 @@ async def scan_market_universe_batch(
     ]
     # Keep a monotonic cycle cursor; selection applies modulo only when indexing.
     # This lets discovery shards rotate inside each shard without losing cycle position.
-    next_cursor = cursor + 1 if remainder else 0
+    next_cursor = cursor + 1 if discovery_batch else cursor
 
     async def analyze_one(item: tuple[str, str], engine_name: str):
         market, symbol = item
