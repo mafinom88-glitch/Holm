@@ -55,19 +55,32 @@ def _historical_readiness(
     candles: list[dict[str, Any]], direction: str,
     plan: dict[str, Any] | None, live_price: float,
 ) -> tuple[int, int, tuple[str, ...]]:
-    """Mirror the production readiness formula; proximity remains a separate score."""
-    if not candles or not _valid_plan(plan or {}, direction):
+    """Mirror production hard gates; score only soft candle checks as NEAR_READY."""
+    if not plan or not _valid_plan(plan, direction):
         return 0, 0, ("valid_plan_missing",)
-    readiness = 10
     if len(candles) < 2:
-        return readiness, 0, ("closed_confirmation_candle_unavailable",)
-    readiness += 15
+        return 60, 0, ("closed_confirmation_candle_unavailable",)
     if not isfinite(live_price) or live_price <= 0:
-        return readiness, 0, ("live_price_unavailable",)
-    readiness += 10
+        return 70, 0, ("live_price_unavailable",)
 
     last = candles[-1]
     low, high = float(plan["entry_low"]), float(plan["entry_high"])
+    if not low <= live_price <= high:
+        return 80, 0, ("live_price_outside_entry_zone",)
+
+    stop, target = float(plan["stop_loss"]), float(plan["take_profit"])
+    if direction == "BUY":
+        valid_geometry = stop < live_price < target
+    elif direction == "SELL":
+        valid_geometry = target < live_price < stop
+    else:
+        valid_geometry = False
+    risk = abs(live_price - stop)
+    reward = abs(target - live_price)
+    risk_reward = reward / risk if risk > 0 else 0.0
+    if not valid_geometry or risk_reward < 1.5:
+        return 85, 0, ("live_entry_risk_geometry_invalid",)
+
     touched = float(last["low"]) <= high and float(last["high"]) >= low
     close_inside = low <= float(last["close"]) <= high
     directional = (
@@ -75,20 +88,16 @@ def _historical_readiness(
         if direction == "BUY"
         else float(last["close"]) < float(last["open"])
     )
-    price_inside = low <= live_price <= high
-    readiness += 15 if touched else 0
-    readiness += 15 if close_inside else 0
-    readiness += 15 if directional else 0
-    readiness += 20 if price_inside else 0
-
     conditions = (
         ("entry_zone_not_touched", touched),
         ("close_not_inside_entry_zone", close_inside),
         ("directional_candle_not_confirmed", directional),
-        ("live_price_outside_entry_zone", price_inside),
     )
     missing = tuple(name for name, passed in conditions if not passed)
-    near_score = 100 - 5 * len(missing)
+    if len(missing) > 2:
+        return 85, 0, missing
+    readiness = 100 - 5 * len(missing)
+    near_score = readiness
     return readiness, near_score, missing
 
 
