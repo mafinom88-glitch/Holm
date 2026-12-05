@@ -91,7 +91,7 @@ Hard conflicts are explicit states, not score deductions: strong opposing direct
 
 ### 90/100 near-ready notification
 
-Add a separate `NEAR_READY` proximity measure; do not rewrite the existing Readiness Score. The experimental proximity score is 100 when all four soft checks pass and decreases by 5 points per missing soft check, so 90/100 means exactly two soft checks remain incomplete. Only allow the research/notification state when all hard safety/data/plan checks pass. It must:
+Keep the established **Readiness Score** unchanged. Add a separate `NEAR_READY` proximity score for the three soft candle checks: zone touch, close inside the entry zone, and directional candle close. The proximity score is 100 when all three pass, 95 when one is missing, and 90 when exactly two are missing. Three missing checks do not qualify. A closed candle, valid plan, live price inside the entry zone, valid directional stop/target geometry, and at least 1.5R at the live price are hard gates; failing any one produces no near-ready state.
 - be labeled clearly as “near-ready — not an entry confirmation”;
 - list the exact missing condition(s), current price and snapshot time;
 - never be recorded as a completed READY trade or used to bypass READY/HIGH thresholds;
