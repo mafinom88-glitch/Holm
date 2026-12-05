@@ -1153,14 +1153,14 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
         "close": 100.8, "volume": 100,
     }
     frame = SimpleNamespace(
-        status="ALERT_CANDIDATE", quality="HIGH", direction="BUY", score=88,
+        status="ALERT_CANDIDATE", quality="HIGH", direction="SELL", score=88,
         plan={
             "entry_low": 100.0, "entry_high": 101.0,
-            "stop_loss": 99.0, "take_profit": 104.0,
+            "stop_loss": 102.0, "take_profit": 98.0,
             "risk_reward": 2.0, "entry_condition": "wait for retest",
-            "invalidation": "15m close below 100",
+            "invalidation": "15m close above 101",
         },
-        chart_data=[dict(candle), dict(candle)], live_price=102.0,
+        chart_data=[dict(candle), dict(candle)], live_price=100.5,
     )
     result = SimpleNamespace(
         symbol="BTCUSDT Futures", timeframe_analyses={"15m": frame},
@@ -1171,11 +1171,14 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
     key = "BTCUSDT Futures:15m"
     assert key in waiting
     assert waiting[key]["symbol"] == "BTCUSDT"
-    assert waiting[key]["readiness"] < 100
-    assert "خرج من منطقة الدخول" in waiting[key]["missing_condition"]
+    assert waiting[key]["readiness"] == 95
+    assert "اتجاه إغلاق الشمعة لا يؤكد اتجاه الصفقة" in waiting[key]["missing_condition"]
 
-    # The next scan sees the live price back inside the zone with confirmation.
-    frame.live_price = 100.5
+    # The next scan confirms a bearish close while the live Futures price remains in-zone.
+    frame.chart_data = [
+        dict(candle),
+        {**candle, "open": 100.9, "close": 100.7},
+    ]
     refreshed = telegram_bot._refresh_waiting_setups([result], waiting, 75, now_ms + 1)
     assert key not in refreshed
 
