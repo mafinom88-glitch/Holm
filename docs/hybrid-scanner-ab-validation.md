@@ -8,19 +8,19 @@ Holm remains Binance USD-M Futures public-data only and READ_ONLY. No API keys, 
 
 ## Audit: actual current topology
 
-The registry contains 16 logical roles, but only **9 scanner roles**:
-- `major_liquidity`: one specialized scanner role.
-- `high_volatility`: one specialized scanner role.
-- `discovery_01` through `discovery_07`: seven rotating discovery scanner roles.
+The registry now contains **22 logical roles, including 15 scanner roles**:
+- `major_liquidity`: one specialized role for established high-liquidity markets.
+- `high_volatility`: one specialized role for the highest-volatility eligible markets.
+- `discovery_01` through `discovery_13`: thirteen deterministic, balanced discovery shards.
 
-The other seven logical roles are not scanners:
+The other seven logical roles are support/control roles, not scanners:
 - `coordinator`
 - `trend_validator`, `ict_validator`, `risk_validator`
 - `waiting_rechecker`
 - `quality_monitor`
 - `self_healing`
 
-The seven discovery roles are currently assigned individual symbols by a modulo label within each batch. They are not seven permanently running processes. All 9 scanner roles share one process, one Binance public client and one request semaphore. The default batch and worker cap are both 15; the universe is capped at 30 eligible markets. The 12-second setting is a per-symbol timeout, not a fixed delay.
+The discovery allocator balances the currently eligible non-major/non-volatility universe across all 13 shards, assigns one market per available shard before filling spare slots, and rotates symbols within each shard across scan cycles. The default batch is 19 markets when the eligible universe permits it (up to four major, two high-volatility and thirteen discovery markets). The worker cap remains 15 concurrent analyses; the remaining batch tasks are bounded by the same queue/semaphore. All 15 scanner roles are logical task groups in one service process, sharing one Binance public client and one request semaphore; they are not 15 independent OS processes. The 12-second setting is a per-symbol analysis deadline, not a fixed delay.
 
 ## Existing analytical coverage and gaps
 
@@ -42,10 +42,12 @@ The baseline public client fetches OHLCV klines and last price. The research bra
 
 ### Scanner roles
 
-Retain the existing 9 scanner roles, not 15 scanners:
-1. Major-liquidity scanner.
-2. High-volatility scanner.
-3–9. Seven discovery scanners.
+Use 15 coordinated logical scanner roles:
+1. One major-liquidity scanner.
+2. One high-volatility scanner.
+3–15. Thirteen balanced discovery shards (`discovery_01` through `discovery_13`).
+
+The 19-market default scan batch is sized to supply four priority major markets, two high-volatility markets and one market per discovery shard when the eligible universe supports that coverage. The service still caps active analyses at 15 concurrently; this is bounded async concurrency in one process, not proof of 15 CPU-parallel processes.
 
 Every scanner calls the same versioned hybrid strategy library against an immutable, timestamped market snapshot for its assigned symbols. Specialization changes universe ranking and regime priors only; it must not remove strategy coverage. A symbol is assigned to one stable discovery shard using a deterministic hash; major-liquidity and high-volatility priorities override that shard for the relevant scan cycle. A symbol/timeframe/candle-close key is assigned to exactly one scanner in a cycle. Repeated analysis is allowed only for a changed closed candle, an explicit waiting-setup recheck, or a documented data refresh.
 
