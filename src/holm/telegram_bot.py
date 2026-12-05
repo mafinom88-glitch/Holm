@@ -1044,7 +1044,11 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     ordered = sorted(
         entries.values(),
-        key=lambda item: (int(item.get("readiness", 0)), int(item.get("score", 0))),
+        key=lambda item: (
+            int(item.get("near_ready_score", 0)),
+            int(item.get("readiness", 0)),
+            int(item.get("score", 0)),
+        ),
         reverse=True,
     )
     lines = [
