@@ -72,7 +72,7 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
             "near_ready_score_histogram": {},
             "near_ready_90_or_95": 0,
             "readiness_incomplete": 0,
-            "blocked_by_live_price_or_risk_geometry": 0,
+            "candidates_not_confirmed": 0,
             "confirmed_ready": 0,
             "candidate_details": [],
         }
@@ -130,7 +130,7 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
                 "blocking_reason": "READY" if confirmed_levels is not None else gate_message,
             })
             if confirmed_levels is None:
-                counts["blocked_by_live_price_or_risk_geometry"] += 1
+                counts["candidates_not_confirmed"] += 1
             else:
                 counts["confirmed_ready"] += 1
     return report
