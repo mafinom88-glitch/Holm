@@ -722,7 +722,7 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "idle": "بانتظار التشغيل", "running": "يعمل", "healthy": "سليم",
         "degraded": "يحتاج فحصاً",
     }
-    lines = ["حالة محركات Holm الستة عشر:", "READ_ONLY — مراقبة وتحليل فقط"]
+    lines = ["حالة أدوار Holm الـ22 (15 ماسحاً + 7 مساندة):", "READ_ONLY — مراقبة وتحليل فقط"]
     for item in registry.snapshot():
         average = item["average_duration_seconds"]
         average_text = f"{average:.2f}s" if average is not None else "—"
