@@ -11,7 +11,11 @@ from statistics import mean
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
 from holm.coordinator import coordinate_hybrid_results
-from holm.engine_runtime import DISCOVERY_ENGINE_COUNT, DISCOVERY_ENGINE_NAMES, discovery_engine_assignments
+from holm.engine_runtime import (
+    DISCOVERY_ENGINE_COUNT,
+    DISCOVERY_ENGINE_NAMES,
+    discovery_engine_assignments,
+)
 from holm.hybrid import evaluate_hybrid, summarize_aggregate_trades
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
@@ -320,7 +324,7 @@ def _select_discovery_batch(
             by_engine[engine].append(item)
 
     selected: list[tuple[str, str]] = []
-    rotation = (cursor // max(slots, 1)) % len(DISCOVERY_ENGINE_NAMES)
+    rotation = cursor % len(DISCOVERY_ENGINE_NAMES)
     engine_order = (
         DISCOVERY_ENGINE_NAMES[rotation:] + DISCOVERY_ENGINE_NAMES[:rotation]
     )
