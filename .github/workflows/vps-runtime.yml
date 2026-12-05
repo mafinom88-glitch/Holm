@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: holm-vps-runtime-validation
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   vps-runtime:
@@ -101,7 +101,7 @@ jobs:
           "${DOCKER[@]}" run --rm \
             --name "holm-runtime-probe-$RUN_ID" \
             --mount "type=bind,src=$REMOTE_DIR/source/scripts,dst=/probe-scripts,readonly" \
-            "$IMAGE" python /probe-scripts/vps_runtime_probe.py --cycles 3 --batch-size 15
+            "$IMAGE" python /probe-scripts/vps_runtime_probe.py --cycles 3 --batch-size 19
           REMOTE
           RESULT=$?
           set -e
