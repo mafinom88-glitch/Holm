@@ -11,6 +11,7 @@ from statistics import mean
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
 from holm.coordinator import coordinate_hybrid_results
+from holm.engine_runtime import DISCOVERY_ENGINE_COUNT, DISCOVERY_ENGINE_NAMES, discovery_engine_assignments
 from holm.hybrid import evaluate_hybrid, summarize_aggregate_trades
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
@@ -288,10 +289,55 @@ async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> lis
     return results
 
 
-def _discovery_engine_for_symbol(symbol: str) -> str:
-    """Assign each long-tail symbol to one stable discovery shard."""
-    bucket = hashlib.sha256(symbol.upper().encode("utf-8")).digest()[0] % 7 + 1
-    return f"discovery_{bucket:02d}"
+def _discovery_engine_for_symbol(
+    symbol: str, assignments: dict[str, str] | None = None
+) -> str:
+    """Resolve a symbol to one of the 13 balanced discovery shards."""
+    normalized = symbol.upper()
+    if assignments and normalized in assignments:
+        return assignments[normalized]
+    bucket = hashlib.sha256(normalized.encode("utf-8")).digest()[0] % DISCOVERY_ENGINE_COUNT
+    return f"discovery_{bucket + 1:02d}"
+
+
+def _select_discovery_batch(
+    remainder: list[tuple[str, str]],
+    slots: int,
+    cursor: int,
+    assignments: dict[str, str],
+) -> list[tuple[str, str]]:
+    """Take one symbol per discovery shard first, then fill remaining slots fairly."""
+    if slots <= 0 or not remainder:
+        return []
+    start = cursor % len(remainder)
+    ordered = remainder[start:] + remainder[:start]
+    by_engine: dict[str, list[tuple[str, str]]] = {
+        name: [] for name in DISCOVERY_ENGINE_NAMES
+    }
+    for item in ordered:
+        engine = assignments.get(item[1].upper())
+        if engine in by_engine:
+            by_engine[engine].append(item)
+
+    selected: list[tuple[str, str]] = []
+    rotation = (cursor // max(slots, 1)) % len(DISCOVERY_ENGINE_NAMES)
+    engine_order = (
+        DISCOVERY_ENGINE_NAMES[rotation:] + DISCOVERY_ENGINE_NAMES[:rotation]
+    )
+    group_cycle = cursor // max(slots, 1)
+    for engine in engine_order:
+        group = by_engine[engine]
+        if group:
+            selected.append(group[group_cycle % len(group)])
+            if len(selected) >= slots:
+                return selected[:slots]
+
+    for item in ordered:
+        if item not in selected:
+            selected.append(item)
+            if len(selected) >= slots:
+                break
+    return selected
 
 
 def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
@@ -312,7 +358,7 @@ def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
 
 async def scan_market_universe_batch(
     client: BinancePublicClient, settings: Settings, cursor: int = 0,
-    batch_size: int = 15, engine_registry=None,
+    batch_size: int = 19, engine_registry=None,
 ) -> tuple[list[Analysis], int, list[tuple[str, str]]]:
     """Coordinate specialized and discovery engines over one bounded scan batch."""
     universe = await client.tradable_universe(
@@ -348,34 +394,25 @@ async def scan_market_universe_batch(
 
     selected = set(selected_major) | set(selected_volatility)
     remainder = [item for item in universe if item not in selected]
-    if discovery_slots and remainder:
-        start = cursor % len(remainder)
-        discovery_batch = [
-            remainder[(start + offset) % len(remainder)]
-            for offset in range(min(discovery_slots, len(remainder)))
-        ]
-    else:
-        discovery_batch = []
+    discovery_assignments = discovery_engine_assignments(
+        [item[1] for item in remainder]
+    )
+    discovery_batch = _select_discovery_batch(
+        remainder, discovery_slots, cursor, discovery_assignments
+    )
     batch_with_engines = [
         (item, "major_liquidity") for item in selected_major
     ] + [
         (item, "high_volatility") for item in selected_volatility
     ] + [
-        (item, _discovery_engine_for_symbol(item[1]))
+        (
+            item,
+            _discovery_engine_for_symbol(item[1], discovery_assignments),
+        )
         for item in discovery_batch
     ]
-    # If the universe is smaller than the requested batch, fill remaining slots
-    # from the unselected remainder without duplicating a market.
-    already_selected = {item for item, _ in batch_with_engines}
-    for item in remainder:
-        if len(batch_with_engines) >= count:
-            break
-        if item not in already_selected:
-            batch_with_engines.append((item, _discovery_engine_for_symbol(item[1])))
-            already_selected.add(item)
-
     next_cursor = (
-        (cursor + len(discovery_batch)) % len(remainder)
+        (cursor + max(1, len(discovery_batch))) % len(remainder)
         if remainder else 0
     )
 
