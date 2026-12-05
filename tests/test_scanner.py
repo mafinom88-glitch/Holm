@@ -7,9 +7,9 @@ from holm.config import Settings
 from holm.engine_runtime import (
     DISCOVERY_ENGINE_NAMES,
     ENGINE_SPECS,
+    EngineRegistry,
     discovery_engine_assignments,
 )
-from holm.engine_runtime import EngineRegistry
 from holm.scanner import _combine_timeframes
 
 
