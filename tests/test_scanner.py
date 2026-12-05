@@ -4,6 +4,7 @@ import pytest
 
 from holm.analysis import Analysis
 from holm.config import Settings
+from holm.engine_runtime import DISCOVERY_ENGINE_NAMES, ENGINE_SPECS, discovery_engine_assignments
 from holm.engine_runtime import EngineRegistry
 from holm.scanner import _combine_timeframes
 
@@ -289,14 +290,33 @@ def test_every_symbol_analysis_attaches_hybrid_evidence_without_overwriting_base
 
 
 
-def test_discovery_symbols_keep_a_stable_single_shard_assignment():
-    from holm.scanner import _discovery_engine_for_symbol
+def test_engine_registry_has_15_scanners_and_7_support_roles():
+    scanner_names = {"major_liquidity", "high_volatility", *DISCOVERY_ENGINE_NAMES}
+    registry_names = {spec.name for spec in ENGINE_SPECS}
+    assert len(scanner_names) == 15
+    assert scanner_names.issubset(registry_names)
+    assert len(registry_names - scanner_names) == 7
 
+
+def test_discovery_assignments_are_stable_and_balanced_across_13_shards():
     symbols = [f"ALT{index}USDT" for index in range(100)]
-    first = {symbol: _discovery_engine_for_symbol(symbol) for symbol in symbols}
-    second = {symbol: _discovery_engine_for_symbol(symbol) for symbol in reversed(symbols)}
+    first = discovery_engine_assignments(symbols)
+    second = discovery_engine_assignments(list(reversed(symbols)))
     assert first == second
-    assert set(first.values()).issubset({
-        f"discovery_{index:02d}" for index in range(1, 8)
-    })
-    assert len(set(first.values())) > 1
+    assert set(first.values()) == set(DISCOVERY_ENGINE_NAMES)
+    sizes = [sum(engine == name for engine in first.values()) for name in DISCOVERY_ENGINE_NAMES]
+    assert max(sizes) - min(sizes) <= 1
+
+
+def test_scan_selector_uses_each_discovery_shard_then_rotates_symbols():
+    import holm.scanner as scanner
+
+    symbols = [f"ALT{index}USDT" for index in range(26)]
+    assignments = discovery_engine_assignments(symbols)
+    remainder = [("futures", symbol) for symbol in symbols]
+    first = scanner._select_discovery_batch(remainder, 13, 0, assignments)
+    second = scanner._select_discovery_batch(remainder, 13, 13, assignments)
+    assert len(first) == len(second) == 13
+    assert len({assignments[item[1]] for item in first}) == 13
+    assert len({assignments[item[1]] for item in second}) == 13
+    assert set(first).isdisjoint(set(second))
