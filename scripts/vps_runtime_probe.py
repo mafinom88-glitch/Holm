@@ -13,7 +13,11 @@ from holm.config import Settings
 from holm.engine_runtime import DISCOVERY_ENGINE_NAMES, EngineRegistry, record_analysis_validators
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
-from holm.telegram_bot import _confirmed_trade_levels, _entry_readiness_score
+from holm.telegram_bot import (
+    _confirmed_trade_levels,
+    _entry_readiness_score,
+    _near_ready_score,
+)
 
 
 def _read_text(path: str) -> str | None:
@@ -64,6 +68,7 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
             "candidate_score_at_or_above_minimum": 0,
             "candidates_without_plan": 0,
             "readiness_histogram": {},
+            "near_ready_score_histogram": {},
             "near_ready_90_or_95": 0,
             "readiness_incomplete": 0,
             "blocked_by_live_price_or_risk_geometry": 0,
@@ -95,12 +100,17 @@ def _signal_diagnostics(results: list, minimum_score: int) -> dict[str, dict[str
                 continue
             try:
                 readiness = _entry_readiness_score(frame, timeframe, now_ms)
+                near_ready_score = _near_ready_score(frame, timeframe, now_ms)
             except Exception:
                 readiness = -1
+                near_ready_score = 0
             histogram = counts["readiness_histogram"]
             readiness_key = str(readiness)
             histogram[readiness_key] = histogram.get(readiness_key, 0) + 1
-            if readiness in (90, 95):
+            near_histogram = counts["near_ready_score_histogram"]
+            near_key = str(near_ready_score)
+            near_histogram[near_key] = near_histogram.get(near_key, 0) + 1
+            if near_ready_score in (90, 95):
                 counts["near_ready_90_or_95"] += 1
             if readiness != 100:
                 counts["readiness_incomplete"] += 1
