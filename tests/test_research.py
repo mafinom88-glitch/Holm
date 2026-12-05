@@ -214,11 +214,11 @@ def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(mon
         },
         {
             "timestamp": 900_000, "open": 102.0, "high": 103.0,
-            "low": 100.0, "close": 100.5, "volume": 100.0,
+            "low": 100.0, "close": 101.5, "volume": 100.0,
         },
     ]
     signals = research.build_abcs_signals(
-        "BTCUSDT", "15m", candles, live_price=102.0,
+        "BTCUSDT", "15m", candles, live_price=100.5,
     )
     for signal in signals.values():
         assert signal.near_ready_score == 90
