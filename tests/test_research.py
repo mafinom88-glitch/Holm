@@ -11,10 +11,10 @@ def _plan():
     }
 
 
-def _bar(timestamp, *, high, low, close=102.0):
+def _bar(timestamp, *, high, low, close=102.0, open_price=102.0):
     return {
         "timestamp": timestamp,
-        "open": 102.0,
+        "open": open_price,
         "high": high,
         "low": low,
         "close": close,
@@ -49,6 +49,61 @@ def test_replay_marks_same_bar_entry_and_both_exits_as_adverse_ambiguity():
     assert trade.false_positive
     assert trade.net_r is not None and trade.net_r < 0
 
+
+
+def test_replay_fills_at_actual_next_open_when_it_is_inside_entry_zone():
+    trade = simulate_trade_path(
+        [
+            _bar(
+                900_000, open_price=100.25, high=103.5, low=100.1, close=103.0,
+            ),
+            _bar(
+                1_800_000, open_price=103.0, high=106.0, low=102.0, close=105.0,
+            ),
+        ],
+        variant="B",
+        symbol="BTCUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        direction="BUY",
+        plan=_plan(),
+        fee_bps_per_side=0,
+        slippage_bps_per_side=0,
+    )
+    expected_r = ((105.0 / 100.25) - 1) / ((100.25 - 98.0) / 100.25)
+    assert trade.outcome == "WIN"
+    assert abs(trade.net_r - round(expected_r, 5)) < 1e-5
+
+
+def test_replay_uses_actual_open_for_short_when_it_is_inside_entry_zone():
+    plan = {
+        "entry_low": 100.0,
+        "entry_high": 101.0,
+        "stop_loss": 103.0,
+        "take_profit": 96.0,
+        "risk_reward": 2.0,
+    }
+    trade = simulate_trade_path(
+        [
+            _bar(
+                900_000, open_price=100.75, high=100.9, low=97.0, close=98.0,
+            ),
+            _bar(
+                1_800_000, open_price=98.0, high=99.0, low=95.0, close=96.0,
+            ),
+        ],
+        variant="C",
+        symbol="ETHUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        direction="SELL",
+        plan=plan,
+        fee_bps_per_side=0,
+        slippage_bps_per_side=0,
+    )
+    expected_r = ((100.75 / 96.0) - 1) / ((103.0 - 100.75) / 100.75)
+    assert trade.outcome == "WIN"
+    assert abs(trade.net_r - round(expected_r, 5)) < 1e-5
 
 def test_replay_deducts_both_side_fees_and_slippage():
     candles = [
