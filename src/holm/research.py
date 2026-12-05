@@ -277,7 +277,14 @@ def simulate_trade_path(
         if entry is None:
             if candle_high < low or candle_low > high:
                 continue
-            entry = high if direction == "BUY" else low
+            candle_open = float(candle["open"])
+            if not isfinite(candle_open) or candle_open <= 0:
+                raise ValueError("Entry candle open must be a finite positive price")
+            # Fill at the first observable price in the zone: use the actual open
+            # when it is already inside; otherwise use the first boundary crossed.
+            # A READY historical signal specifically uses the next candle open,
+            # so this keeps the replay fill consistent with its readiness check.
+            entry = min(max(candle_open, low), high)
             entry_index = index
             stop_hit = candle_low <= stop if direction == "BUY" else candle_high >= stop
             target_hit = candle_high >= target if direction == "BUY" else candle_low <= target
