@@ -1306,6 +1306,12 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
 
     assert checked == ["BTCUSDT"]
     assert app.bot_data["waiting_setups"] == queued
+    registry = app.bot_data["engine_registry"]
+    role_stats = {row["name"]: row for row in registry.snapshot()}
+    for role in ("coordinator", "waiting_rechecker", "quality_monitor"):
+        assert role_stats[role]["runs"] == 1
+        assert role_stats[role]["successes"] == 1
+        assert role_stats[role]["failures"] == 0
 
 
 
