@@ -184,6 +184,13 @@ def _plan_fingerprint(signal) -> tuple[Any, ...] | None:
     )
 
 
+def _next_bar_open(candles: list[dict[str, Any]], index: int) -> float:
+    """Return the first price observable after the closed signal candle."""
+    if index < 0 or index + 1 >= len(candles):
+        raise IndexError("A following candle is required for historical live price")
+    return float(candles[index + 1]["open"])
+
+
 def _dataset_symbols(dataset_dir: Path) -> list[str]:
     """Return kline symbols only; aggregated-trade sidecars are not markets."""
     suffix = "_15m.csv.gz"
@@ -469,7 +476,7 @@ def run_replay(
                     min_quality_score=min_quality_score,
                     # The next bar open is the first price observable after this closed signal bar.
                     # Do not reuse the signal close as both confirmation and live-price evidence.
-                    live_price=float(candles[index + 1]["open"]),
+                    live_price=_next_bar_open(candles, index),
                     context_candles=context,
                     order_flow=flow or None,
                     quote_volume_usdt=quote_volume,
@@ -550,7 +557,7 @@ def run_replay(
                     isolated = build_abcs_signals(
                         symbol, timeframe, context[timeframe],
                         min_quality_score=min_quality_score,
-                        live_price=float(current["close"]),
+                        live_price=_next_bar_open(candles, index),
                         context_candles=context,
                         order_flow=flow or None,
                         quote_volume_usdt=quote_volume,
