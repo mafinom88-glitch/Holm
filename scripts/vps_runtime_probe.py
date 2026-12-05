@@ -10,7 +10,7 @@ from pathlib import Path
 
 import holm.scanner as scanner
 from holm.config import Settings
-from holm.engine_runtime import EngineRegistry, record_analysis_validators
+from holm.engine_runtime import DISCOVERY_ENGINE_NAMES, EngineRegistry, record_analysis_validators
 from holm.market_data import BinancePublicClient
 from holm.safety import safety_status
 
@@ -125,8 +125,7 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
     scanner_rows = [
         row for row in engine_rows
         if row["name"] in {
-            "major_liquidity", "high_volatility",
-            *(f"discovery_{index:02d}" for index in range(1, 8)),
+            "major_liquidity", "high_volatility", *DISCOVERY_ENGINE_NAMES,
         }
     ]
     exercised = [row["name"] for row in scanner_rows if row["items_processed"] > 0]
@@ -186,12 +185,12 @@ async def _run(cycles: int, batch_size: int) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Read-only Holm VPS scanner runtime probe")
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--batch-size", type=int, default=15)
+    parser.add_argument("--batch-size", type=int, default=19)
     args = parser.parse_args()
     if not 1 <= args.cycles <= 5:
         parser.error("--cycles must be between 1 and 5")
-    if not 1 <= args.batch_size <= 15:
-        parser.error("--batch-size must be between 1 and 15")
+    if not 1 <= args.batch_size <= 19:
+        parser.error("--batch-size must be between 1 and 19")
     report = asyncio.run(_run(args.cycles, args.batch_size))
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
