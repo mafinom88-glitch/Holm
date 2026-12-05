@@ -330,7 +330,7 @@ def _select_discovery_batch(
     engine_order = (
         DISCOVERY_ENGINE_NAMES[rotation:] + DISCOVERY_ENGINE_NAMES[:rotation]
     )
-    group_cycle = cursor // max(slots, 1)
+    group_cycle = cursor
     for engine in engine_order:
         group = by_engine[engine]
         if group:
@@ -400,8 +400,11 @@ async def scan_market_universe_batch(
 
     selected = set(selected_major) | set(selected_volatility)
     remainder = [item for item in universe if item not in selected]
+    # Assign the full non-major universe, including currently reserved
+    # high-volatility symbols, so a symbol's discovery shard never changes
+    # merely because it moves into or out of this cycle's volatility slots.
     discovery_assignments = discovery_engine_assignments(
-        [item[1] for item in remainder]
+        [item[1] for item in universe if item not in selected_major_set]
     )
     discovery_batch = _select_discovery_batch(
         remainder, discovery_slots, cursor, discovery_assignments
