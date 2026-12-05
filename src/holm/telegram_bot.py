@@ -1010,7 +1010,8 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     lines = [
         f"فرص Binance USD-M Futures قيد الانتظار: {len(ordered)}",
-        "هذه فرص شبه مكتملة ينقصها شرط أو شرطان فقط؛ لن تُرسل كصفقات إلا بعد اكتمال جميع الشروط.",
+        "هذه فرص قيد الانتظار؛ لن تُرسل كصفقات إلا بعد اكتمال الشروط. "
+        "تعرض القائمة فقط فرصاً شبه مكتملة ينقصها شرط أو شرطان.",
     ]
     for item in ordered:
         lines.extend([
