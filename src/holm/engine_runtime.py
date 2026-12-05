@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -16,12 +17,31 @@ class EngineSpec:
     role: str
 
 
+DISCOVERY_ENGINE_COUNT = 13
+DISCOVERY_ENGINE_NAMES = tuple(
+    f"discovery_{index:02d}" for index in range(1, DISCOVERY_ENGINE_COUNT + 1)
+)
+
+
+def discovery_engine_assignments(symbols: list[str] | tuple[str, ...] | set[str]) -> dict[str, str]:
+    """Balance a fixed market universe deterministically across all discovery shards."""
+    normalized = {str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()}
+    ordered = sorted(
+        normalized,
+        key=lambda symbol: (hashlib.sha256(symbol.encode("utf-8")).digest(), symbol),
+    )
+    return {
+        symbol: DISCOVERY_ENGINE_NAMES[index % DISCOVERY_ENGINE_COUNT]
+        for index, symbol in enumerate(ordered)
+    }
+
+
 ENGINE_SPECS = (
     EngineSpec("coordinator", "Central task allocation, synchronization and final dispatch"),
     EngineSpec("major_liquidity", "Dedicated established high-liquidity markets"),
     EngineSpec("high_volatility", "Dedicated high-volatility market discovery"),
-    *(EngineSpec(f"discovery_{index:02d}", "Rotating market discovery")
-      for index in range(1, 8)),
+    *(EngineSpec(name, "Deterministic rotating market-discovery shard")
+      for name in DISCOVERY_ENGINE_NAMES),
     EngineSpec("trend_validator", "Multi-timeframe trend evidence validation"),
     EngineSpec("ict_validator", "ICT, FVG and liquidity evidence validation"),
     EngineSpec("risk_validator", "Entry geometry and risk/reward validation"),
