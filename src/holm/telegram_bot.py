@@ -179,51 +179,88 @@ def _entry_readiness(item, timeframe: str, now_ms: int | None = None) -> str:
 
 
 def _entry_readiness_score(item, timeframe: str, now_ms: int | None = None) -> int:
-    """Score entry-condition completion, not probability of profit.
+    """Preserve the established production entry-readiness scale; never a win probability."""
+    plan = item.plan
+    if not plan:
+        return 0
+    score = 10
+    candles = getattr(item, "chart_data", None) or []
+    if len(candles) < 2:
+        return score
+    seconds = _TIMEFRAME_SECONDS[timeframe]
+    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    closed = next(
+        (
+            candle for candle in reversed(candles)
+            if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms
+        ),
+        None,
+    )
+    if closed is None:
+        return score
+    score += 15
+    live_price = getattr(item, "live_price", None)
+    if live_price is not None:
+        score += 10
+    entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+    low, high = float(closed["low"]), float(closed["high"])
+    close, open_price = float(closed["close"]), float(closed["open"])
+    touched = low <= entry_high and high >= entry_low
+    if touched:
+        score += 15
+    close_inside = entry_low <= close <= entry_high
+    if close_inside:
+        score += 15
+    directional = (
+        close > open_price if item.direction == "BUY"
+        else close < open_price if item.direction == "SELL"
+        else False
+    )
+    if directional:
+        score += 15
+    if live_price is not None and entry_low <= float(live_price) <= entry_high:
+        score += 20
+    return score
 
-    Hard entry, live-price and risk gates must pass before a setup can be
-    NEAR_READY. Each of the three soft candle confirmations contributes five
-    points, so one or two missing soft checks yield 95 or 90 respectively.
-    """
+
+def _near_ready_score(item, timeframe: str, now_ms: int | None = None) -> int:
+    """Separate proximity score; hard data, live-price and risk gates cannot be bypassed."""
     plan = getattr(item, "plan", None)
     if not plan:
         return 0
+    candles = getattr(item, "chart_data", None) or []
+    if len(candles) < 2:
+        return 0
+    seconds = _TIMEFRAME_SECONDS[timeframe]
+    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    closed = next(
+        (
+            candle for candle in reversed(candles)
+            if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms
+        ),
+        None,
+    )
+    if closed is None:
+        return 0
+    live_price = getattr(item, "live_price", None)
     try:
         entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
+        current_price = float(live_price)
     except (KeyError, TypeError, ValueError, OverflowError):
         return 0
     if (
         not isfinite(entry_low) or not isfinite(entry_high)
-        or entry_low <= 0 or entry_low > entry_high
+        or not isfinite(current_price) or entry_low <= 0
+        or entry_low > entry_high or current_price <= 0
+        or not entry_low <= current_price <= entry_high
+        or _trade_geometry(item) is None
     ):
         return 0
-    candles = getattr(item, "chart_data", None) or []
-    if len(candles) < 2:
-        return 60
-    seconds = _TIMEFRAME_SECONDS[timeframe]
-    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    closed = next(
-        (candle for candle in reversed(candles)
-         if int(candle.get("timestamp", 0)) + seconds * 1000 <= current_ms),
-        None,
+    missing = _entry_soft_missing_conditions(
+        item, closed, entry_low, entry_high
     )
-    if closed is None:
-        return 65
-    live_price = getattr(item, "live_price", None)
-    try:
-        current_price = float(live_price)
-    except (TypeError, ValueError, OverflowError):
-        return 70
-    if not isfinite(current_price) or current_price <= 0:
-        return 70
-    if not entry_low <= current_price <= entry_high:
-        return 80
-    if _trade_geometry(item) is None:
-        return 85
-    missing = _entry_soft_missing_conditions(item, closed, entry_low, entry_high)
-    if len(missing) > 2:
-        return 85
     return 100 - 5 * len(missing)
+
 
 
 def _confirmed_trade_levels(
@@ -927,7 +964,7 @@ async def _send_changed_opportunities(
 
 
 _WAITING_SETUP_LIMIT = 30
-_WAITING_SETUP_MIN_READINESS = 90
+_WAITING_SETUP_MIN_NEAR_READY_SCORE = 90
 
 
 def _refresh_waiting_setups(
@@ -963,10 +1000,11 @@ def _refresh_waiting_setups(
                 waiting.pop(key, None)
                 continue
             readiness = _entry_readiness_score(frame, timeframe, now_ms)
+            near_ready_score = _near_ready_score(frame, timeframe, now_ms)
             if _confirmed_trade_levels(frame, timeframe, now_ms) is not None:
                 waiting.pop(key, None)
                 continue
-            if readiness < _WAITING_SETUP_MIN_READINESS:
+            if near_ready_score < _WAITING_SETUP_MIN_NEAR_READY_SCORE:
                 waiting.pop(key, None)
                 continue
             previous = waiting.get(key, {})
@@ -976,6 +1014,7 @@ def _refresh_waiting_setups(
                 "direction": str(frame.direction),
                 "score": int(frame.score),
                 "readiness": readiness,
+                "near_ready_score": near_ready_score,
                 "missing_condition": _entry_readiness(frame, timeframe, now_ms),
                 "created_at_ms": int(previous.get("created_at_ms", now_ms)),
                 "last_checked_at_ms": now_ms,
@@ -983,8 +1022,8 @@ def _refresh_waiting_setups(
     ranked = sorted(
         waiting.items(),
         key=lambda item: (
+            int(item[1].get("near_ready_score", 0)),
             int(item[1].get("readiness", 0)),
-            int(item[1].get("last_checked_at_ms", 0)),
         ),
         reverse=True,
     )
@@ -1018,7 +1057,8 @@ async def waiting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "",
             f"• {item['symbol']} — {_TIMEFRAME_AR[item['timeframe']]} — "
             f"{_DIRECTION_AR.get(item['direction'], item['direction'])}",
-            f"اكتمال شروط الدخول: {item['readiness']}/100 | قوة التحليل: {item['score']}/100",
+            f"جاهزية الدخول: {item['readiness']}/100 | قرب اكتمال الشروط: "
+            f"{item.get('near_ready_score', 0)}/100 | قوة التحليل: {item['score']}/100",
             f"الشروط المتبقية: {item['missing_condition']}",
         ])
     message = "\n".join(lines)
