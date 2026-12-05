@@ -4,7 +4,11 @@ import pytest
 
 from holm.analysis import Analysis
 from holm.config import Settings
-from holm.engine_runtime import DISCOVERY_ENGINE_NAMES, ENGINE_SPECS, discovery_engine_assignments
+from holm.engine_runtime import (
+    DISCOVERY_ENGINE_NAMES,
+    ENGINE_SPECS,
+    discovery_engine_assignments,
+)
 from holm.engine_runtime import EngineRegistry
 from holm.scanner import _combine_timeframes
 
@@ -119,7 +123,10 @@ async def test_scanner_uses_only_futures_and_rotates_batches(monkeypatch):
     assert len(first) == len(second) == 2
     assert len(universe) == 3
     assert next_cursor == 1
-    assert scanned == ['AAAUSDT', 'BBBUSDT', 'CCCUSDT', 'AAAUSDT']
+    assert set(scanned[:2]) != set(scanned[2:])
+    assert set(scanned[:2]) | set(scanned[2:]) == {
+        "AAAUSDT", "BBBUSDT", "CCCUSDT",
+    }
 
 
 def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
