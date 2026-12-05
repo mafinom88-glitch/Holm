@@ -12,6 +12,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
+from holm.engine_runtime import discovery_engine_assignments
 from holm.hybrid import _strategy_evidence
 from holm.research import (
     SimulatedTrade,
@@ -163,13 +164,17 @@ def _scanner_assignments(
     return result
 
 
-def _scanner_for(symbol: str, timestamp: int, high_vol: dict[int, set[str]]) -> str:
+def _scanner_for(
+    symbol: str,
+    timestamp: int,
+    high_vol: dict[int, set[str]],
+    discovery_assignments: dict[str, str],
+) -> str:
     if symbol in set(MAJOR_CRYPTO_PRIORITY[:4]):
         return "major_liquidity"
     if symbol in high_vol.get(timestamp, set()):
         return "high_volatility"
-    bucket = hashlib.sha256(symbol.encode("utf-8")).digest()[0] % 7 + 1
-    return f"discovery_{bucket:02d}"
+    return discovery_assignments.get(symbol, "discovery_01")
 
 
 def _plan_fingerprint(signal) -> tuple[Any, ...] | None:
@@ -403,6 +408,10 @@ def run_replay(
         )
 
     high_vol_roles = _scanner_assignments(candles_by_symbol)
+    discovery_assignments = discovery_engine_assignments([
+        symbol for symbol in candles_by_symbol
+        if symbol not in set(MAJOR_CRYPTO_PRIORITY[:4])
+    ])
     trades: list[SimulatedTrade] = []
     cost_scenarios = {
         "low_cost": (fee_bps_per_side * 0.5, slippage_bps_per_side * 0.5),
@@ -461,7 +470,7 @@ def run_replay(
                     if recent_15m else None
                 )
                 scanner = _scanner_for(
-                    symbol, signal_close, high_vol_roles
+                    symbol, signal_close, high_vol_roles, discovery_assignments
                 )
                 scanner_role = (
                     "major_liquidity" if scanner == "major_liquidity"
