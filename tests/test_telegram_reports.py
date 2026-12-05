@@ -1183,6 +1183,28 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
     assert key not in refreshed
 
 
+def test_waiting_queue_excludes_setups_with_three_missing_soft_conditions():
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {
+        "timestamp": now_ms - 900_000,
+        "open": 101.0, "high": 103.0, "low": 102.0,
+        "close": 102.5, "volume": 100,
+    }
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE", quality="HIGH", direction="SELL", score=88,
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 102.0, "take_profit": 98.0,
+        },
+        chart_data=[dict(candle), dict(candle)], live_price=100.5,
+    )
+    result = SimpleNamespace(
+        symbol="ETHUSDT Futures", timeframe_analyses={"15m": frame},
+    )
+    waiting = telegram_bot._refresh_waiting_setups([result], {}, 75, now_ms)
+    assert "ETHUSDT Futures:15m" not in waiting
+
+
 def test_waiting_setup_is_removed_when_strategy_is_invalidated():
     now_ms = int(telegram_bot.time.time() * 1000)
     saved = {
