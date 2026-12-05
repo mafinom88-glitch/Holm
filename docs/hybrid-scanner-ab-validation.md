@@ -109,7 +109,7 @@ The isolated branch now contains:
 All variants receive the exact same immutable historical snapshots, symbol universe, candle-close times, execution assumptions and walk-forward splits.
 
 - **A — Baseline:** current main-branch analyzer and current entry/READY gates, frozen as the control.
-- **B — Hybrid scanners:** all 9 scanner roles use the complete hybrid strategy library, with fixed pre-registered weights and explicit conflict handling; no adaptive weight changes.
+- **B — Hybrid scanners:** all 15 scanner roles use the complete hybrid strategy library, with fixed pre-registered weights and explicit conflict handling; no adaptive weight changes.
 - **C — Full hybrid:** B plus regime-aware adaptive weights, correlation-family caps, coordinator-level deduplication/conflict arbitration and separate Adaptive Quality Score.
 
 Readiness/READY/HIGH gates remain fixed for A/B/C. The new >=90 near-ready notification is evaluated as a separate secondary outcome so it cannot inflate trade metrics or contaminate the baseline comparison.
