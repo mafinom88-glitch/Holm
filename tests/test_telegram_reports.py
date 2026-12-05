@@ -1280,7 +1280,7 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
 
 
 @pytest.mark.asyncio
-async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
+async def test_engines_command_reports_all_twenty_two_roles_to_authorized_chat():
     from holm.engine_runtime import EngineRegistry
 
     replies = []
@@ -1302,9 +1302,10 @@ async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
     await telegram_bot.engines(update, context)
 
     report = "\n".join(replies)
-    assert "محركات Holm الستة عشر" in report
+    assert "أدوار Holm الـ22 (15 ماسحاً + 7 مساندة)" in report
     assert "major_liquidity" in report
     assert "high_volatility" in report
+    assert "discovery_13" in report
     assert "self_healing" in report
     assert "READ_ONLY" in report
     assert "متوسط" in report
