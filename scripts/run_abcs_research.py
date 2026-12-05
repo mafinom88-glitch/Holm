@@ -4,7 +4,6 @@ import argparse
 import bisect
 import csv
 import gzip
-import hashlib
 import json
 import math
 from collections import defaultdict
