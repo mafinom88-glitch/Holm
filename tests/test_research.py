@@ -225,7 +225,7 @@ def test_near_ready_score_90_means_exactly_two_soft_entry_conditions_missing(mon
         assert len(signal.missing_conditions) == 2
         assert set(signal.missing_conditions) == {
             "directional_candle_not_confirmed",
-            "live_price_outside_entry_zone",
+            "close_not_inside_entry_zone",
         }
         assert signal.near_ready
         assert not signal.ready
