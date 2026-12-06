@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 FUTURES_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
+FUTURES_TICKER_URL = "https://fapi.binance.com/fapi/v1/ticker/price"
 INTERVALS = {"15m", "1h", "4h", "1d"}
 MAX_LIMIT = 1500
 
@@ -20,11 +21,7 @@ def fetch_closed_klines(
     limit: int = 500,
     client: httpx.Client | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch public USD-M Futures klines, excluding candles not closed by cutoff.
-
-    The caller supplies a single captured UTC cutoff for the entire observation
-    cycle. No API key, account endpoint, or trading endpoint is used.
-    """
+    """Fetch public USD-M Futures klines, excluding candles not closed by cutoff."""
     normalized_symbol = symbol.upper()
     if not normalized_symbol.endswith("USDT") or not normalized_symbol[:-4].isalnum():
         raise ValueError("only USD-M USDT symbols are supported")
@@ -43,10 +40,8 @@ def fetch_closed_klines(
         response = http.get(
             FUTURES_KLINES_URL,
             params={
-                "symbol": normalized_symbol,
-                "interval": interval,
-                "endTime": cutoff_ms,
-                "limit": limit,
+                "symbol": normalized_symbol, "interval": interval,
+                "endTime": cutoff_ms, "limit": limit,
                 **({"startTime": start_ms} if start_ms is not None else {}),
             },
         )
@@ -58,7 +53,6 @@ def fetch_closed_klines(
 
     if not isinstance(payload, list):
         raise ValueError("Binance kline response must be a list")
-
     rows: dict[int, dict[str, Any]] = {}
     for raw in payload:
         if not isinstance(raw, list) or len(raw) < 7:
@@ -66,12 +60,9 @@ def fetch_closed_klines(
         try:
             timestamp = int(raw[0])
             values = {
-                "open": float(raw[1]),
-                "high": float(raw[2]),
-                "low": float(raw[3]),
-                "close": float(raw[4]),
-                "volume": float(raw[5]),
-                "close_time": int(raw[6]),
+                "open": float(raw[1]), "high": float(raw[2]),
+                "low": float(raw[3]), "close": float(raw[4]),
+                "volume": float(raw[5]), "close_time": int(raw[6]),
             }
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("non-numeric Binance kline field") from exc
@@ -82,8 +73,7 @@ def fetch_closed_klines(
         prices = (values["open"], values["high"], values["low"], values["close"])
         if (
             not all(isfinite(value) and value > 0 for value in prices)
-            or not isfinite(values["volume"])
-            or values["volume"] < 0
+            or not isfinite(values["volume"]) or values["volume"] < 0
             or values["high"] < max(values["open"], values["close"])
             or values["low"] > min(values["open"], values["close"])
         ):
@@ -91,8 +81,34 @@ def fetch_closed_klines(
         if start_ms is not None and timestamp < start_ms:
             continue
         rows[timestamp] = {"timestamp": timestamp, **values}
-
     return [rows[key] for key in sorted(rows)]
+
+
+def fetch_futures_price(
+    symbol: str, *, client: httpx.Client | None = None
+) -> float:
+    """Read the public USD-M Futures last price; no account credentials."""
+    normalized_symbol = symbol.upper()
+    if not normalized_symbol.endswith("USDT") or not normalized_symbol[:-4].isalnum():
+        raise ValueError("only USD-M USDT symbols are supported")
+    own_client = client is None
+    http = client or httpx.Client(timeout=10.0)
+    try:
+        response = http.get(FUTURES_TICKER_URL, params={"symbol": normalized_symbol})
+        response.raise_for_status()
+        payload = response.json()
+    finally:
+        if own_client:
+            http.close()
+    if not isinstance(payload, dict) or payload.get("symbol") != normalized_symbol:
+        raise ValueError("unexpected Binance ticker response")
+    try:
+        price = float(payload["price"])
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("invalid Binance ticker price") from exc
+    if not isfinite(price) or price <= 0:
+        raise ValueError("invalid Binance ticker price")
+    return price
 
 
 def capture_cutoff_ms(now: datetime | None = None) -> int:
