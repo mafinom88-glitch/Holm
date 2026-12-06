@@ -88,11 +88,7 @@ jobs:
       - name: Advance an already initialized window
         if: github.event_name == 'schedule'
         env:
-          GITHUB_ACTIONS: "true"
-          GITHUB_WORKSPACE: ${{ github.workspace }}
-          GITHUB_SHA: ${{ steps.source.outputs.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          HOLM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: >-
           python scripts/run_forward_validation_cycle.py
           --confirm-public-data-only true
