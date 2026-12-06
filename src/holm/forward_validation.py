@@ -201,6 +201,85 @@ def build_candidate_events(
     return events
 
 
+
+def apply_variant_cooldowns(
+    candidate_events: list[dict[str, Any]],
+    prior_events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply the replay's independent per-symbol/timeframe B and D trade cooldowns.
+
+    A READY trade blocks that variant until its outcome matures. Once matured,
+    the next eligible signal candle is signal_open + max(1, bars_held) intervals.
+    Cooldown-suppressed signals remain auditable as COOLDOWN_BLOCKED events.
+    """
+    outcomes = {
+        str(event["candidate_event_id"]): event
+        for event in prior_events
+        if event.get("event_type") == "outcome"
+    }
+    cooldowns: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for event in prior_events:
+        if (
+            event.get("event_type") != "candidate"
+            or event.get("decision_state") != "READY"
+        ):
+            continue
+        timeframe = str(event["timeframe"])
+        if timeframe not in TIMEFRAME_MS:
+            raise ValueError("unsupported timeframe in prior cooldown event")
+        key = (str(event["symbol"]), timeframe, str(event["variant"]))
+        outcome = outcomes.get(str(event["event_id"]))
+        if outcome is None:
+            state = {"pending": True, "until_ms": None}
+        else:
+            until_ms = int(event["signal_candle_open_ms"]) + max(
+                1, int(outcome["bars_held"])
+            ) * TIMEFRAME_MS[timeframe]
+            state = {"pending": False, "until_ms": until_ms}
+        previous = cooldowns.get(key)
+        if previous is not None and previous["pending"] and state["pending"]:
+            raise ValueError(f"multiple unresolved READY trades for {key}")
+        if previous is None or state["pending"] or (
+            not previous["pending"]
+            and int(state["until_ms"]) > int(previous["until_ms"])
+        ):
+            cooldowns[key] = state
+
+    result: list[dict[str, Any]] = []
+    for original in candidate_events:
+        event = dict(original)
+        key = (
+            str(event["symbol"]),
+            str(event["timeframe"]),
+            str(event["variant"]),
+        )
+        state = cooldowns.get(key)
+        if state is None:
+            result.append(event)
+            continue
+        signal_open_ms = int(event["signal_candle_open_ms"])
+        blocked = state["pending"] or signal_open_ms < int(state["until_ms"])
+        if not blocked:
+            result.append(event)
+            continue
+        reason = (
+            "prior READY trade remains unresolved"
+            if state["pending"]
+            else f"variant cooldown until candle open {state['until_ms']}"
+        )
+        prior_id = str(event["event_id"])
+        event["source_event_id"] = prior_id
+        event["event_id"] = _digest({
+            "source_event_id": prior_id,
+            "decision_state": "COOLDOWN_BLOCKED",
+            "reason": reason,
+        })
+        event["decision_state"] = "COOLDOWN_BLOCKED"
+        event["reason"] = reason
+        event["cooldown_until_ms"] = state["until_ms"]
+        result.append(event)
+    return result
+
 def mature_candidate_outcome(
     candidate: dict[str, Any],
     future_candles: list[dict[str, Any]],
