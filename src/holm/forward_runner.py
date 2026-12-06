@@ -130,4 +130,5 @@ def evaluate_forward_snapshot(
         scanner=scanner,
         candles=candles,
         fixed_b_signal=fixed_b,
+        entry_observation_price=float(live_price),
     )
