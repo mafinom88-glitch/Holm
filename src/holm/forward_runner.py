@@ -12,6 +12,7 @@ from holm.research import TIMEFRAME_MS, build_abcs_signals
 def point_in_time_context(
     candles: dict[str, list[dict[str, Any]]],
     signal_timeframe: str,
+    signal_candle_open_ms: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Trim fetched closed candles to what was knowable at the signal candle close."""
     if signal_timeframe not in TIMEFRAME_MS:
@@ -19,7 +20,16 @@ def point_in_time_context(
     signal_rows = candles.get(signal_timeframe, [])
     if not signal_rows:
         raise ValueError("signal timeframe candles are required")
-    signal_candle = max(signal_rows, key=lambda row: int(row["timestamp"]))
+    if signal_candle_open_ms is None:
+        signal_candle = max(signal_rows, key=lambda row: int(row["timestamp"]))
+    else:
+        matching = [
+            row for row in signal_rows
+            if int(row["timestamp"]) == int(signal_candle_open_ms)
+        ]
+        if not matching:
+            raise ValueError("requested signal candle is missing")
+        signal_candle = matching[0]
     signal_open_ms = int(signal_candle["timestamp"])
     signal_close_ms = int(
         signal_candle.get(
