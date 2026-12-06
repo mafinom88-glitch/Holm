@@ -32,7 +32,7 @@ Current candle analysis already contains:
 - independent 15m, 1h, 4h and 1d analysis;
 - ATR-based conditional FVG-retest plan geometry and minimum 1.5R validation.
 
-It does **not** yet provide a complete, separately testable implementation of Wyckoff phases/events, explicit BOS/CHoCH state transitions, supply/demand zones, support/resistance clustering, Fibonacci confluence, volume profile, trade-level order-flow delta, VWAP, momentum divergence, or adaptive market-regime weights.
+The research branch adds a typed experimental evidence layer for Wyckoff, BOS/CHoCH, supply/demand and support/resistance proxies, Fibonacci, volume-profile/VWAP proxies, trade-level delta/VWAP/POC when aggregate-trade data are complete, momentum/divergence and adaptive regime weights. These are heuristic research modules, not claims of a complete institutional-grade ICT/SMC engine; their predictive value must be judged by the measured validation results below.
 
 The current three validators mostly count/inspect evidence; they do not constitute independent strategy engines. The current `Analysis.score` is a fixed additive heuristic and mixes several correlated observations. The current performance database stores reported plan levels and later outcomes, but not the complete point-in-time market snapshots needed to replay A/B/C fairly. It currently supports win/loss/ambiguous/no-entry/no-exit review, not net-of-cost Profit Factor, Expectancy or Maximum Drawdown.
 
@@ -116,7 +116,7 @@ Readiness/READY/HIGH gates remain fixed for A/B/C. The new >=90 near-ready notif
 
 ### Data and backtest integrity
 
-The current SQLite reports are insufficient for a complete historical A/B/C replay because raw point-in-time candle snapshots and feature inputs are not stored. Build a versioned public Binance USD-M historical dataset/cache first. Do not claim measured performance until data coverage, timestamps and gaps are reported.
+The production SQLite reports are still insufficient for a full point-in-time historical replay because raw market snapshots and feature inputs are not retained. The research branch therefore built a separate versioned Binance USD-M historical dataset; its six-month coverage, checksums and missing-archive count are summarized in the completed run below. Do not generalize this research cache into a claim that production now stores those historical snapshots.
 
 - No look-ahead: use only candles fully closed at decision time; pivots and divergence require right-side confirmation.
 - Split chronologically into train, validation and untouched out-of-sample windows; use walk-forward evaluation and report each split separately.
@@ -126,7 +126,7 @@ The current SQLite reports are insufficient for a complete historical A/B/C repl
 - Report Win Rate, Profit Factor, net Expectancy in R and bps, Maximum Drawdown, false-positive rate, trade count, exposure/time-in-market and outcomes by market regime, timeframe, scanner and strategy.
 - Report confidence intervals and minimum sample sizes; no strategy is promoted on a tiny sample.
 - Run low-cost, base-cost and stressed fee/slippage sensitivity on the same generated signals.
-- The hybrid evaluator exposes per-strategy and per-family enable filters for isolated ablation. The full historical ablation matrix (each strategy alone, each family, and selected combinations) remains a required experiment before the final A/B/C report.
+- The hybrid evaluator exposes per-strategy and per-family enable filters for isolated ablation. The full historical ablation matrix (individual strategies, strategy families and selected two-family combinations) was executed in the completed report. Its results are summarized below; no isolated component met the promotion standard.
 
 ### Runtime and integration validation
 
@@ -141,6 +141,37 @@ Test:
 - p50/p95/p99 analysis latency and proportion completed within 12 seconds;
 - READ_ONLY invariants and zero authenticated/private/order endpoints;
 - Telegram separation: research runs never message production chats.
+
+## Completed validation results — 2026-12-06
+
+### Engineering validation
+
+- CI on the current branch head passed **166 tests**, plus Ruff, deployment-script syntax, Docker Compose validation and Docker image build: [CI run](https://github.com/mafinom88-glitch/Holm/actions/runs/47572440773).
+- The isolated VPS runtime probe completed **57/57 analyses** over three 19-market cycles. Peak concurrency was 15; all 15 scanner roles were exercised; there were zero failed analyses or timeouts. Latency was p50 2.955s, p95 4.188s and maximum 5.253s; peak RSS was about 160 MiB: [VPS runtime run](https://github.com/mafinom88-glitch/Holm/actions/runs/47572435923).
+- This probe was read-only, used public market data and did not send Telegram messages or alter/restart the production service. A separate regression test verifies that an in-zone READY signal is sent once, unchanged duplicates are suppressed and a changed setup fingerprint can be sent again. The probe itself is not proof of real Telegram delivery.
+
+### Corrected historical A/B/C replay
+
+[Completed workflow run](https://github.com/mafinom88-glitch/Holm/actions/runs/47571861439) · [downloadable report artifact](https://github.com/mafinom88-glitch/Holm/actions/runs/47571861439/artifacts/15959221108)
+
+- Completed successfully in approximately **1 hour 56 minutes**, within the 120-minute limit.
+- Dataset: Binance USD-M Futures, 20 symbols, 15m/1h/4h/1d, June–November 2026. All downloaded monthly archives passed checksum verification; the manifest lists no missing archives. Cost assumptions: 5 bps fee per side and 3 bps slippage per side.
+- Full-period metrics (net of the stated simulated costs):
+
+| Variant | Decisive trades | Wins / losses | Win rate | Expectancy | Profit factor | Max drawdown |
+|---|---:|---:|---:|---:|---:|---:|
+| A — baseline | 2 | 0 / 2 | 0.00% | -1.24506R | 0.0000 | 2.48% |
+| B — fixed hybrid | 56 | 24 / 32 | 42.86% | +0.28265R | 1.4416 | 6.80% |
+| C — adaptive hybrid | 58 | 22 / 36 | 37.93% | +0.09728R | 1.1398 | 12.11% |
+
+- The decisive chronological validation window did **not** confirm either hybrid: B recorded 13 trades (4 wins, 9 losses), expectancy -0.11325R and profit factor 0.8498; C recorded 13 trades (4 wins, 9 losses), expectancy -0.11931R and profit factor 0.8430.
+- The untouched out-of-sample window contained only **2 trades per hybrid variant**: B won 2/2; C won 1/2. This sample is far too small to establish a repeatable edge. The positive full-period averages are therefore not sufficient grounds for deployment.
+- The 41 individual/family/combination ablations mostly showed negative net expectancy, including the frequently triggered SMC, momentum, structure and order-flow components. Wyckoff was less weak in some slices but remained negative in its OOS window; no isolated module showed robust positive performance across both validation and OOS.
+- NEAR_READY stayed separate from completed trades: 6 B and 5 C observations later reached READY, while 118 B and 102 C observations expired or were invalidated. It did not bypass the existing entry-readiness gate.
+
+### Decision
+
+**Performance promotion gate: NOT MET.** The engineering and runtime tests passed, but the corrected historical evidence does not establish that B or C is profitable out of sample. B outperformed C on the full-period metrics, but both variants were negative in validation and had only two OOS trades. Keep this branch research-only, draft and unmerged. Do not weaken READY/HIGH gates, do not treat quality/readiness scores as win probabilities, and do not deploy this experimental strategy to the live Holm service.
 
 ## Promotion gates
 
