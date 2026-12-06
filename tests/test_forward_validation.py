@@ -100,3 +100,15 @@ def test_snapshot_hash_changes_when_any_input_candle_changes():
     changed = _candles()
     changed["15m"][0]["close"] = 100.5
     assert candle_snapshot_hash(changed) != before
+
+
+def test_naive_observation_timestamp_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build_candidate_events(
+            symbol="BTCUSDT", timeframe="15m", signal_candle_open_ms=0,
+            observed_at=datetime(2026, 12, 6), run_id="test-run",
+            source_sha="d" * 40, scanner="major_liquidity",
+            candles=_candles(), fixed_b_signal=_signal(),
+        )
