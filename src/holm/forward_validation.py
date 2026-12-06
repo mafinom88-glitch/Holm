@@ -70,6 +70,21 @@ def build_candidate_events(
     if getattr(fixed_b_signal, "variant", None) != "B":
         raise ValueError("D must be derived from the frozen B signal")
     observed = _utc_iso(observed_at)
+    signal_close_ms = int(signal_candle_open_ms) + TIMEFRAME_MS[timeframe] - 1
+    signal_rows = candles.get(timeframe, [])
+    if not any(int(row.get("timestamp", -1)) == int(signal_candle_open_ms)
+               for row in signal_rows):
+        raise ValueError("signal candle is missing from its point-in-time snapshot")
+    for context_timeframe, rows in candles.items():
+        if context_timeframe not in TIMEFRAME_MS:
+            raise ValueError(f"unsupported context timeframe: {context_timeframe}")
+        for row in rows:
+            row_open = int(row.get("timestamp", -1))
+            row_close = int(row.get(
+                "close_time", row_open + TIMEFRAME_MS[context_timeframe] - 1
+            ))
+            if row_open < 0 or row_close > signal_close_ms:
+                raise ValueError("future candle detected in point-in-time snapshot")
     snapshot_hash = candle_snapshot_hash(candles)
     regime = str(fixed_b_signal.regime)
     plan = fixed_b_signal.plan
