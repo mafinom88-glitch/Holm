@@ -232,3 +232,87 @@ def run_forward_cycle(
             symbol: results[symbol][1] for symbol in sorted(results)
         },
     }
+
+def capture_window_start_boundaries(
+    assignments: dict[str, dict[str, str]],
+    *,
+    observed_at: datetime,
+    client: httpx.Client | None = None,
+    max_workers: int = MAX_WORKERS,
+) -> dict[str, Any]:
+    """Capture the last closed candle per symbol/timeframe as the untouched start boundary."""
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+    if not assignments:
+        raise ValueError("at least one symbol assignment is required")
+    if not 1 <= max_workers <= MAX_WORKERS:
+        raise ValueError(f"max_workers must be between 1 and {MAX_WORKERS}")
+    normalized = {symbol.upper(): assignment for symbol, assignment in assignments.items()}
+    if len(normalized) != len(assignments):
+        raise ValueError("duplicate symbol assignment")
+    for symbol, assignment in normalized.items():
+        if not symbol.endswith("USDT") or not symbol[:-4].isalnum():
+            raise ValueError(f"unsupported USD-M symbol: {symbol}")
+        if (
+            assignment.get("scanner_role")
+            not in {"major_liquidity", "high_volatility", "discovery"}
+            or not assignment.get("scanner")
+        ):
+            raise ValueError(f"invalid scanner assignment for {symbol}")
+
+    cutoff_ms = capture_cutoff_ms(observed_at)
+    observed_utc = observed_at.astimezone(UTC)
+    owns_client = client is None
+    http = client or httpx.Client(
+        timeout=20.0,
+        limits=httpx.Limits(max_connections=max_workers, max_keepalive_connections=max_workers),
+    )
+
+    def capture_symbol(symbol: str) -> tuple[str, dict[str, dict[str, int]]]:
+        boundaries: dict[str, dict[str, int]] = {}
+        for timeframe in TIMEFRAMES:
+            rows = fetch_closed_klines(
+                symbol, timeframe, cutoff_ms=cutoff_ms, limit=1, client=http
+            )
+            if not rows:
+                raise ValueError(f"{symbol} {timeframe}: no closed start-boundary candle")
+            latest = rows[-1]
+            boundaries[timeframe] = {
+                "signal_candle_open_ms": int(latest["timestamp"]),
+                "signal_candle_close_ms": int(latest["close_time"]),
+            }
+        return symbol, boundaries
+
+    boundaries: dict[str, dict[str, dict[str, int]]] = {}
+    errors: dict[str, str] = {}
+    try:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {
+                pool.submit(capture_symbol, symbol): symbol
+                for symbol in normalized
+            }
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    result_symbol, result_boundaries = future.result()
+                    boundaries[result_symbol] = result_boundaries
+                except Exception as exc:
+                    errors[symbol] = f"{type(exc).__name__}: {exc}"
+        if errors:
+            raise ForwardCycleError(
+                "incomplete window-start boundary capture: "
+                + "; ".join(f"{symbol}={reason}" for symbol, reason in sorted(errors.items()))
+            )
+    finally:
+        if owns_client:
+            http.close()
+
+    return {
+        "market": "BINANCE_USDM_FUTURES",
+        "observed_at_utc": observed_utc.isoformat(),
+        "cutoff_ms": cutoff_ms,
+        "symbol_universe": sorted(normalized),
+        "scanner_assignments": normalized,
+        "timeframes": list(TIMEFRAMES),
+        "boundaries": boundaries,
+    }
