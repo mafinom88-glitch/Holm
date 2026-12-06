@@ -20,20 +20,34 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def candle_snapshot_hash(candles: dict[str, list[dict[str, Any]]]) -> str:
-    """Hash the exact point-in-time candle snapshot shared by B and D."""
-    normalized = {
+def candle_snapshot_hash(
+    candles: dict[str, list[dict[str, Any]]],
+    *,
+    order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    order_flow_source_sha256: str | None = None,
+    quote_volume_usdt: float | None = None,
+) -> str:
+    """Hash candles and every public order-flow/quote-volume input shared by B and D."""
+    normalized_candles = {
         timeframe: [
             {
                 key: row[key]
-                for key in ("timestamp", "close_time", "open", "high", "low", "close", "volume")
+                for key in (
+                    "timestamp", "close_time", "open", "high", "low", "close",
+                    "volume", "quote_volume",
+                )
                 if key in row
             }
             for row in rows
         ]
         for timeframe, rows in sorted(candles.items())
     }
-    return _digest(normalized)
+    return _digest({
+        "candles": normalized_candles,
+        "order_flow": order_flow,
+        "order_flow_source_sha256": order_flow_source_sha256,
+        "quote_volume_usdt": quote_volume_usdt,
+    })
 
 
 def _utc_iso(value: datetime) -> str:
@@ -54,6 +68,10 @@ def build_candidate_events(
     candles: dict[str, list[dict[str, Any]]],
     fixed_b_signal: Any,
     entry_observation_price: float | None = None,
+    order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    order_flow_source_sha256: str | None = None,
+    order_flow_status: str = "NOT_REQUESTED",
+    quote_volume_usdt: float | None = None,
 ) -> list[dict[str, Any]]:
     """Create paired B/D decision events from one immutable signal snapshot.
 
@@ -91,7 +109,12 @@ def build_candidate_events(
             ))
             if row_open < 0 or row_close > signal_close_ms:
                 raise ValueError("future candle detected in point-in-time snapshot")
-    snapshot_hash = candle_snapshot_hash(candles)
+    snapshot_hash = candle_snapshot_hash(
+        candles,
+        order_flow=order_flow,
+        order_flow_source_sha256=order_flow_source_sha256,
+        quote_volume_usdt=quote_volume_usdt,
+    )
     regime = str(fixed_b_signal.regime)
     plan = fixed_b_signal.plan
     if fixed_b_signal.ready and not plan:
@@ -120,6 +143,10 @@ def build_candidate_events(
             "decision_state": state,
             "candle_snapshot_sha256": snapshot_hash,
             "entry_observation_price": entry_observation_price,
+            "order_flow": order_flow,
+            "order_flow_source_sha256": order_flow_source_sha256,
+            "order_flow_status": order_flow_status,
+            "quote_volume_usdt": quote_volume_usdt,
         })
         events.append({
             "schema_version": 1,
@@ -153,6 +180,10 @@ def build_candidate_events(
                 float(entry_observation_price)
                 if entry_observation_price is not None else None
             ),
+            "order_flow": order_flow,
+            "order_flow_source_sha256": order_flow_source_sha256,
+            "order_flow_status": order_flow_status,
+            "quote_volume_usdt": quote_volume_usdt,
         })
     if events[0]["candle_snapshot_sha256"] != events[1]["candle_snapshot_sha256"]:
         raise AssertionError("B and D must share an identical candle snapshot")
