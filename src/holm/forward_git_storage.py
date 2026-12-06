@@ -109,6 +109,12 @@ def persist_ledger_to_git_branch(
     if remote.returncode not in {0, 2}:
         raise RuntimeError(f"unable to inspect remote storage branch: {remote.stderr.strip()}")
 
+    if remote.returncode == 0:
+        _run(
+            root, "fetch", "origin",
+            f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+        )
+
     with tempfile.TemporaryDirectory(prefix="holm-forward-ledger-") as temporary:
         worktree = Path(temporary) / "worktree"
         if remote.returncode == 0:
