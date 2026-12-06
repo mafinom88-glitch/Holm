@@ -168,8 +168,49 @@ def mature_candidate_outcome(
     timeframe = candidate["timeframe"]
     if timeframe not in TIMEFRAME_MS:
         raise ValueError("unsupported timeframe")
+    if max_bars < 1:
+        raise ValueError("max_bars must be positive")
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+    first_eligible_open = (
+        int(candidate["signal_candle_open_ms"]) + TIMEFRAME_MS[timeframe]
+    )
+    cutoff_ms = int(observed_at.astimezone(UTC).timestamp() * 1000)
+    supplied = sorted(
+        (
+            row for row in future_candles
+            if int(row.get("timestamp", -1)) >= first_eligible_open
+        ),
+        key=lambda row: int(row["timestamp"]),
+    )
+    timestamps = [int(row["timestamp"]) for row in supplied]
+    if len(timestamps) != len(set(timestamps)):
+        raise ValueError("duplicate future candle timestamps")
+    if not supplied or timestamps[0] != first_eligible_open:
+        return None
+
+    # Only a contiguous sequence of fully closed bars can establish an exit
+    # or complete the evaluation horizon. Never jump over missing candles.
+    bars: list[dict[str, Any]] = []
+    expected_open = first_eligible_open
+    for row in supplied:
+        row_open = int(row["timestamp"])
+        row_close = int(
+            row.get("close_time", row_open + TIMEFRAME_MS[timeframe] - 1)
+        )
+        if row_open != expected_open:
+            break
+        if row_close > cutoff_ms:
+            raise ValueError("future or unclosed outcome candle detected")
+        bars.append(row)
+        expected_open += TIMEFRAME_MS[timeframe]
+        if len(bars) >= max_bars:
+            break
+
+    if not bars:
+        return None
     trade = simulate_trade_path(
-        future_candles,
+        bars,
         variant=candidate["variant"],
         symbol=candidate["symbol"],
         timeframe=timeframe,
@@ -191,12 +232,6 @@ def mature_candidate_outcome(
         slippage_bps_per_side=slippage_bps_per_side,
         max_bars=max_bars,
     )
-    bars = sorted(
-        (row for row in future_candles
-         if int(row.get("timestamp", -1))
-         >= int(candidate["signal_candle_open_ms"]) + TIMEFRAME_MS[timeframe]),
-        key=lambda row: int(row["timestamp"]),
-    )[:max_bars]
     decisive = trade.outcome in {"WIN", "LOSS", "AMBIGUOUS"}
     horizon_complete = len(bars) >= max_bars
     if not decisive and not horizon_complete:
