@@ -19,6 +19,7 @@ def main() -> None:
     )
     parser.add_argument("--confirm-public-data-only", required=True)
     parser.add_argument("--data-branch", default="forward-ledger-data")
+    parser.add_argument("--require-existing-window", action="store_true")
     args = parser.parse_args()
 
     if args.confirm_public_data_only.lower() != "true":
@@ -49,6 +50,7 @@ def main() -> None:
             client=client,
             candle_limit=500,
             max_workers=8,
+            require_existing_window=args.require_existing_window,
         )
     print(json.dumps(result, sort_keys=True, indent=2, ensure_ascii=False))
 
