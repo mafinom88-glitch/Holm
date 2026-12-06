@@ -37,6 +37,11 @@ FROZEN_CONFIG = {
     "agg_trade_max_pages": AGG_TRADE_MAX_PAGES,
     "agg_trade_max_weight_per_cycle": AGG_TRADE_MAX_WEIGHT,
     "agg_trade_weight_per_minute": 1200,
+    "candle_limit": 500,
+    "max_workers": 8,
+    "high_volatility_lookback_15m": HIGH_VOLATILITY_LOOKBACK,
+    "high_volatility_top_n": HIGH_VOLATILITY_TOP_N,
+    "major_liquidity_symbols": list(MAJOR_LIQUIDITY_SYMBOLS),
 }
 
 
