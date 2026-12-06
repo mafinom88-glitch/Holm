@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from holm.research import TIMEFRAME_MS, SimulatedTrade, simulate_trade_path
+from holm.research import TIMEFRAME_MS, simulate_trade_path
 
 FORWARD_VARIANTS = ("B", "D")
 D_ABSTENTION_REGIME = "high_volatility"
@@ -38,7 +38,7 @@ def candle_snapshot_hash(candles: dict[str, list[dict[str, Any]]]) -> str:
 def _utc_iso(value: datetime) -> str:
     if value.tzinfo is None:
         raise ValueError("observed_at must be timezone-aware")
-    return value.astimezone(timezone.utc).isoformat()
+    return value.astimezone(UTC).isoformat()
 
 
 def build_candidate_events(
