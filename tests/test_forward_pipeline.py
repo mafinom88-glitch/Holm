@@ -36,6 +36,9 @@ def _repository(tmp_path: Path) -> Path:
 def _fake_cycle(assignments, **kwargs):
     return {
         "symbols_processed": 1,
+        "market": "BINANCE_USDM_FUTURES",
+        "cutoff_ms": 1_000_000,
+        "processed_boundaries": {"BTCUSDT": {"15m": 900_000}},
         "candidate_events": [
             {
                 "event_id": "candidate-btc-15m-B",
@@ -43,6 +46,7 @@ def _fake_cycle(assignments, **kwargs):
                 "symbol": "BTCUSDT",
                 "variant": "B",
                 "decision_state": "WAITING",
+                "candle_snapshot_sha256": "a" * 64,
             },
             {
                 "event_id": "candidate-btc-15m-D",
@@ -50,6 +54,7 @@ def _fake_cycle(assignments, **kwargs):
                 "symbol": "BTCUSDT",
                 "variant": "D",
                 "decision_state": "WAITING",
+                "candle_snapshot_sha256": "a" * 64,
             },
         ],
         "coverage": {"BTCUSDT": {"timeframes": ["15m", "1h", "4h", "1d"]}},
