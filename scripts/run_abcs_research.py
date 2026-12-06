@@ -176,6 +176,19 @@ def _scanner_for(
     return discovery_assignments.get(symbol, "discovery_01")
 
 
+def _replay_variant_signals(signals: dict[str, Any]) -> dict[str, Any]:
+    """Add D as a fixed-weight B clone; D has its own replay cooldown."""
+    output = dict(signals)
+    if "B" in signals:
+        output["D"] = signals["B"]
+    return output
+
+
+def _replay_variant_allowed(variant: str, signal: Any) -> bool:
+    """D is a training-derived hypothesis that abstains in high-volatility regimes."""
+    return not (variant == "D" and signal.regime == "high_volatility")
+
+
 def _plan_fingerprint(signal) -> tuple[Any, ...] | None:
     if not signal.plan:
         return None
@@ -499,10 +512,11 @@ def run_replay(
         "stress": (fee_bps_per_side * 1.5, slippage_bps_per_side * 2.0),
     }
     trades_by_cost = {name: [] for name in cost_scenarios}
-    near_ready_counts = {variant: 0 for variant in ("A", "B", "C")}
-    near_ready_conversions = {variant: 0 for variant in ("A", "B", "C")}
-    near_ready_expired = {variant: 0 for variant in ("A", "B", "C")}
-    signal_counts = {variant: 0 for variant in ("A", "B", "C")}
+    variants = ("A", "B", "C", "D")
+    near_ready_counts = {variant: 0 for variant in variants}
+    near_ready_conversions = {variant: 0 for variant in variants}
+    near_ready_expired = {variant: 0 for variant in variants}
+    signal_counts = {variant: 0 for variant in variants}
     ablation_trades: list[SimulatedTrade] = []
 
     for symbol, frames in candles_by_symbol.items():
@@ -515,8 +529,8 @@ def run_replay(
             candles = frames.get(timeframe, [])
             if len(candles) < 82:
                 continue
-            next_allowed = {variant: 0 for variant in ("A", "B", "C")}
-            pending_near = {variant: None for variant in ("A", "B", "C")}
+            next_allowed = {variant: 0 for variant in variants}
+            pending_near = {variant: None for variant in variants}
             ablation_next_allowed: dict[str, int] = {}
             for index in range(80, len(candles) - 1):
                 current = candles[index]
@@ -572,9 +586,11 @@ def run_replay(
                     scanner_role=scanner_role,
                     precomputed_evidence=evidence_snapshot,
                 )
-                for variant, signal in signals.items():
+                for variant, signal in _replay_variant_signals(signals).items():
                     signal_counts[variant] += 1
                     if index < next_allowed[variant]:
+                        continue
+                    if not _replay_variant_allowed(variant, signal):
                         continue
                     fingerprint = _plan_fingerprint(signal)
                     pending = pending_near[variant]
@@ -709,7 +725,23 @@ def run_replay(
     )
     return {
         "schema_version": 1,
-        "experiment": "A=current baseline; B=hybrid fixed weights; C=hybrid adaptive weights",
+        "experiment": (
+            "A=current baseline; B=hybrid fixed weights; C=hybrid adaptive weights; "
+            "D=B fixed weights with a training-derived high_volatility regime abstention"
+        ),
+        "variant_D_definition": {
+            "base": "B fixed-weight hybrid signal stream",
+            "rule": "Do not enter when the signal's classified market regime is high_volatility",
+            "cooldown": "Independent D cooldown; filtered signals do not consume D cooldown",
+            "safety": (
+                "Research-only counterfactual. READY/HIGH gates, signal construction, "
+                "and production behavior are unchanged."
+            ),
+            "selection_basis": (
+                "Hypothesis motivated by negative high_volatility results in the "
+                "training split; validation and OOS remain evaluation windows."
+            ),
+        },
         "cost_assumptions": {
             "fee_bps_per_side": fee_bps_per_side,
             "slippage_bps_per_side": slippage_bps_per_side,
