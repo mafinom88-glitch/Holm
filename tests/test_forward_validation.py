@@ -129,3 +129,51 @@ def test_future_candle_is_rejected_from_signal_snapshot():
             source_sha="d" * 40, scanner="major_liquidity",
             candles=candles, fixed_b_signal=_signal(),
         )
+
+def test_outcome_does_not_jump_over_missing_future_candles():
+    event = _events()[0]
+    bars = [
+        {
+            "timestamp": 900000, "open": 100.5, "high": 103.0,
+            "low": 100.2, "close": 102.0, "volume": 10.0,
+        },
+        {
+            "timestamp": 2700000, "open": 102.0, "high": 106.0,
+            "low": 101.0, "close": 105.0, "volume": 10.0,
+        },
+    ]
+    assert mature_candidate_outcome(
+        event, bars, observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        max_bars=2,
+    ) is None
+
+
+def test_outcome_rejects_duplicate_future_candle_timestamps():
+    import pytest
+
+    event = _events()[0]
+    bar = {
+        "timestamp": 900000, "open": 100.5, "high": 103.0,
+        "low": 100.2, "close": 102.0, "volume": 10.0,
+    }
+    with pytest.raises(ValueError, match="duplicate future candle"):
+        mature_candidate_outcome(
+            event, [bar, dict(bar)], observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+            max_bars=2,
+        )
+
+
+def test_outcome_rejects_candle_not_closed_at_observation_cutoff():
+    import pytest
+
+    event = _events()[0]
+    bar = {
+        "timestamp": 900000, "close_time": 9_999_999,
+        "open": 100.5, "high": 103.0, "low": 100.2,
+        "close": 102.0, "volume": 10.0,
+    }
+    with pytest.raises(ValueError, match="unclosed outcome candle"):
+        mature_candidate_outcome(
+            event, [bar], observed_at=datetime.fromtimestamp(1_000_000 / 1000, tz=UTC),
+            max_bars=2,
+        )
