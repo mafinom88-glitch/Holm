@@ -4,7 +4,9 @@ import httpx
 import pytest
 
 from holm.forward_market_data import (
+    AggTradeBudget,
     capture_cutoff_ms,
+    fetch_aggregate_trades,
     fetch_closed_klines,
 )
 
@@ -34,6 +36,7 @@ def test_fetch_uses_public_usdm_endpoint_and_excludes_unclosed_candles():
     client.close()
 
     assert [row["timestamp"] for row in rows] == [0, 900000]
+    assert rows[0]["quote_volume"] == 1200.0
     assert requests[0].url.host == "fapi.binance.com"
     assert requests[0].url.path == "/fapi/v1/klines"
     assert requests[0].url.params["symbol"] == "BTCUSDT"
@@ -126,4 +129,73 @@ def test_fetch_next_bar_open_rejects_misaligned_or_invalid_price():
             "BTCUSDT", "15m", signal_close_ms=899999,
             cutoff_ms=1_000_000, client=client,
         )
+    client.close()
+
+def test_fetch_aggregate_trades_uses_public_usdm_endpoint_and_paginates():
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "fromId" not in request.url.params:
+            return httpx.Response(200, json=[
+                {"a": 1, "p": "100", "q": "2", "T": 1001, "m": False},
+                {"a": 2, "p": "101", "q": "1", "T": 1002, "m": True},
+            ])
+        return httpx.Response(200, json=[
+            {"a": 3, "p": "102", "q": "3", "T": 1003, "m": False},
+        ])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    trades = fetch_aggregate_trades(
+        "btcusdt", 1000, 2000, client=client, limit=2, max_pages=3
+    )
+    client.close()
+
+    assert len(trades) == 3
+    assert trades[0]["a"] == 1
+    assert trades[0]["p"] == "100"
+    assert trades[0]["m"] is False
+    assert requests[0].url.host == "fapi.binance.com"
+    assert requests[0].url.path == "/fapi/v1/aggTrades"
+    assert requests[0].url.params["symbol"] == "BTCUSDT"
+    assert requests[1].url.params["fromId"] == "3"
+
+
+def test_fetch_aggregate_trades_returns_none_when_page_budget_cannot_prove_completeness():
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=[
+            {"a": index, "p": "100", "q": "1", "T": 1000 + index, "m": False}
+            for index in range(2)
+        ])
+    ))
+    trades = fetch_aggregate_trades(
+        "BTCUSDT", 1000, 2000, client=client, limit=2, max_pages=1
+    )
+    client.close()
+    assert trades is None
+
+
+def test_fetch_aggregate_trades_respects_shared_request_weight_budget():
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: pytest.fail("budget must reject before network access")
+    ))
+    budget = AggTradeBudget(max_weight=0)
+    assert fetch_aggregate_trades(
+        "BTCUSDT", 1000, 2000, client=client, budget=budget
+    ) is None
+    client.close()
+
+
+def test_fetch_aggregate_trades_rejects_invalid_window_and_trade_fields():
+    with pytest.raises(ValueError, match="shorter than one hour"):
+        fetch_aggregate_trades("BTCUSDT", 0, 3_600_000)
+
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=[
+            {"a": 1, "p": "NaN", "q": "1", "T": 1001, "m": False}
+        ])
+    ))
+    assert fetch_aggregate_trades(
+        "BTCUSDT", 1000, 2000, client=client
+    ) is None
     client.close()
