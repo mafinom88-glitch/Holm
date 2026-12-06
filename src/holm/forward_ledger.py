@@ -91,6 +91,10 @@ def append_events(path: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
             event["event_hash"] = _event_hash(event)
             previous = event["event_hash"]
             seen.add(event_id)
+            existing_payloads[event_id] = {
+                key: value for key, value in event.items()
+                if key not in {"previous_hash", "event_hash"}
+            }
             prepared.append(_canonical(event) + b"\n")
         if not prepared:
             return state
