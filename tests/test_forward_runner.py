@@ -1,0 +1,90 @@
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from holm import forward_runner
+
+
+def _candles(count=40):
+    return {
+        "15m": [
+            {
+                "timestamp": index * 900_000,
+                "close_time": index * 900_000 + 899_999,
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 10.0,
+            }
+            for index in range(count)
+        ]
+    }
+
+
+def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypatch):
+    seen = {}
+    fixed = SimpleNamespace(
+        variant="B",
+        regime="normal",
+        plan=None,
+        ready=False,
+        near_ready=False,
+        direction="BUY",
+        quality_score=82,
+        readiness_score=0,
+    )
+
+    def fake_signals(*args, **kwargs):
+        seen["args"] = args
+        seen["kwargs"] = kwargs
+        return {"B": fixed}
+
+    monkeypatch.setattr(forward_runner, "_strategy_evidence", lambda *args: ("evidence",))
+    monkeypatch.setattr(forward_runner, "build_abcs_signals", fake_signals)
+
+    events = forward_runner.evaluate_forward_snapshot(
+        symbol="BTCUSDT",
+        timeframe="15m",
+        candles=_candles(),
+        live_price=101.5,
+        observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        run_id="test-run",
+        source_sha="abc123",
+        scanner="major_liquidity",
+        scanner_role="major_liquidity",
+    )
+
+    assert [event["variant"] for event in events] == ["B", "D"]
+    assert events[0]["candle_snapshot_sha256"] == events[1]["candle_snapshot_sha256"]
+    assert seen["kwargs"]["live_price"] == 101.5
+    assert seen["kwargs"]["scanner_role"] == "major_liquidity"
+    assert seen["args"][2][-1]["timestamp"] == 39 * 900_000
+
+
+def test_forward_runner_rejects_future_context_before_signal_generation(monkeypatch):
+    monkeypatch.setattr(
+        forward_runner,
+        "build_abcs_signals",
+        lambda *args, **kwargs: pytest.fail("signal engine must not see future candles"),
+    )
+    candles = _candles()
+    candles["15m"].append({
+        "timestamp": 40 * 900_000,
+        "close_time": 40 * 900_000 + 899_999,
+        "open": 100.0, "high": 102.0, "low": 99.0,
+        "close": 101.0, "volume": 10.0,
+    })
+    with pytest.raises(ValueError, match="future candle"):
+        forward_runner.evaluate_forward_snapshot(
+            symbol="BTCUSDT",
+            timeframe="15m",
+            candles=candles,
+            live_price=101.0,
+            observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+            run_id="test-run",
+            source_sha="abc123",
+            scanner="major_liquidity",
+            scanner_role="major_liquidity",
+        )
