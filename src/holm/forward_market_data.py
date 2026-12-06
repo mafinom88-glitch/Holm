@@ -9,7 +9,6 @@ import httpx
 FUTURES_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
 FUTURES_TICKER_URL = "https://fapi.binance.com/fapi/v1/ticker/price"
 INTERVALS = {"15m", "1h", "4h", "1d"}
-INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 MAX_LIMIT = 1500
 
 
