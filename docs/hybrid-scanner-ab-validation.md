@@ -176,3 +176,27 @@ Test:
 ## Promotion gates
 
 No merge, main-branch change, production Telegram notification change, or VPS deployment is authorized by this research task. Present code/test status, dataset coverage, A/B/C numerical tables, confidence intervals, resource measurements and known limitations for review. Wait for explicit approval before any merge or deployment.
+
+## Diagnostic follow-up — 2026-12-06
+
+The first report's aggregate breakdown suggests where to investigate, but it must not be used as a post-hoc production filter. For fixed-weight B, the full-period slices were:
+
+| Slice | Decisive trades | Wins / losses | Expectancy | Profit factor |
+|---|---:|---:|---:|---:|
+| 15m | 41 | 17 / 24 | +0.18507R | 1.2741 |
+| 1h | 8 | 6 / 2 | +1.46451R | 6.7459 |
+| 4h | 5 | 1 / 4 | -0.29089R | 0.6450 |
+| 1d | 2 | 0 / 2 | -1.01072R | 0.0000 |
+| Bull regime | 27 | 13 / 14 | +0.39817R | 1.6510 |
+| High-volatility regime | 18 | 5 / 13 | -0.21013R | 0.7275 |
+| Range regime | 10 | 6 / 4 | +0.98871R | 3.2379 |
+
+These are full-period aggregates and contain training, validation and OOS observations together. They are descriptive only; the 1h/range samples are small, and they do not justify disabling an entire timeframe or regime. The chronological validation result remains the blocking evidence: 13 B trades, 4 wins and 9 losses, -0.11325R expectancy and 0.8498 profit factor.
+
+The research replay now stores each trade's signal quality score, entry readiness score and plan R/R alongside its outcome. Its next report adds:
+- timeframe, regime, scanner and symbol metrics separately inside train, validation and OOS windows;
+- sensitivity tables at quality-score cutoffs 75, 80, 85 and 90 inside each chronological split;
+- an explicit warning that quality score is not calibrated win probability.
+
+This is a measurement improvement, not a strategy-performance fix. It does not change production signal gates, and the score-cutoff sweep only filters already generated READY trades for research comparison. No timeframe or market-regime filter is accepted unless it is selected without peeking at validation/OOS and then passes a fresh independent test. The next research artifact must be reviewed before any strategy change is proposed for production.
+
