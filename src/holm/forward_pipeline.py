@@ -11,7 +11,11 @@ from typing import Any
 
 import httpx
 
-from holm.forward_cycle import capture_window_start_boundaries, run_forward_cycle
+from holm.forward_cycle import (
+    ForwardCycleError,
+    capture_window_start_boundaries,
+    run_forward_cycle,
+)
 from holm.forward_git_storage import (
     create_ledger_manifest,
     persist_ledger_to_git_branch,
@@ -19,6 +23,9 @@ from holm.forward_git_storage import (
     restore_ledger_from_git_branch,
 )
 from holm.forward_ledger import append_events, read_ledger_events
+from holm.forward_market_data import capture_cutoff_ms, fetch_closed_klines
+from holm.forward_validation import mature_candidate_outcome
+from holm.research import TIMEFRAME_MS
 
 FROZEN_CONFIG = {
     "variants": ["B", "D"],
@@ -69,6 +76,101 @@ def _normalized_assignments(
     return {
         symbol.upper(): dict(assignment)
         for symbol, assignment in sorted(assignments.items())
+    }
+
+
+
+def mature_pending_candidate_events(
+    events: list[dict[str, Any]],
+    *,
+    observed_at: datetime,
+    client: httpx.Client | None = None,
+    max_bars: int = 500,
+) -> dict[str, Any]:
+    """Mature READY candidates using only contiguous, fully closed public futures candles."""
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+    if max_bars < 1 or max_bars > 1500:
+        raise ValueError("max_bars must be between 1 and 1500")
+    matured_candidate_ids = {
+        str(event["candidate_event_id"])
+        for event in events
+        if event.get("event_type") == "outcome"
+    }
+    grouped: dict[tuple[str, str, int], list[dict[str, Any]]] = {}
+    for event in events:
+        if (
+            event.get("event_type") != "candidate"
+            or event.get("decision_state") != "READY"
+            or event.get("event_id") in matured_candidate_ids
+        ):
+            continue
+        key = (
+            str(event["symbol"]),
+            str(event["timeframe"]),
+            int(event["signal_candle_open_ms"]),
+        )
+        grouped.setdefault(key, []).append(event)
+    if not grouped:
+        return {"outcomes": [], "evaluated_candidates": 0, "pending_candidates": 0}
+
+    cutoff_ms = capture_cutoff_ms(observed_at)
+    owns_client = client is None
+    http = client or httpx.Client(timeout=20.0)
+    outcomes: list[dict[str, Any]] = []
+    evaluated = 0
+    pending = 0
+    try:
+        for (symbol, timeframe, signal_open_ms), candidates in sorted(grouped.items()):
+            if timeframe not in TIMEFRAME_MS:
+                raise ValueError(f"unsupported pending candidate timeframe: {timeframe}")
+            interval_ms = TIMEFRAME_MS[timeframe]
+            first_open_ms = signal_open_ms + interval_ms
+            rows = fetch_closed_klines(
+                symbol,
+                timeframe,
+                cutoff_ms=cutoff_ms,
+                start_ms=first_open_ms,
+                limit=max_bars,
+                client=http,
+            )
+            contiguous: list[dict[str, Any]] = []
+            expected_open = first_open_ms
+            for row in rows:
+                row_open = int(row["timestamp"])
+                if row_open != expected_open:
+                    if cutoff_ms >= expected_open + interval_ms - 1:
+                        raise ForwardCycleError(
+                            f"{symbol} {timeframe}: missing outcome candle at {expected_open}"
+                        )
+                    break
+                contiguous.append(row)
+                expected_open += interval_ms
+                if len(contiguous) >= max_bars:
+                    break
+            if not contiguous and cutoff_ms >= first_open_ms + interval_ms - 1:
+                raise ForwardCycleError(
+                    f"{symbol} {timeframe}: first outcome candle is missing at {first_open_ms}"
+                )
+            for candidate in candidates:
+                evaluated += 1
+                outcome = mature_candidate_outcome(
+                    candidate,
+                    contiguous,
+                    observed_at=observed_at,
+                    max_bars=max_bars,
+                )
+                if outcome is None:
+                    pending += 1
+                else:
+                    outcomes.append(outcome)
+    finally:
+        if owns_client:
+            http.close()
+    return {
+        "outcomes": outcomes,
+        "evaluated_candidates": evaluated,
+        "pending_candidates": pending,
     }
 
 
