@@ -30,7 +30,8 @@ def default_forward_assignments(
     symbols: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Build the frozen 15-engine base assignment for the curated 20-market universe."""
-    universe = [str(symbol).strip().upper() for symbol in (symbols or MAJOR_CRYPTO_PRIORITY)]
+    source = MAJOR_CRYPTO_PRIORITY if symbols is None else symbols
+    universe = [str(symbol).strip().upper() for symbol in source]
     if not universe or len(universe) != len(set(universe)):
         raise ValueError("symbol universe must be non-empty and unique")
     if any(not symbol.endswith("USDT") or not symbol[:-4].isalnum() for symbol in universe):
