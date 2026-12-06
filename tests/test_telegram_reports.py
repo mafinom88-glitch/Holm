@@ -95,7 +95,10 @@ def test_market_identity_labels_only_binance_usdm_futures():
 
 def test_entry_readiness_requires_closed_confirmation_and_price_in_zone():
     now_ms = 1_800_000_000_000
-    plan = {"entry_low": 100.0, "entry_high": 101.0}
+    plan = {
+        "entry_low": 100.0, "entry_high": 101.0,
+        "stop_loss": 99.0, "take_profit": 104.0,
+    }
     confirmed = {
         "timestamp": now_ms - 900_000,
         "open": 100.2, "high": 101.0, "low": 100.0,
@@ -1153,14 +1156,14 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
         "close": 100.8, "volume": 100,
     }
     frame = SimpleNamespace(
-        status="ALERT_CANDIDATE", quality="HIGH", direction="BUY", score=88,
+        status="ALERT_CANDIDATE", quality="HIGH", direction="SELL", score=88,
         plan={
             "entry_low": 100.0, "entry_high": 101.0,
-            "stop_loss": 99.0, "take_profit": 104.0,
+            "stop_loss": 102.0, "take_profit": 98.0,
             "risk_reward": 2.0, "entry_condition": "wait for retest",
-            "invalidation": "15m close below 100",
+            "invalidation": "15m close above 101",
         },
-        chart_data=[dict(candle), dict(candle)], live_price=102.0,
+        chart_data=[dict(candle), dict(candle)], live_price=100.5,
     )
     result = SimpleNamespace(
         symbol="BTCUSDT Futures", timeframe_analyses={"15m": frame},
@@ -1171,13 +1174,39 @@ def test_near_complete_setup_is_queued_and_removed_when_confirmed():
     key = "BTCUSDT Futures:15m"
     assert key in waiting
     assert waiting[key]["symbol"] == "BTCUSDT"
-    assert waiting[key]["readiness"] < 100
-    assert "خرج من منطقة الدخول" in waiting[key]["missing_condition"]
+    assert waiting[key]["readiness"] == 85
+    assert waiting[key]["near_ready_score"] == 95
+    assert "اتجاه إغلاق الشمعة لا يؤكد اتجاه الصفقة" in waiting[key]["missing_condition"]
 
-    # The next scan sees the live price back inside the zone with confirmation.
-    frame.live_price = 100.5
+    # The next scan confirms a bearish close while the live Futures price remains in-zone.
+    frame.chart_data = [
+        dict(candle),
+        {**candle, "open": 100.9, "close": 100.7},
+    ]
     refreshed = telegram_bot._refresh_waiting_setups([result], waiting, 75, now_ms + 1)
     assert key not in refreshed
+
+
+def test_waiting_queue_excludes_setups_with_three_missing_soft_conditions():
+    now_ms = int(telegram_bot.time.time() * 1000)
+    candle = {
+        "timestamp": now_ms - 900_000,
+        "open": 101.0, "high": 103.0, "low": 102.0,
+        "close": 102.5, "volume": 100,
+    }
+    frame = SimpleNamespace(
+        status="ALERT_CANDIDATE", quality="HIGH", direction="SELL", score=88,
+        plan={
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 102.0, "take_profit": 98.0,
+        },
+        chart_data=[dict(candle), dict(candle)], live_price=100.5,
+    )
+    result = SimpleNamespace(
+        symbol="ETHUSDT Futures", timeframe_analyses={"15m": frame},
+    )
+    waiting = telegram_bot._refresh_waiting_setups([result], {}, 75, now_ms)
+    assert "ETHUSDT Futures:15m" not in waiting
 
 
 def test_waiting_setup_is_removed_when_strategy_is_invalidated():
@@ -1230,6 +1259,7 @@ async def test_waiting_command_shows_pending_setups_only_to_authorized_chat():
     assert len(replies) == 1
     assert "BTCUSDT" in replies[0]
     assert "لن تُرسل كصفقات إلا بعد اكتمال الشروط" in replies[0]
+    assert "شرط أو شرطان فقط" in replies[0]
 
 
 @pytest.mark.asyncio
@@ -1276,11 +1306,17 @@ async def test_scheduled_scan_rechecks_queued_symbols_outside_rotating_batch(mon
 
     assert checked == ["BTCUSDT"]
     assert app.bot_data["waiting_setups"] == queued
+    registry = app.bot_data["engine_registry"]
+    role_stats = {row["name"]: row for row in registry.snapshot()}
+    for role in ("coordinator", "waiting_rechecker", "quality_monitor"):
+        assert role_stats[role]["runs"] == 1
+        assert role_stats[role]["successes"] == 1
+        assert role_stats[role]["failures"] == 0
 
 
 
 @pytest.mark.asyncio
-async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
+async def test_engines_command_reports_all_twenty_two_roles_to_authorized_chat():
     from holm.engine_runtime import EngineRegistry
 
     replies = []
@@ -1302,9 +1338,10 @@ async def test_engines_command_reports_all_sixteen_engines_to_authorized_chat():
     await telegram_bot.engines(update, context)
 
     report = "\n".join(replies)
-    assert "محركات Holm الستة عشر" in report
+    assert "أدوار Holm الـ22 (15 ماسحاً + 7 مساندة)" in report
     assert "major_liquidity" in report
     assert "high_volatility" in report
+    assert "discovery_13" in report
     assert "self_healing" in report
     assert "READ_ONLY" in report
     assert "متوسط" in report

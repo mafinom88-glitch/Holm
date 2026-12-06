@@ -5,9 +5,9 @@ import pytest
 from holm.engine_runtime import ENGINE_NAMES, EngineRegistry, SelfHealingEngine
 
 
-def test_registry_exposes_all_sixteen_engines_and_records_metrics():
+def test_registry_exposes_all_twenty_two_roles_and_records_metrics():
     registry = EngineRegistry()
-    assert len(ENGINE_NAMES) == 16
+    assert len(ENGINE_NAMES) == 22
     started = registry.start("major_liquidity")
     registry.success("major_liquidity", started, items=3)
 
