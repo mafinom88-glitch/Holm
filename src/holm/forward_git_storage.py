@@ -154,7 +154,7 @@ def persist_ledger_to_git_branch(
                 "-c", "user.email=holm-forward-validation@users.noreply.github.com",
                 "commit", "-m", f"Persist forward ledger run {manifest['run_id']}",
             )
-            _run(root, "push", "origin", f"HEAD:refs/heads/{branch}")
+            _run(worktree, "push", "origin", f"HEAD:refs/heads/{branch}")
             commit = _run(worktree, "rev-parse", "HEAD").stdout.strip()
             return {"persisted": True, "branch": branch, "commit": commit}
         finally:
