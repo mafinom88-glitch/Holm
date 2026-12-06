@@ -291,10 +291,8 @@ def read_json_from_git_branch(
     )
     ref = f"refs/remotes/origin/{branch}"
     exists = _run(root, "cat-file", "-e", f"{ref}:{destination}", check=False)
-    if exists.returncode == 1:
-        return None
     if exists.returncode != 0:
-        raise RuntimeError(f"unable to inspect remote manifest: {exists.stderr.strip()}")
+        return None
     result = subprocess.run(
         ["git", "-C", str(root), "show", f"{ref}:{destination}"],
         capture_output=True,
