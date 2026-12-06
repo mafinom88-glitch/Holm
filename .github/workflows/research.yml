@@ -1,19 +1,7 @@
-name: Research A-B-C historical validation
+name: Research A-B-C-D historical validation
 
 on:
-  push:
-    branches:
-      - strategy/hybrid-scanner-validation
-    paths:
-      - "src/holm/hybrid.py"
-      - "src/holm/research.py"
-      - "src/holm/engine_runtime.py"
-      - "scripts/collect_research_data.py"
-      - "scripts/run_abcs_research.py"
-      - "tests/test_research.py"
-      - "tests/test_research_runner.py"
-      - "tests/test_hybrid.py"
-      - "pyproject.toml"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -55,7 +43,7 @@ jobs:
             --output /tmp/holm-research-data
           cp /tmp/holm-research-data/manifest.json research-manifest.json
 
-      - name: Run identical-snapshot A-B-C historical replay
+      - name: Run identical-snapshot A-B-C-D historical replay
         run: |
           python scripts/run_abcs_research.py \
             --dataset-dir /tmp/holm-research-data \
@@ -69,7 +57,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: holm-abcs-2026-06-to-2026-11
+          name: holm-abcd-2026-06-to-2026-11
           path: |
             abcs-report.json
             research-manifest.json
