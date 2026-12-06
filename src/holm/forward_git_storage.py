@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -160,3 +161,98 @@ def persist_ledger_to_git_branch(
         finally:
             _run(root, "worktree", "remove", "--force", str(worktree), check=False)
             _run(root, "worktree", "prune", check=False)
+
+def restore_ledger_from_git_branch(
+    *,
+    repository: Path,
+    ledger_path: Path,
+    branch: str,
+    ledger_destination: str = "ledger/events.jsonl",
+) -> dict[str, Any]:
+    """Restore durable ledger state without discarding a valid local append-only tail."""
+    ledger_destination = _safe_relative_path(ledger_destination)
+    branch_check = subprocess.run(
+        ["git", "check-ref-format", "--branch", branch],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if branch_check.returncode:
+        raise ValueError("invalid Git storage branch")
+    root = Path(_run(repository, "rev-parse", "--show-toplevel").stdout.strip())
+    _run(root, "fetch", "origin")
+    remote = _run(
+        root, "ls-remote", "--exit-code", "--heads", "origin",
+        f"refs/heads/{branch}", check=False,
+    )
+    if remote.returncode == 2:
+        return {"restored": False, "reason": "storage branch does not exist", "events": 0}
+    if remote.returncode != 0:
+        raise RuntimeError(f"unable to inspect remote storage branch: {remote.stderr.strip()}")
+    _run(
+        root, "fetch", "origin",
+        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+    )
+    ref = f"refs/remotes/origin/{branch}"
+    exists = _run(root, "cat-file", "-e", f"{ref}:{ledger_destination}", check=False)
+    if exists.returncode == 0:
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"{ref}:{ledger_destination}"],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError("unable to read remote forward ledger")
+        remote_bytes = result.stdout
+    else:
+        remote_bytes = b""
+
+    local_bytes = ledger_path.read_bytes() if ledger_path.exists() else b""
+    if local_bytes:
+        verify_ledger(ledger_path)
+    if remote_bytes:
+        with tempfile.TemporaryDirectory(prefix="holm-ledger-verify-") as temporary:
+            remote_copy = Path(temporary) / "events.jsonl"
+            remote_copy.write_bytes(remote_bytes)
+            remote_state = verify_ledger(remote_copy)
+    else:
+        remote_state = {"events": 0, "head_hash": "0" * 64, "event_ids": set()}
+
+    if local_bytes and remote_bytes:
+        if local_bytes.startswith(remote_bytes):
+            return {
+                "restored": False,
+                "reason": "local ledger contains an unpushed append-only tail",
+                "events": verify_ledger(ledger_path)["events"],
+            }
+        if not remote_bytes.startswith(local_bytes):
+            raise ValueError("local and remote ledgers have divergent histories")
+    elif local_bytes and not remote_bytes:
+        return {
+            "restored": False,
+            "reason": "local ledger exists before remote ledger initialization",
+            "events": verify_ledger(ledger_path)["events"],
+        }
+
+    if remote_bytes and remote_bytes != local_bytes:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=ledger_path.parent, prefix=f".{ledger_path.name}.",
+                delete=False,
+            ) as handle:
+                temporary_path = handle.name
+                handle.write(remote_bytes)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary_path, ledger_path)
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
+        return {"restored": True, "events": remote_state["events"]}
+    return {
+        "restored": False,
+        "reason": "local ledger already matches remote",
+        "events": remote_state["events"],
+    }
