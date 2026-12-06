@@ -26,6 +26,12 @@ def _kline(open_ms: int, interval_ms: int) -> list[object]:
 
 def _client(*, short_interval: str | None = None) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/aggTrades"):
+            start = int(request.url.params["startTime"])
+            return httpx.Response(200, json=[
+                {"a": 1, "p": "100.0", "q": "2.0", "T": start + 1, "m": False},
+                {"a": 2, "p": "100.5", "q": "1.0", "T": start + 2, "m": True},
+            ])
         interval = request.url.params["interval"]
         interval_ms = INTERVAL_MS[interval]
         if "startTime" in request.url.params:
@@ -50,7 +56,13 @@ def test_forward_cycle_collects_all_timeframes_and_uses_next_bar_opens(monkeypat
     observed = {}
 
     def fake_evaluate(**kwargs):
-        observed[kwargs["timeframe"]] = kwargs["live_price"]
+        observed[kwargs["timeframe"]] = {
+            "price": kwargs["live_price"],
+            "flow": kwargs["order_flow"],
+            "flow_status": kwargs["order_flow_status"],
+            "flow_hash": kwargs["order_flow_source_sha256"],
+            "quote_volume": kwargs["quote_volume_usdt"],
+        }
         return [
             {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "B"},
             {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "D"},
@@ -65,13 +77,18 @@ def test_forward_cycle_collects_all_timeframes_and_uses_next_bar_opens(monkeypat
         source_sha="a" * 40,
         client=client,
         max_workers=1,
+        agg_trade_weight_per_minute=120_000,
     )
     client.close()
 
     assert result["symbols_processed"] == 1
     assert len(result["candidate_events"]) == 8
     assert set(observed) == set(INTERVAL_MS)
-    assert set(observed.values()) == {100.0}
+    assert {value["price"] for value in observed.values()} == {100.0}
+    assert all(value["flow_status"] == "COMPLETE" for value in observed.values())
+    assert all(value["flow"]["15m"]["trade_count"] == 2 for value in observed.values())
+    assert all(len(value["flow_hash"]) == 64 for value in observed.values())
+    assert all(value["quote_volume"] > 0 for value in observed.values())
     assert result["coverage"]["BTCUSDT"]["closed_candles_per_timeframe"] == {
         timeframe: 40 for timeframe in INTERVAL_MS
     }
@@ -92,6 +109,7 @@ def test_forward_cycle_fails_closed_when_any_timeframe_is_incomplete(monkeypatch
             source_sha="b" * 40,
             client=client,
             max_workers=1,
+            agg_trade_weight_per_minute=120_000,
         )
     client.close()
 
@@ -137,6 +155,7 @@ def test_forward_cycle_catches_up_every_unprocessed_closed_signal_candle(monkeyp
         source_sha="c" * 40,
         client=client,
         max_workers=1,
+        agg_trade_weight_per_minute=120_000,
         last_processed_ms={"BTCUSDT": {"15m": prior_open}},
     )
     client.close()
@@ -166,6 +185,7 @@ def test_forward_cycle_fails_closed_when_catch_up_history_has_a_gap(monkeypatch)
             source_sha="d" * 40,
             client=client,
             max_workers=1,
+            agg_trade_weight_per_minute=120_000,
             last_processed_ms={"BTCUSDT": {"15m": too_old}},
         )
     client.close()
@@ -267,5 +287,6 @@ def test_forward_cycle_requires_96_bars_for_dynamic_discovery_role(monkeypatch):
             source_sha="e" * 40,
             client=client,
             max_workers=1,
+            agg_trade_weight_per_minute=120_000,
         )
     client.close()
