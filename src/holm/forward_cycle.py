@@ -26,7 +26,7 @@ TIMEFRAMES = ("15m", "1h", "4h", "1d")
 MIN_CONTEXT_CANDLES = 30
 MAX_WORKERS = 8
 AGG_TRADE_MAX_WEIGHT = 6000
-AGG_TRADE_MAX_PAGES = 3
+AGG_TRADE_MAX_PAGES = 10
 
 
 class ForwardCycleError(RuntimeError):
