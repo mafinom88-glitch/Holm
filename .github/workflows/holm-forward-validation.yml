@@ -59,7 +59,7 @@ jobs:
       - name: Check out the CI-verified frozen research source
         uses: actions/checkout@v5
         with:
-          ref: 516b55121bbe2cd2663a494da2681d733b9ecfa8
+          ref: 553a392c00cef2d1a0b159b5a0ac2d90886044a7
           fetch-depth: 0
           persist-credentials: true
 
@@ -79,11 +79,7 @@ jobs:
       - name: Initialize or manually advance the confirmed forward window
         if: github.event_name == 'workflow_dispatch'
         env:
-          GITHUB_ACTIONS: "true"
-          GITHUB_WORKSPACE: ${{ github.workspace }}
-          GITHUB_SHA: ${{ steps.source.outputs.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          HOLM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: >-
           python scripts/run_forward_validation_cycle.py
           --confirm-public-data-only true
