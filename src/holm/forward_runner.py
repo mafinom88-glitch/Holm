@@ -64,7 +64,7 @@ def evaluate_forward_snapshot(
                     "close_time", row_open + TIMEFRAME_MS[context_tf] - 1
                 )
             )
-            if row_open < 0 or row_close > cutoff_ms:
+            if row_open < 0 or row_close > signal_close_ms:
                 raise ValueError("future candle detected in forward snapshot")
     if not isinstance(live_price, (int, float)) or live_price <= 0:
         raise ValueError("a valid public live futures price is required")
