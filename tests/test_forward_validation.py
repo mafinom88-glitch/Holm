@@ -192,3 +192,60 @@ def test_maturity_rejects_next_bar_open_that_differs_from_recorded_entry():
             event, bars, observed_at=datetime(2026, 12, 6, tzinfo=UTC),
             max_bars=2,
         )
+
+def test_snapshot_hash_binds_order_flow_provenance_and_quote_volume():
+    candles = _candles()
+    flow = {
+        "15m": {
+            "delta": 2.0, "total_volume": 3.0, "vwap": 100.2,
+            "poc": 100.0, "trade_count": 2, "complete": True,
+        }
+    }
+    baseline = candle_snapshot_hash(
+        candles,
+        order_flow=flow,
+        order_flow_source_sha256="a" * 64,
+        quote_volume_usdt=1200.0,
+    )
+    changed_flow = candle_snapshot_hash(
+        candles,
+        order_flow={**flow, "15m": {**flow["15m"], "delta": 1.0}},
+        order_flow_source_sha256="a" * 64,
+        quote_volume_usdt=1200.0,
+    )
+    changed_quote_volume = candle_snapshot_hash(
+        candles,
+        order_flow=flow,
+        order_flow_source_sha256="a" * 64,
+        quote_volume_usdt=1300.0,
+    )
+    assert baseline != changed_flow
+    assert baseline != changed_quote_volume
+
+
+def test_candidate_events_persist_order_flow_status_hash_and_quote_volume():
+    events = build_candidate_events(
+        symbol="BTCUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        run_id="flow-test",
+        source_sha="d" * 40,
+        scanner="major_liquidity",
+        candles=_candles(),
+        fixed_b_signal=_signal(),
+        entry_observation_price=100.5,
+        order_flow={
+            "15m": {
+                "delta": 2.0, "total_volume": 3.0, "vwap": 100.2,
+                "poc": 100.0, "trade_count": 2, "complete": True,
+            }
+        },
+        order_flow_source_sha256="a" * 64,
+        order_flow_status="COMPLETE",
+        quote_volume_usdt=1200.0,
+    )
+    assert events[0]["order_flow_status"] == "COMPLETE"
+    assert events[0]["order_flow_source_sha256"] == "a" * 64
+    assert events[0]["quote_volume_usdt"] == 1200.0
+    assert events[0]["order_flow"]["15m"]["trade_count"] == 2
