@@ -25,6 +25,8 @@ from holm.scanner import MAJOR_CRYPTO_PRIORITY
 TIMEFRAMES = ("15m", "1h", "4h", "1d")
 MIN_CONTEXT_CANDLES = 30
 MAX_WORKERS = 8
+AGG_TRADE_MAX_WEIGHT = 6000
+AGG_TRADE_MAX_PAGES = 3
 
 
 class ForwardCycleError(RuntimeError):
@@ -141,7 +143,8 @@ def run_forward_cycle(
         limits=httpx.Limits(max_connections=max_workers, max_keepalive_connections=max_workers),
     )
     agg_trade_budget = AggTradeBudget(
-        max_weight=6000, weight_per_minute=agg_trade_weight_per_minute
+        max_weight=AGG_TRADE_MAX_WEIGHT,
+        weight_per_minute=agg_trade_weight_per_minute
     )
 
     def collect_symbol(symbol: str) -> tuple[str, dict[str, list[dict[str, Any]]]]:
@@ -288,7 +291,7 @@ def run_forward_cycle(
                         flow_key[1],
                         client=http,
                         budget=agg_trade_budget,
-                        max_pages=3,
+                        max_pages=AGG_TRADE_MAX_PAGES,
                     )
                     if trades is None:
                         raise ValueError(
