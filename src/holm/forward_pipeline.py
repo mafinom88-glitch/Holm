@@ -205,6 +205,12 @@ def run_cycle_and_persist(
     normalized = _normalized_assignments(assignments)
     if not normalized:
         raise ValueError("at least one symbol assignment is required")
+    if candle_limit != FROZEN_CONFIG["candle_limit"]:
+        raise ValueError("candle_limit differs from frozen forward configuration")
+    if max_workers != FROZEN_CONFIG["max_workers"]:
+        raise ValueError("max_workers differs from frozen forward configuration")
+    if agg_trade_weight_per_minute != FROZEN_CONFIG["agg_trade_weight_per_minute"]:
+        raise ValueError("aggregate-trade rate differs from frozen forward configuration")
 
     restored = restore_ledger_from_git_branch(
         repository=repository,
