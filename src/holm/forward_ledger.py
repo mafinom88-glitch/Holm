@@ -65,6 +65,14 @@ def append_events(path: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
         state = verify_ledger(path)
         previous = state["head_hash"]
         seen = state["event_ids"]
+        existing_payloads: dict[str, dict[str, Any]] = {}
+        if path.exists():
+            for raw in path.read_bytes().splitlines():
+                stored = json.loads(raw)
+                existing_payloads[stored["event_id"]] = {
+                    key: value for key, value in stored.items()
+                    if key not in {"previous_hash", "event_hash"}
+                }
         prepared: list[bytes] = []
         for source in events:
             if not isinstance(source, dict):
@@ -73,15 +81,19 @@ def append_events(path: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
             event_id = event.get("event_id")
             if not isinstance(event_id, str) or not event_id:
                 raise ValueError("each event requires a non-empty event_id")
-            if event_id in seen:
-                raise ValueError(f"duplicate event_id: {event_id}")
             if "previous_hash" in event or "event_hash" in event:
                 raise ValueError("hash fields are ledger-managed")
+            if event_id in seen:
+                if _canonical(event) != _canonical(existing_payloads[event_id]):
+                    raise ValueError(f"duplicate event_id with different payload: {event_id}")
+                continue
             event["previous_hash"] = previous
             event["event_hash"] = _event_hash(event)
             previous = event["event_hash"]
             seen.add(event_id)
             prepared.append(_canonical(event) + b"\n")
+        if not prepared:
+            return state
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             with os.fdopen(descriptor, "ab", closefd=True) as handle:
