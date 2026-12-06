@@ -348,3 +348,24 @@ def test_isolated_hybrid_ablation_skips_baseline_analysis(monkeypatch):
         include_baseline=False,
     )
     assert set(signals) == {"B", "C"}
+
+def test_replay_retains_signal_quality_metadata_for_diagnostics():
+    trade = simulate_trade_path(
+        [
+            _bar(900_000, high=103, low=100),
+            _bar(1_800_000, high=106, low=102),
+        ],
+        variant="B",
+        symbol="BTCUSDT",
+        timeframe="15m",
+        signal_candle_open_ms=0,
+        direction="BUY",
+        plan=_plan(),
+        quality_score=87,
+        readiness_score=100,
+        plan_risk_reward=2.0,
+    )
+    assert trade.quality_score == 87
+    assert trade.readiness_score == 100
+    assert trade.plan_risk_reward == 2.0
+
