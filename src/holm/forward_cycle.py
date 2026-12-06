@@ -143,10 +143,16 @@ def run_forward_cycle(
                 limit=candle_limit,
                 client=http,
             )
-            if len(rows) < MIN_CONTEXT_CANDLES:
+            minimum = (
+                96
+                if timeframe == "15m"
+                and normalized[symbol]["scanner_role"] != "major_liquidity"
+                else MIN_CONTEXT_CANDLES
+            )
+            if len(rows) < minimum:
                 raise ValueError(
                     f"{symbol} {timeframe}: only {len(rows)} closed candles; "
-                    f"{MIN_CONTEXT_CANDLES} required"
+                    f"{minimum} required"
                 )
             for previous, current in zip(rows, rows[1:], strict=False):
                 if int(current["timestamp"]) != (
@@ -207,13 +213,21 @@ def run_forward_cycle(
                 signal_close_ms = int(signal_row["close_time"])
                 if base_assignment["scanner_role"] == "major_liquidity":
                     scanner, scanner_role = "major_liquidity", "major_liquidity"
-                elif (
-                    base_assignment["scanner_role"] == "high_volatility"
-                    or symbol in high_vol_roles.get(signal_close_ms, set())
-                ):
+                elif base_assignment["scanner_role"] == "high_volatility":
                     scanner, scanner_role = "high_volatility", "high_volatility"
                 else:
-                    scanner, scanner_role = base_assignment["scanner"], "discovery"
+                    if (
+                        len(candles["15m"]) >= 96
+                        and signal_close_ms not in high_vol_roles
+                    ):
+                        raise ValueError(
+                            f"{symbol} {timeframe}: missing high-volatility role snapshot "
+                            f"for signal close {signal_close_ms}"
+                        )
+                    if symbol in high_vol_roles.get(signal_close_ms, set()):
+                        scanner, scanner_role = "high_volatility", "high_volatility"
+                    else:
+                        scanner, scanner_role = base_assignment["scanner"], "discovery"
 
                 context = point_in_time_context(
                     candles, timeframe, signal_candle_open_ms=signal_open_ms
