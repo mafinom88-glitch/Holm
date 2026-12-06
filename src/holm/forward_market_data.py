@@ -294,11 +294,11 @@ def fetch_aggregate_trades(
                 last_timestamp = timestamp
                 if start_ms <= timestamp <= end_ms:
                     trades[trade_id] = {
-                        "id": trade_id,
-                        "price": price,
-                        "quantity": quantity,
-                        "timestamp": timestamp,
-                        "buyer_is_maker": buyer_is_maker,
+                        "a": trade_id,
+                        "p": str(raw["p"]),
+                        "q": str(raw["q"]),
+                        "T": timestamp,
+                        "m": buyer_is_maker,
                     }
             if len(payload) < limit or (
                 last_timestamp is not None and last_timestamp >= end_ms
@@ -311,7 +311,7 @@ def fetch_aggregate_trades(
         if not complete:
             return None
         return sorted(
-            trades.values(), key=lambda trade: (trade["timestamp"], trade["id"])
+            trades.values(), key=lambda trade: (trade["T"], trade["a"])
         )
     finally:
         if own_client:
