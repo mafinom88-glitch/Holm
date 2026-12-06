@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from holm import forward_cycle
+
+
+INTERVAL_MS = {
+    "15m": 900_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
+}
+CUTOFF_MS = 40 * 86_400_000 + 1_000
+
+
+def _kline(open_ms: int, interval_ms: int) -> list[object]:
+    return [
+        open_ms, "100", "103", "99", "101", "12",
+        open_ms + interval_ms - 1, "1200", 10, "5", "500", "0",
+    ]
+
+
+def _client(*, short_interval: str | None = None) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        interval = request.url.params["interval"]
+        interval_ms = INTERVAL_MS[interval]
+        if "startTime" in request.url.params:
+            start = int(request.url.params["startTime"])
+            return httpx.Response(200, json=[_kline(start, interval_ms)])
+        if interval == short_interval:
+            return httpx.Response(200, json=[])
+        last_open = 40 * 86_400_000 - interval_ms
+        first_open = last_open - 39 * interval_ms
+        return httpx.Response(
+            200,
+            json=[
+                _kline(first_open + index * interval_ms, interval_ms)
+                for index in range(40)
+            ],
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_forward_cycle_collects_all_timeframes_and_uses_next_bar_opens(monkeypatch):
+    observed = {}
+
+    def fake_evaluate(**kwargs):
+        observed[kwargs["timeframe"]] = kwargs["live_price"]
+        return [
+            {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "B"},
+            {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "D"},
+        ]
+
+    monkeypatch.setattr(forward_cycle, "evaluate_forward_snapshot", fake_evaluate)
+    client = _client()
+    result = forward_cycle.run_forward_cycle(
+        {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+        observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+        run_id="cycle-1",
+        source_sha="a" * 40,
+        client=client,
+        max_workers=1,
+    )
+    client.close()
+
+    assert result["symbols_processed"] == 1
+    assert len(result["candidate_events"]) == 8
+    assert set(observed) == set(INTERVAL_MS)
+    assert set(observed.values()) == {100.0}
+    assert result["coverage"]["BTCUSDT"]["closed_candles_per_timeframe"] == {
+        timeframe: 40 for timeframe in INTERVAL_MS
+    }
+
+
+def test_forward_cycle_fails_closed_when_any_timeframe_is_incomplete(monkeypatch):
+    monkeypatch.setattr(
+        forward_cycle,
+        "evaluate_forward_snapshot",
+        lambda **kwargs: pytest.fail("incomplete cycle must not evaluate signals"),
+    )
+    client = _client(short_interval="1d")
+    with pytest.raises(forward_cycle.ForwardCycleError, match="BTCUSDT 1d"):
+        forward_cycle.run_forward_cycle(
+            {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            run_id="cycle-2",
+            source_sha="b" * 40,
+            client=client,
+            max_workers=1,
+        )
+    client.close()
+
+
+def test_forward_cycle_rejects_invalid_market_or_scanner_assignment():
+    with pytest.raises(ValueError, match="USD-M symbol"):
+        forward_cycle.run_forward_cycle(
+            {"BTCBUSD": {"scanner": "major", "scanner_role": "major_liquidity"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            run_id="cycle",
+            source_sha="a" * 40,
+            client=_client(),
+        )
+    with pytest.raises(ValueError, match="scanner assignment"):
+        forward_cycle.run_forward_cycle(
+            {"BTCUSDT": {"scanner": "major", "scanner_role": "unknown"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            run_id="cycle",
+            source_sha="a" * 40,
+            client=_client(),
+        )
