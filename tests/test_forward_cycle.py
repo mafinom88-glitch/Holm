@@ -112,3 +112,59 @@ def test_forward_cycle_rejects_invalid_market_or_scanner_assignment():
             source_sha="a" * 40,
             client=_client(),
         )
+
+def test_forward_cycle_catches_up_every_unprocessed_closed_signal_candle(monkeypatch):
+    seen = []
+
+    def fake_evaluate(**kwargs):
+        seen.append((kwargs["timeframe"], kwargs["candles"][kwargs["timeframe"]][-1]["timestamp"]))
+        return [
+            {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "B"},
+            {"symbol": kwargs["symbol"], "timeframe": kwargs["timeframe"], "variant": "D"},
+        ]
+
+    monkeypatch.setattr(forward_cycle, "evaluate_forward_snapshot", fake_evaluate)
+    interval = INTERVAL_MS["15m"]
+    last_open = 40 * 86_400_000 - interval
+    first_open = last_open - 39 * interval
+    prior_open = first_open + 37 * interval
+    client = _client()
+    result = forward_cycle.run_forward_cycle(
+        {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+        observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+        run_id="catch-up",
+        source_sha="c" * 40,
+        client=client,
+        max_workers=1,
+        last_processed_ms={"BTCUSDT": {"15m": prior_open}},
+    )
+    client.close()
+
+    assert len(result["candidate_events"]) == 10
+    assert result["coverage"]["BTCUSDT"]["processed_signal_count"]["15m"] == 2
+    assert result["processed_boundaries"]["BTCUSDT"]["15m"] == last_open
+    assert sum(1 for timeframe, _ in seen if timeframe == "15m") == 2
+
+
+def test_forward_cycle_fails_closed_when_catch_up_history_has_a_gap(monkeypatch):
+    monkeypatch.setattr(
+        forward_cycle,
+        "evaluate_forward_snapshot",
+        lambda **kwargs: pytest.fail("gap must be detected before signal generation"),
+    )
+    interval = INTERVAL_MS["15m"]
+    last_open = 40 * 86_400_000 - interval
+    first_open = last_open - 39 * interval
+    too_old = first_open - 2 * interval
+    client = _client()
+    with pytest.raises(forward_cycle.ForwardCycleError, match="closed-candle gap"):
+        forward_cycle.run_forward_cycle(
+            {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            run_id="gap",
+            source_sha="d" * 40,
+            client=client,
+            max_workers=1,
+            last_processed_ms={"BTCUSDT": {"15m": too_old}},
+        )
+    client.close()
