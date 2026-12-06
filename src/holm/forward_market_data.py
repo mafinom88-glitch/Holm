@@ -63,6 +63,7 @@ def fetch_closed_klines(
                 "open": float(raw[1]), "high": float(raw[2]),
                 "low": float(raw[3]), "close": float(raw[4]),
                 "volume": float(raw[5]), "close_time": int(raw[6]),
+                "quote_volume": float(raw[7]) if len(raw) > 7 else 0.0,
             }
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("non-numeric Binance kline field") from exc
@@ -74,6 +75,7 @@ def fetch_closed_klines(
         if (
             not all(isfinite(value) and value > 0 for value in prices)
             or not isfinite(values["volume"]) or values["volume"] < 0
+            or not isfinite(values["quote_volume"]) or values["quote_volume"] < 0
             or values["high"] < max(values["open"], values["close"])
             or values["low"] > min(values["open"], values["close"])
         ):
