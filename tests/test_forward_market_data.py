@@ -159,6 +159,8 @@ def test_fetch_aggregate_trades_uses_public_usdm_endpoint_and_paginates():
     assert requests[0].url.path == "/fapi/v1/aggTrades"
     assert requests[0].url.params["symbol"] == "BTCUSDT"
     assert requests[1].url.params["fromId"] == "3"
+    assert "startTime" not in requests[1].url.params
+    assert "endTime" not in requests[1].url.params
 
 
 def test_fetch_aggregate_trades_returns_none_when_page_budget_cannot_prove_completeness():
