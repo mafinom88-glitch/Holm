@@ -193,7 +193,15 @@ The first report's aggregate breakdown suggests where to investigate, but it mus
 
 These are full-period aggregates and contain training, validation and OOS observations together. They are descriptive only; the 1h/range samples are small, and they do not justify disabling an entire timeframe or regime. The chronological validation result remains the blocking evidence: 13 B trades, 4 wins and 9 losses, -0.11325R expectancy and 0.8498 profit factor.
 
-The research replay now stores each trade's signal quality score, entry readiness score and plan R/R alongside its outcome. Its next report adds:
+The research replay now stores each trade's signal quality score, entry readiness score and plan R/R alongside its outcome.
+
+### Research-only variant D hypothesis
+
+The split-specific diagnostics show that the high-volatility regime was weak in the training window for both hybrid variants (B: 4 wins / 9 losses, -0.11658R expectancy, PF 0.8419; C: 3 wins / 9 losses, -0.34858R, PF 0.5636). This supports testing one predeclared hypothesis, not accepting a production filter.
+
+Variant **D** is a fixed-weight B signal stream with an independent cooldown that abstains when the signal's classified regime is `high_volatility`. It does not alter signal generation, score thresholds, readiness, plan construction or any production code. Filtered observations do not consume D's cooldown, so the next eligible D signal can still be evaluated.
+
+The hypothesis must be judged on the untouched validation split first and then on a materially larger independent OOS sample. A positive validation result with the current two-trade OOS sample is still insufficient for promotion. D is not a live strategy and this change does not authorize merge or deployment. Its next report adds:
 - timeframe, regime, scanner and symbol metrics separately inside train, validation and OOS windows;
 - sensitivity tables at quality-score cutoffs 75, 80, 85 and 90 inside each chronological split;
 - an explicit warning that quality score is not calibrated win probability.
