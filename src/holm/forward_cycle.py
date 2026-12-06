@@ -217,6 +217,9 @@ def run_forward_cycle(
                         raise ValueError(
                             f"{symbol} {timeframe}: missing closed signal candle"
                         )
+                # Process the oldest outstanding candle; later candles remain queued
+                # for the next serialized cycle and cannot be silently skipped.
+                signal_rows = signal_rows[:1]
 
             processed_counts[timeframe] = 0
             scanner_by_signal[timeframe] = []
@@ -285,7 +288,7 @@ def run_forward_cycle(
                         flow_key[1],
                         client=http,
                         budget=agg_trade_budget,
-                        max_pages=10,
+                        max_pages=3,
                     )
                     if trades is None:
                         raise ValueError(
