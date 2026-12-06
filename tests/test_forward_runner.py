@@ -58,6 +58,8 @@ def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypat
 
     assert [event["variant"] for event in events] == ["B", "D"]
     assert events[0]["candle_snapshot_sha256"] == events[1]["candle_snapshot_sha256"]
+    assert events[0]["entry_observation_price"] == 101.5
+    assert events[1]["entry_observation_price"] == 101.5
     assert seen["kwargs"]["live_price"] == 101.5
     assert seen["kwargs"]["scanner_role"] == "major_liquidity"
     assert seen["args"][2][-1]["timestamp"] == 39 * 900_000
