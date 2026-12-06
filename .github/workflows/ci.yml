@@ -43,10 +43,39 @@ jobs:
       - name: Build container image
         run: docker build -t holm-ci:validation .
 
+  changes:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      deploy_needed: ${{ steps.detect.outputs.deploy_needed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Detect runtime-affecting changes
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "deploy_needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/holm-changed-files.txt"
+          if grep -Eq '^(src/|config/|Dockerfile$|docker-compose.yml$|pyproject.toml$|poetry.lock$|uv.lock$|requirements[^/]*$|\\.env\\.example$|entrypoint\\.sh$)' "$RUNNER_TEMP/holm-changed-files.txt"; then
+            echo "deploy_needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy_needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   deploy:
     name: Deploy tested main commit to VPS
-    needs: test
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.HOLM_DEPLOY_ENABLED == 'true' }}
+    needs: [test, changes]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.HOLM_DEPLOY_ENABLED == 'true' && needs.changes.outputs.deploy_needed == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout the exact tested commit
