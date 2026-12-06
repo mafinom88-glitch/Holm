@@ -22,10 +22,10 @@ def test_append_and_resume_preserve_hash_chain(tmp_path: Path):
 
 def test_duplicate_event_ids_fail_without_mutating_ledger(tmp_path: Path):
     ledger = tmp_path / "events.jsonl"
-    append_events(ledger, [{"event_id": "a"}])
+    append_events(ledger, [{"event_id": "a", "state": "READY"}])
     original = ledger.read_bytes()
-    with pytest.raises(ValueError, match="duplicate event_id"):
-        append_events(ledger, [{"event_id": "a"}])
+    with pytest.raises(ValueError, match="duplicate event_id with different payload"):
+        append_events(ledger, [{"event_id": "a", "state": "LOSS"}])
     assert ledger.read_bytes() == original
 
 
@@ -62,3 +62,12 @@ def test_concurrent_appends_are_serialized(tmp_path: Path):
     verified = verify_ledger(ledger)
     assert verified["events"] == 12
     assert len(verified["event_ids"]) == 12
+
+def test_replaying_identical_events_is_idempotent(tmp_path: Path):
+    ledger = tmp_path / "events.jsonl"
+    event = {"event_id": "retry-safe", "state": "READY"}
+    first = append_events(ledger, [event])
+    original = ledger.read_bytes()
+    second = append_events(ledger, [event, event])
+    assert second["events"] == first["events"] == 1
+    assert ledger.read_bytes() == original
