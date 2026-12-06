@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from holm.forward_validation import (
+    build_candidate_events,
+    candle_snapshot_hash,
+    mature_candidate_outcome,
+)
+
+
+def _signal(*, regime="bull", ready=True):
+    class Signal:
+        variant = "B"
+        direction = "BUY"
+        quality_score = 91
+        readiness_score = 100 if ready else 80
+        near_ready = not ready
+        regime = regime
+        plan = {
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 98.0, "take_profit": 105.0, "risk_reward": 2.0,
+        } if ready else None
+        self_ready = ready
+    return Signal()
+
+
+def _candles():
+    return {"15m": [
+        {"timestamp": 0, "close_time": 899999, "open": 100.0, "high": 102.0,
+         "low": 99.0, "close": 101.0, "volume": 12.0},
+    ]}
+
+
+def _events(regime="bull", ready=True):
+    return build_candidate_events(
+        symbol="BTCUSDT", timeframe="15m", signal_candle_open_ms=0,
+        observed_at=datetime(2026, 12, 6, tzinfo=UTC), run_id="test-run",
+        source_sha="d" * 40, scanner="major_liquidity",
+        candles=_candles(), fixed_b_signal=_signal(regime=regime, ready=ready),
+    )
+
+
+def test_b_and_d_use_identical_point_in_time_candle_snapshot():
+    events = _events()
+    assert [event["variant"] for event in events] == ["B", "D"]
+    assert events[0]["candle_snapshot_sha256"] == events[1]["candle_snapshot_sha256"]
+    assert events[0]["decision_state"] == events[1]["decision_state"] == "READY"
+
+
+def test_d_high_volatility_filter_is_recorded_not_traded():
+    events = _events(regime="high_volatility")
+    assert events[0]["decision_state"] == "READY"
+    assert events[1]["decision_state"] == "FILTERED_BY_D"
+    assert events[1]["reason"] == "D high_volatility abstention"
+
+
+def test_waiting_candidate_is_not_matured_as_a_trade():
+    event = _events(ready=False)[0]
+    assert event["decision_state"] == "WAITING"
+    assert mature_candidate_outcome(
+        event, [], observed_at=datetime(2026, 12, 6, tzinfo=UTC)
+    ) is None
+
+
+def test_ready_candidate_stays_pending_until_exit_or_full_horizon():
+    event = _events()[0]
+    one_bar = [{
+        "timestamp": 900000, "open": 100.5, "high": 103.0, "low": 100.2,
+        "close": 102.0, "volume": 10.0,
+    }]
+    assert mature_candidate_outcome(
+        event, one_bar, observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        max_bars=3,
+    ) is None
+
+
+def test_stop_target_exit_matures_and_costs_are_recorded():
+    event = _events()[0]
+    bars = [
+        {"timestamp": 900000, "open": 100.5, "high": 103.0, "low": 100.2,
+         "close": 102.0, "volume": 10.0},
+        {"timestamp": 1800000, "open": 102.0, "high": 106.0, "low": 101.0,
+         "close": 105.0, "volume": 10.0},
+    ]
+    outcome = mature_candidate_outcome(
+        event, bars, observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        max_bars=3,
+    )
+    assert outcome is not None
+    assert outcome["outcome"] == "WIN"
+    assert outcome["fee_bps_per_side"] == 5.0
+    assert outcome["slippage_bps_per_side"] == 3.0
+    assert outcome["candidate_event_id"] == event["event_id"]
+
+
+def test_snapshot_hash_changes_when_any_input_candle_changes():
+    before = candle_snapshot_hash(_candles())
+    changed = _candles()
+    changed["15m"][0]["close"] = 100.5
+    assert candle_snapshot_hash(changed) != before
