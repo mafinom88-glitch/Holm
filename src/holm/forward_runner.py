@@ -70,6 +70,8 @@ def evaluate_forward_snapshot(
     scanner: str,
     scanner_role: str,
     order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    order_flow_source_sha256: str | None = None,
+    order_flow_status: str = "NOT_REQUESTED",
     quote_volume_usdt: float | None = None,
     min_quality_score: int = 75,
 ) -> list[dict[str, Any]]:
@@ -148,4 +150,8 @@ def evaluate_forward_snapshot(
         candles=candles,
         fixed_b_signal=fixed_b,
         entry_observation_price=float(live_price),
+        order_flow=order_flow,
+        order_flow_source_sha256=order_flow_source_sha256,
+        order_flow_status=order_flow_status,
+        quote_volume_usdt=quote_volume_usdt,
     )
