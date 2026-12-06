@@ -16,6 +16,7 @@ def _signal(*, regime="bull", ready=True):
         quality_score = 91
         readiness_score = 100 if ready else 80
         near_ready = not ready
+        ready = ready
         regime = regime
         plan = {
             "entry_low": 100.0, "entry_high": 101.0,
