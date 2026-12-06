@@ -8,6 +8,44 @@ from holm.hybrid import _strategy_evidence
 from holm.research import TIMEFRAME_MS, build_abcs_signals
 
 
+
+def point_in_time_context(
+    candles: dict[str, list[dict[str, Any]]],
+    signal_timeframe: str,
+) -> dict[str, list[dict[str, Any]]]:
+    """Trim fetched closed candles to what was knowable at the signal candle close."""
+    if signal_timeframe not in TIMEFRAME_MS:
+        raise ValueError("unsupported timeframe")
+    signal_rows = candles.get(signal_timeframe, [])
+    if not signal_rows:
+        raise ValueError("signal timeframe candles are required")
+    signal_candle = max(signal_rows, key=lambda row: int(row["timestamp"]))
+    signal_open_ms = int(signal_candle["timestamp"])
+    signal_close_ms = int(
+        signal_candle.get(
+            "close_time", signal_open_ms + TIMEFRAME_MS[signal_timeframe] - 1
+        )
+    )
+    context: dict[str, list[dict[str, Any]]] = {}
+    for timeframe, rows in candles.items():
+        if timeframe not in TIMEFRAME_MS:
+            raise ValueError(f"unsupported context timeframe: {timeframe}")
+        eligible = [
+            row for row in rows
+            if int(row.get(
+                "close_time",
+                int(row["timestamp"]) + TIMEFRAME_MS[timeframe] - 1,
+            )) <= signal_close_ms
+        ]
+        eligible.sort(key=lambda row: int(row["timestamp"]))
+        if not eligible:
+            raise ValueError(f"no point-in-time candles available for {timeframe}")
+        context[timeframe] = eligible
+    if int(context[signal_timeframe][-1]["timestamp"]) != signal_open_ms:
+        raise ValueError("signal candle is not available at its own close")
+    return context
+
+
 def evaluate_forward_snapshot(
     *,
     symbol: str,
