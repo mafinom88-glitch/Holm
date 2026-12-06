@@ -9,6 +9,7 @@ import httpx
 FUTURES_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
 FUTURES_TICKER_URL = "https://fapi.binance.com/fapi/v1/ticker/price"
 INTERVALS = {"15m", "1h", "4h", "1d"}
+INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 MAX_LIMIT = 1500
 
 
@@ -117,3 +118,61 @@ def capture_cutoff_ms(now: datetime | None = None) -> int:
     if captured.tzinfo is None:
         raise ValueError("cutoff time must be timezone-aware")
     return int(captured.astimezone(UTC).timestamp() * 1000)
+
+def fetch_next_bar_open(
+    symbol: str,
+    interval: str,
+    *,
+    signal_close_ms: int,
+    cutoff_ms: int,
+    client: httpx.Client | None = None,
+) -> float | None:
+    """Read the first observable next-bar open after a closed signal candle."""
+    normalized_symbol = symbol.upper()
+    if not normalized_symbol.endswith("USDT") or not normalized_symbol[:-4].isalnum():
+        raise ValueError("only USD-M USDT symbols are supported")
+    if interval not in INTERVALS:
+        raise ValueError("unsupported USD-M kline interval")
+    if signal_close_ms < 0 or cutoff_ms < 0:
+        raise ValueError("timestamps must be non-negative")
+    expected_open_ms = signal_close_ms + 1
+    if cutoff_ms < expected_open_ms:
+        return None
+
+    own_client = client is None
+    http = client or httpx.Client(timeout=20.0)
+    try:
+        response = http.get(
+            FUTURES_KLINES_URL,
+            params={
+                "symbol": normalized_symbol,
+                "interval": interval,
+                "startTime": expected_open_ms,
+                "endTime": cutoff_ms,
+                "limit": 1,
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+    finally:
+        if own_client:
+            http.close()
+
+    if not isinstance(payload, list):
+        raise ValueError("Binance next-bar response must be a list")
+    if not payload:
+        return None
+    raw = payload[0]
+    if not isinstance(raw, list) or len(raw) < 7:
+        raise ValueError("malformed Binance next-bar row")
+    try:
+        open_ms = int(raw[0])
+        close_ms = int(raw[6])
+        open_price = float(raw[1])
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("invalid Binance next-bar fields") from exc
+    if open_ms != expected_open_ms or close_ms < open_ms or open_ms > cutoff_ms:
+        raise ValueError("next-bar data is missing or misaligned")
+    if not isfinite(open_price) or open_price <= 0:
+        raise ValueError("invalid Binance next-bar open price")
+    return open_price
