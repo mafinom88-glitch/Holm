@@ -15,17 +15,19 @@ def test_forward_validation_workflow_is_manual_serialized_and_time_bounded():
 
 
 def test_forward_cli_refuses_to_run_outside_github_actions(monkeypatch):
+    import runpy
     import sys
 
     import pytest
-
-    from scripts import run_forward_validation_cycle
 
     monkeypatch.setattr(
         sys, "argv",
         ["run_forward_validation_cycle.py", "--confirm-public-data-only", "true"],
     )
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    runner_main = runpy.run_path(
+        "scripts/run_forward_validation_cycle.py"
+    )["main"]
     with pytest.raises(SystemExit) as error:
-        run_forward_validation_cycle.main()
+        runner_main()
     assert error.value.code == 2
