@@ -363,3 +363,20 @@ def test_end_to_end_pipeline_persists_and_resumes_matured_ready_outcome(
     assert resumed["matured_outcome_count"] == 0
     assert resumed["ledger_event_count"] == 2
     assert arguments["ledger_path"].read_bytes() == expected
+
+def test_scheduled_pipeline_requires_existing_window_and_never_initializes(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setattr(
+        forward_pipeline,
+        "capture_window_start_boundaries",
+        lambda *args, **kwargs: pytest.fail("scheduled runs must not initialize a window"),
+    )
+    repository = _repository(tmp_path)
+    arguments = _arguments(repository, tmp_path)
+    arguments["require_existing_window"] = True
+
+    with pytest.raises(ValueError, match="requires an initialized window"):
+        forward_pipeline.run_cycle_and_persist(**arguments)
+
+    assert not arguments["ledger_path"].exists()
