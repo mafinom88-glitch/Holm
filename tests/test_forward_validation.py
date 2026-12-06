@@ -177,3 +177,18 @@ def test_outcome_rejects_candle_not_closed_at_observation_cutoff():
             event, [bar], observed_at=datetime.fromtimestamp(1_000_000 / 1000, tz=UTC),
             max_bars=2,
         )
+
+def test_maturity_rejects_next_bar_open_that_differs_from_recorded_entry():
+    import pytest
+
+    event = _events()[0]
+    event["entry_observation_price"] = 100.75
+    bars = [{
+        "timestamp": 900000, "open": 100.5, "high": 103.0,
+        "low": 100.2, "close": 102.0, "volume": 10.0,
+    }]
+    with pytest.raises(ValueError, match="does not match recorded entry"):
+        mature_candidate_outcome(
+            event, bars, observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+            max_bars=2,
+        )
