@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import tempfile
@@ -113,7 +112,10 @@ def persist_ledger_to_git_branch(
     with tempfile.TemporaryDirectory(prefix="holm-forward-ledger-") as temporary:
         worktree = Path(temporary) / "worktree"
         if remote.returncode == 0:
-            _run(root, "worktree", "add", "--detach", str(worktree), f"refs/remotes/origin/{branch}")
+            _run(
+                root, "worktree", "add", "--detach", str(worktree),
+                f"refs/remotes/origin/{branch}",
+            )
         else:
             _run(root, "worktree", "add", "--detach", str(worktree), "HEAD")
             _run(worktree, "checkout", "--orphan", branch)
