@@ -28,7 +28,7 @@ def main() -> None:
         parser.error("this runner is restricted to the manually gated GitHub Actions workflow")
 
     workspace = Path(os.environ["GITHUB_WORKSPACE"])
-    source_sha = os.environ["GITHUB_SHA"]
+    source_sha = os.environ["HOLM_SOURCE_SHA"]
     run_id = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     observed_at = datetime.now(UTC)
     state_dir = Path(gettempdir()) / "holm-forward-validation"
