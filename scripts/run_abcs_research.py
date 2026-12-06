@@ -324,6 +324,87 @@ def _chronological_trade_splits(
     }
 
 
+
+
+
+def _chronological_segment_diagnostics(
+    trades: list[SimulatedTrade],
+    train_end_ms: int | None,
+    validation_end_ms: int | None,
+    risk_per_trade_pct: float,
+) -> dict[str, Any]:
+    """Break every time split down by market dimensions to locate unstable regimes."""
+    split_rows = _chronological_trade_splits(
+        trades, train_end_ms, validation_end_ms
+    )
+    dimensions = ("timeframe", "regime", "scanner", "symbol")
+    report: dict[str, Any] = {}
+    for split_name, rows in split_rows.items():
+        split_report: dict[str, Any] = {
+            "overall": compare_variants(
+                rows, risk_per_trade_pct=risk_per_trade_pct
+            )
+        }
+        for dimension in dimensions:
+            values = sorted({
+                str(getattr(trade, dimension))
+                for trade in rows
+            })
+            split_report[dimension] = {
+                value: compare_variants(
+                    [
+                        trade for trade in rows
+                        if str(getattr(trade, dimension)) == value
+                    ],
+                    risk_per_trade_pct=risk_per_trade_pct,
+                )
+                for value in values
+            }
+        report[split_name] = split_report
+    return {
+        "method": (
+            "Same fixed chronological 60/20/20 cutoffs as the primary report; "
+            "dimensions are descriptive diagnostics and are not optimized filters."
+        ),
+        "splits": report,
+    }
+
+
+def _quality_threshold_sensitivity(
+    trades: list[SimulatedTrade],
+    train_end_ms: int | None,
+    validation_end_ms: int | None,
+    risk_per_trade_pct: float,
+    thresholds: tuple[int, ...] = (75, 80, 85, 90),
+) -> dict[str, Any]:
+    """Compare stricter score cutoffs without changing production readiness gates."""
+    split_rows = _chronological_trade_splits(
+        trades, train_end_ms, validation_end_ms
+    )
+    report: dict[str, Any] = {}
+    for split_name, rows in split_rows.items():
+        report[split_name] = {}
+        for threshold in thresholds:
+            selected = [
+                trade for trade in rows
+                if trade.quality_score is not None
+                and trade.quality_score >= threshold
+            ]
+            report[split_name][str(threshold)] = compare_variants(
+                selected, risk_per_trade_pct=risk_per_trade_pct
+            )
+    return {
+        "thresholds": list(thresholds),
+        "field": "quality_score",
+        "interpretation": (
+            "A score is a signal-strength ranking, not a win probability. "
+            "This is a sensitivity analysis of already generated READY trades; "
+            "it does not alter production thresholds or establish a calibrated edge."
+        ),
+        "splits": report,
+    }
+
+
 def _ablation_report(
     trades: list[SimulatedTrade],
     risk_per_trade_pct: float,
@@ -529,6 +610,12 @@ def run_replay(
                             regime=signal.regime,
                             scanner=scanner,
                             strategy_ids=signal.strategy_ids,
+                            quality_score=signal.quality_score,
+                            readiness_score=signal.readiness_score,
+                            plan_risk_reward=(
+                                float(signal.plan["risk_reward"])
+                                if signal.plan else None
+                            ),
                             fee_bps_per_side=fee_bps,
                             slippage_bps_per_side=slip_bps,
                             max_bars=max_bars,
@@ -642,6 +729,13 @@ def run_replay(
         "by_regime": _group_metrics(trades, "regime", risk_per_trade_pct),
         "by_scanner": _group_metrics(trades, "scanner", risk_per_trade_pct),
         "chronological_splits": splits,
+        "chronological_segment_diagnostics": _chronological_segment_diagnostics(
+            trades, train_end, validation_end, risk_per_trade_pct
+        ),
+        "quality_threshold_sensitivity": _quality_threshold_sensitivity(
+            trades, train_end, validation_end, risk_per_trade_pct,
+            thresholds=tuple(sorted({75, 80, 85, 90, min_quality_score})),
+        ),
         "chronological_split_boundaries": {
             "dataset_start_timestamp_ms": dataset_start,
             "train_end_timestamp_ms": train_end,
