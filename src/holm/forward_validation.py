@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from math import isfinite
+from math import isclose, isfinite
 from typing import Any
 
 from holm.research import TIMEFRAME_MS, simulate_trade_path
@@ -221,6 +221,11 @@ def mature_candidate_outcome(
 
     if not bars:
         return None
+    observed_entry = candidate.get("entry_observation_price")
+    if observed_entry is not None and not isclose(
+        float(observed_entry), float(bars[0]["open"]), rel_tol=1e-9, abs_tol=1e-12
+    ):
+        raise ValueError("first future candle open does not match recorded entry observation")
     trade = simulate_trade_path(
         bars,
         variant=candidate["variant"],
