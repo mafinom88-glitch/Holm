@@ -187,7 +187,7 @@ class AggTradeBudget:
     def __init__(
         self,
         *,
-        max_weight: int = 6000,
+        max_weight: int = 16000,
         weight_per_minute: int = 1200,
     ) -> None:
         if max_weight < 0 or weight_per_minute <= 0:
