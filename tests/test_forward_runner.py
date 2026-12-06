@@ -142,7 +142,7 @@ def test_point_in_time_context_trims_later_higher_timeframe_candles():
     assert context["15m"][-1]["timestamp"] == 39 * 900_000
 
 
-def test_point_in_time_context_fails_when_no_context_candle_was_closed():
+def test_point_in_time_context_omits_higher_timeframe_without_point_in_time_history():
     candles = _candles()
     candles["4h"] = [{
         "timestamp": 36_000_000,
@@ -150,5 +150,6 @@ def test_point_in_time_context_fails_when_no_context_candle_was_closed():
         "open": 100.0, "high": 102.0, "low": 99.0,
         "close": 101.0, "volume": 10.0,
     }]
-    with pytest.raises(ValueError, match="no point-in-time candles"):
-        forward_runner.point_in_time_context(candles, "15m")
+    context = forward_runner.point_in_time_context(candles, "15m")
+    assert "4h" not in context
+    assert context["15m"][-1]["timestamp"] == 39 * 900_000
