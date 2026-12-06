@@ -122,23 +122,25 @@ def test_forward_runner_rejects_context_closed_after_signal_even_if_before_obser
         )
 
 def test_point_in_time_context_trims_later_higher_timeframe_candles():
-    candles = _candles()
+    candles = _candles(count=120)
     candles["1h"] = [
         {
-            "timestamp": 32_400_000,
-            "close_time": 35_999_999,
+            "timestamp": index * 3_600_000,
+            "close_time": index * 3_600_000 + 3_599_999,
             "open": 100.0, "high": 102.0, "low": 99.0,
             "close": 101.0, "volume": 10.0,
-        },
-        {
-            "timestamp": 36_000_000,
-            "close_time": 39_599_999,
-            "open": 101.0, "high": 103.0, "low": 100.0,
-            "close": 102.0, "volume": 11.0,
-        },
-    ]
+        }
+        for index in range(30)
+    ] + [{
+        "timestamp": 108_000_000,
+        "close_time": 111_599_999,
+        "open": 101.0, "high": 103.0, "low": 100.0,
+        "close": 102.0, "volume": 11.0,
+    }]
     context = forward_runner.point_in_time_context(candles, "15m")
-    assert [row["timestamp"] for row in context["1h"]] == [32_400_000]
+    assert [row["timestamp"] for row in context["1h"]] == [
+        index * 3_600_000 for index in range(30)
+    ]
     assert context["15m"][-1]["timestamp"] == 39 * 900_000
 
 
