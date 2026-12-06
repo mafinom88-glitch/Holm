@@ -154,3 +154,116 @@ def test_pipeline_refuses_to_replace_an_existing_run_manifest(monkeypatch, tmp_p
     arguments["observed_at"] = datetime(2026, 12, 7, tzinfo=UTC)
     with pytest.raises(ValueError, match="manifest is immutable"):
         forward_pipeline.run_cycle_and_persist(**arguments)
+
+def _ready_candidate():
+    return {
+        "event_id": "ready-candidate",
+        "event_type": "candidate",
+        "decision_state": "READY",
+        "run_id": "run-ready",
+        "source_sha": "a" * 40,
+        "market": "BINANCE_USDM_FUTURES",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "signal_candle_open_ms": 0,
+        "variant": "B",
+        "direction": "BUY",
+        "scanner": "major_liquidity",
+        "regime": "bull",
+        "entry_low": 100.0,
+        "entry_high": 101.0,
+        "stop_loss": 98.0,
+        "take_profit": 105.0,
+        "risk_reward": 2.0,
+        "quality_score": 91,
+        "readiness_score": 100,
+        "entry_observation_price": 100.5,
+    }
+
+
+def test_maturity_poll_records_outcome_only_after_closed_contiguous_exit(monkeypatch):
+    bars = [
+        {
+            "timestamp": 900000, "close_time": 1799999,
+            "open": 100.5, "high": 103.0, "low": 100.2,
+            "close": 102.0, "volume": 10.0,
+        },
+        {
+            "timestamp": 1800000, "close_time": 2699999,
+            "open": 102.0, "high": 106.0, "low": 101.0,
+            "close": 105.0, "volume": 10.0,
+        },
+    ]
+    monkeypatch.setattr(
+        forward_pipeline,
+        "fetch_closed_klines",
+        lambda *args, **kwargs: bars,
+    )
+    result = forward_pipeline.mature_pending_candidate_events(
+        [_ready_candidate()],
+        observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+        max_bars=3,
+    )
+    assert result["evaluated_candidates"] == 1
+    assert result["pending_candidates"] == 0
+    assert len(result["outcomes"]) == 1
+    assert result["outcomes"][0]["outcome"] == "WIN"
+
+
+def test_maturity_poll_keeps_candidate_pending_before_first_future_bar_closes(monkeypatch):
+    monkeypatch.setattr(
+        forward_pipeline,
+        "fetch_closed_klines",
+        lambda *args, **kwargs: [],
+    )
+    result = forward_pipeline.mature_pending_candidate_events(
+        [_ready_candidate()],
+        observed_at=datetime.fromtimestamp(1_000_000 / 1000, tz=UTC),
+        max_bars=3,
+    )
+    assert result["outcomes"] == []
+    assert result["pending_candidates"] == 1
+
+
+def test_maturity_poll_fails_closed_when_first_outcome_candle_is_missing(monkeypatch):
+    monkeypatch.setattr(
+        forward_pipeline,
+        "fetch_closed_klines",
+        lambda *args, **kwargs: [{
+            "timestamp": 1_800_000,
+            "close_time": 2_699_999,
+            "open": 102.0, "high": 106.0, "low": 101.0,
+            "close": 105.0, "volume": 10.0,
+        }],
+    )
+    with pytest.raises(forward_pipeline.ForwardCycleError, match="missing outcome candle"):
+        forward_pipeline.mature_pending_candidate_events(
+            [_ready_candidate()],
+            observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+            max_bars=3,
+        )
+
+
+def test_maturity_poll_skips_candidates_with_existing_outcome(monkeypatch):
+    monkeypatch.setattr(
+        forward_pipeline,
+        "fetch_closed_klines",
+        lambda *args, **kwargs: pytest.fail("matured candidate must not be fetched again"),
+    )
+    events = [
+        _ready_candidate(),
+        {
+            "event_type": "outcome",
+            "candidate_event_id": "ready-candidate",
+            "event_id": "existing-outcome",
+        },
+    ]
+    result = forward_pipeline.mature_pending_candidate_events(
+        events,
+        observed_at=datetime(2026, 12, 6, tzinfo=UTC),
+    )
+    assert result == {
+        "outcomes": [],
+        "evaluated_candidates": 0,
+        "pending_candidates": 0,
+    }
