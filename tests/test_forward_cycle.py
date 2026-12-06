@@ -251,3 +251,21 @@ def test_dynamic_high_volatility_assignment_matches_top_two_non_major_ranges():
 def test_default_forward_assignments_reject_empty_custom_universe():
     with pytest.raises(ValueError, match="non-empty"):
         forward_cycle.default_forward_assignments([])
+
+def test_forward_cycle_requires_96_bars_for_dynamic_discovery_role(monkeypatch):
+    monkeypatch.setattr(
+        forward_cycle,
+        "evaluate_forward_snapshot",
+        lambda **kwargs: pytest.fail("insufficient volatility history must fail before signals"),
+    )
+    client = _client()
+    with pytest.raises(forward_cycle.ForwardCycleError, match="96 required"):
+        forward_cycle.run_forward_cycle(
+            {"DOGEUSDT": {"scanner": "discovery_01", "scanner_role": "discovery"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            run_id="short-vol-history",
+            source_sha="e" * 40,
+            client=client,
+            max_workers=1,
+        )
+    client.close()
