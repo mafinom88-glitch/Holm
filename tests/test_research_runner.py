@@ -54,6 +54,21 @@ def test_abcs_runner_accepts_same_snapshot_dataset_and_emits_empty_sample_report
     }
 
 
+def test_variant_d_abstains_only_in_high_volatility_and_keeps_b_unchanged():
+    from types import SimpleNamespace
+
+    bull = SimpleNamespace(regime="bull")
+    high_vol = SimpleNamespace(regime="high_volatility")
+    signals = {"A": object(), "B": bull, "C": object()}
+    replay = _runner._replay_variant_signals(signals)
+
+    assert replay["B"] is bull
+    assert replay["D"] is bull
+    assert _runner._replay_variant_allowed("B", high_vol)
+    assert not _runner._replay_variant_allowed("D", high_vol)
+    assert _runner._replay_variant_allowed("D", bull)
+
+
 def test_load_klines_accepts_headerless_binance_positional_csv(tmp_path):
     path = tmp_path / "headerless.csv.gz"
     with gzip.open(path, "wt", encoding="utf-8", newline="") as handle:
