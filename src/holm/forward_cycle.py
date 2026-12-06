@@ -90,7 +90,7 @@ def run_forward_cycle(
                     f"{symbol} {timeframe}: only {len(rows)} closed candles; "
                     f"{MIN_CONTEXT_CANDLES} required"
                 )
-            for previous, current in zip(rows, rows[1:]):
+            for previous, current in zip(rows, rows[1:], strict=False):
                 if int(current["timestamp"]) != (
                     int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
                 ):
@@ -121,7 +121,7 @@ def run_forward_cycle(
                         f"{symbol} {timeframe}: closed-candle gap after "
                         f"last processed timestamp {prior_open}"
                     )
-                for previous, current in zip(signal_rows, signal_rows[1:]):
+                for previous, current in zip(signal_rows, signal_rows[1:], strict=False):
                     if int(current["timestamp"]) != (
                         int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
                     ):
