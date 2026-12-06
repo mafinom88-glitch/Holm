@@ -10,21 +10,21 @@ from holm.forward_validation import (
 
 
 def _signal(*, regime="bull", ready=True):
-    class Signal:
-        variant = "B"
-        direction = "BUY"
-        quality_score = 91
-        readiness_score = 100 if ready else 80
-        near_ready = not ready
-        ready = ready
-        regime = regime
-        plan = {
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        variant="B",
+        direction="BUY",
+        quality_score=91,
+        readiness_score=100 if ready else 80,
+        near_ready=not ready,
+        ready=ready,
+        regime=regime,
+        plan={
             "entry_low": 100.0, "entry_high": 101.0,
             "stop_loss": 98.0, "take_profit": 105.0, "risk_reward": 2.0,
-        } if ready else None
-        self_ready = ready
-    return Signal()
-
+        } if ready else None,
+    )
 
 def _candles():
     return {"15m": [
