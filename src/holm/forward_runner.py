@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from holm.forward_validation import build_candidate_events
+from holm.hybrid import _strategy_evidence
+from holm.research import TIMEFRAME_MS, build_abcs_signals
+
+
+def evaluate_forward_snapshot(
+    *,
+    symbol: str,
+    timeframe: str,
+    candles: dict[str, list[dict[str, Any]]],
+    live_price: float,
+    observed_at: datetime,
+    run_id: str,
+    source_sha: str,
+    scanner: str,
+    scanner_role: str,
+    order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    quote_volume_usdt: float | None = None,
+    min_quality_score: int = 75,
+) -> list[dict[str, Any]]:
+    """Run frozen B/D decision logic against one closed-candle/live-price snapshot.
+
+    The timeframe's final row is the signal candle. All supplied context must
+    end no later than that candle close; the live ticker is a separate public
+    market observation. No future candle is passed to signal generation.
+    """
+    if timeframe not in TIMEFRAME_MS:
+        raise ValueError("unsupported timeframe")
+    if not symbol.endswith("USDT") or not symbol:
+        raise ValueError("only USD-M USDT symbols are supported")
+    if scanner_role not in {"major_liquidity", "high_volatility", "discovery"}:
+        raise ValueError("unsupported scanner role")
+    if not candles.get(timeframe):
+        raise ValueError("signal timeframe candles are required")
+
+    signal_rows = candles[timeframe]
+    signal_candle = signal_rows[-1]
+    signal_open_ms = int(signal_candle["timestamp"])
+    signal_close_ms = int(signal_candle.get(
+        "close_time", signal_open_ms + TIMEFRAME_MS[timeframe] - 1
+    ))
+    for context_tf, rows in candles.items():
+        if context_tf not in TIMEFRAME_MS:
+            raise ValueError(f"unsupported context timeframe: {context_tf}")
+        if not rows:
+            raise ValueError(f"empty context timeframe: {context_tf}")
+        for row in rows:
+            row_open = int(row["timestamp"])
+            row_close = int(row.get(
+                "close_time", row_open + TIMEFRAME_MS[context_tf] - 1
+            ))
+            if row_open < 0 or row_close > signal_close_ms:
+                raise ValueError("future candle detected in forward snapshot")
+    if not isinstance(live_price, (int, float)) or live_price <= 0:
+        raise ValueError("a valid public live futures price is required")
+
+    evidence = _strategy_evidence(candles, order_flow, quote_volume_usdt)
+    signals = build_abcs_signals(
+        symbol,
+        timeframe,
+        signal_rows,
+        min_quality_score=min_quality_score,
+        live_price=float(live_price),
+        context_candles=candles,
+        order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
+        precomputed_evidence=evidence,
+    )
+    fixed_b = signals["B"]
+    return build_candidate_events(
+        symbol=symbol,
+        timeframe=timeframe,
+        signal_candle_open_ms=signal_open_ms,
+        observed_at=observed_at,
+        run_id=run_id,
+        source_sha=source_sha,
+        scanner=scanner,
+        candles=candles,
+        fixed_b_signal=fixed_b,
+    )
