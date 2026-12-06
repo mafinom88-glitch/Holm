@@ -8,16 +8,20 @@ on:
       - "src/holm/forward_validation.py"
       - "src/holm/forward_market_data.py"
       - "src/holm/forward_runner.py"
+      - "src/holm/forward_git_storage.py"
       - "tests/test_forward_ledger.py"
       - "tests/test_forward_validation.py"
       - "tests/test_forward_market_data.py"
       - "tests/test_forward_runner.py"
+      - "tests/test_forward_git_storage.py"
       - ".github/workflows/forward-ledger-ci.yml"
   push:
     branches: ["research/forward-validation-ledger"]
     paths:
       - "src/holm/forward_runner.py"
+      - "src/holm/forward_git_storage.py"
       - "tests/test_forward_runner.py"
+      - "tests/test_forward_git_storage.py"
       - "src/holm/forward_ledger.py"
       - "src/holm/forward_validation.py"
       - "src/holm/forward_market_data.py"
