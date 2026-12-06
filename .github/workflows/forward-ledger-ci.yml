@@ -5,7 +5,9 @@ on:
     branches: ["strategy/hybrid-scanner-validation"]
     paths:
       - "src/holm/forward_ledger.py"
+      - "src/holm/forward_validation.py"
       - "tests/test_forward_ledger.py"
+      - "tests/test_forward_validation.py"
       - ".github/workflows/forward-ledger-ci.yml"
   push:
     branches: ["research/forward-validation-ledger"]
@@ -34,6 +36,6 @@ jobs:
       - name: Install project and test dependencies
         run: pip install -e ".[dev]"
       - name: Lint ledger implementation
-        run: ruff check src/holm/forward_ledger.py tests/test_forward_ledger.py
+        run: ruff check src/holm/forward_ledger.py src/holm/forward_validation.py tests/test_forward_ledger.py tests/test_forward_validation.py
       - name: Test ledger integrity, recovery, and concurrency
-        run: pytest -q tests/test_forward_ledger.py
+        run: pytest -q tests/test_forward_ledger.py tests/test_forward_validation.py
