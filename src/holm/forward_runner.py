@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from holm.forward_validation import build_candidate_events
@@ -25,9 +25,9 @@ def evaluate_forward_snapshot(
 ) -> list[dict[str, Any]]:
     """Run frozen B/D decision logic against one closed-candle/live-price snapshot.
 
-    The timeframe's final row is the signal candle. All supplied context must
-    end no later than that candle close; the live ticker is a separate public
-    market observation. No future candle is passed to signal generation.
+    The final signal-timeframe row is the signal candle. Every supplied candle
+    must have closed by the UTC observation cutoff, preventing future data from
+    entering either signal generation or the snapshot hash.
     """
     if timeframe not in TIMEFRAME_MS:
         raise ValueError("unsupported timeframe")
@@ -37,13 +37,21 @@ def evaluate_forward_snapshot(
         raise ValueError("unsupported scanner role")
     if not candles.get(timeframe):
         raise ValueError("signal timeframe candles are required")
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
 
+    cutoff_ms = int(observed_at.astimezone(timezone.utc).timestamp() * 1000)
     signal_rows = candles[timeframe]
     signal_candle = signal_rows[-1]
     signal_open_ms = int(signal_candle["timestamp"])
-    signal_close_ms = int(signal_candle.get(
-        "close_time", signal_open_ms + TIMEFRAME_MS[timeframe] - 1
-    ))
+    signal_close_ms = int(
+        signal_candle.get(
+            "close_time", signal_open_ms + TIMEFRAME_MS[timeframe] - 1
+        )
+    )
+    if signal_close_ms > cutoff_ms:
+        raise ValueError("future candle detected in forward snapshot")
+
     for context_tf, rows in candles.items():
         if context_tf not in TIMEFRAME_MS:
             raise ValueError(f"unsupported context timeframe: {context_tf}")
@@ -51,10 +59,12 @@ def evaluate_forward_snapshot(
             raise ValueError(f"empty context timeframe: {context_tf}")
         for row in rows:
             row_open = int(row["timestamp"])
-            row_close = int(row.get(
-                "close_time", row_open + TIMEFRAME_MS[context_tf] - 1
-            ))
-            if row_open < 0 or row_close > signal_close_ms:
+            row_close = int(
+                row.get(
+                    "close_time", row_open + TIMEFRAME_MS[context_tf] - 1
+                )
+            )
+            if row_open < 0 or row_close > cutoff_ms:
                 raise ValueError("future candle detected in forward snapshot")
     if not isinstance(live_price, (int, float)) or live_price <= 0:
         raise ValueError("a valid public live futures price is required")
