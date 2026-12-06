@@ -27,6 +27,9 @@ MIN_CONTEXT_CANDLES = 30
 MAX_WORKERS = 8
 AGG_TRADE_MAX_WEIGHT = 6000
 AGG_TRADE_MAX_PAGES = 10
+HIGH_VOLATILITY_LOOKBACK = 96
+HIGH_VOLATILITY_TOP_N = 2
+MAJOR_LIQUIDITY_SYMBOLS = tuple(MAJOR_CRYPTO_PRIORITY[:4])
 
 
 class ForwardCycleError(RuntimeError):
@@ -43,7 +46,7 @@ def default_forward_assignments(
         raise ValueError("symbol universe must be non-empty and unique")
     if any(not symbol.endswith("USDT") or not symbol[:-4].isalnum() for symbol in universe):
         raise ValueError("only Binance USD-M USDT symbols are supported")
-    major = set(MAJOR_CRYPTO_PRIORITY[:4])
+    major = set(MAJOR_LIQUIDITY_SYMBOLS)
     discovery = discovery_engine_assignments(
         [symbol for symbol in universe if symbol not in major]
     )
@@ -65,8 +68,8 @@ def _high_volatility_assignments(
     candidates: dict[int, list[tuple[str, float]]] = {}
     for symbol, frames in candles_by_symbol.items():
         rows = frames.get("15m", [])
-        for index in range(95, len(rows)):
-            window = rows[index - 95:index + 1]
+        for index in range(HIGH_VOLATILITY_LOOKBACK - 1, len(rows)):
+            window = rows[index - HIGH_VOLATILITY_LOOKBACK + 1:index + 1]
             close = float(rows[index]["close"])
             if close <= 0 or not isfinite(close):
                 continue
@@ -84,7 +87,7 @@ def _high_volatility_assignments(
         ]
         non_major.sort(key=lambda item: (-item[1], item[0]))
         assignments[close_ms] = {
-            symbol for symbol, _ in non_major[:2]
+            symbol for symbol, _ in non_major[:HIGH_VOLATILITY_TOP_N]
         }
     return assignments
 
@@ -158,7 +161,7 @@ def run_forward_cycle(
                 client=http,
             )
             minimum = (
-                96
+                HIGH_VOLATILITY_LOOKBACK
                 if timeframe == "15m"
                 and normalized[symbol]["scanner_role"] != "major_liquidity"
                 else MIN_CONTEXT_CANDLES
@@ -235,7 +238,7 @@ def run_forward_cycle(
                     scanner, scanner_role = "high_volatility", "high_volatility"
                 else:
                     if (
-                        len(candles["15m"]) >= 96
+                        len(candles["15m"]) >= HIGH_VOLATILITY_LOOKBACK
                         and signal_close_ms not in high_vol_roles
                     ):
                         raise ValueError(
