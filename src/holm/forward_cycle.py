@@ -12,6 +12,7 @@ from holm.forward_market_data import (
     fetch_next_bar_open,
 )
 from holm.forward_runner import evaluate_forward_snapshot, point_in_time_context
+from holm.research import TIMEFRAME_MS
 
 TIMEFRAMES = ("15m", "1h", "4h", "1d")
 MIN_CONTEXT_CANDLES = 30
@@ -31,6 +32,7 @@ def run_forward_cycle(
     client: httpx.Client | None = None,
     candle_limit: int = 500,
     max_workers: int = MAX_WORKERS,
+    last_processed_ms: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """Collect one point-in-time USD-M cycle and evaluate paired B/D candidates.
 
@@ -92,39 +94,92 @@ def run_forward_cycle(
 
         events: list[dict[str, Any]] = []
         entry_prices: dict[str, float] = {}
+        processed_boundaries: dict[str, int] = {}
+        processed_counts: dict[str, int] = {}
+        prior_by_timeframe = (last_processed_ms or {}).get(symbol, {})
         for timeframe in TIMEFRAMES:
-            context = point_in_time_context(candles, timeframe)
-            signal_candle = context[timeframe][-1]
-            signal_close_ms = int(signal_candle["close_time"])
-            entry_price = fetch_next_bar_open(
-                symbol,
-                timeframe,
-                signal_close_ms=signal_close_ms,
-                cutoff_ms=cutoff_ms,
-                client=http,
-            )
-            if entry_price is None:
-                raise ValueError(
-                    f"{symbol} {timeframe}: first next-bar open is not observable"
+            prior_open = prior_by_timeframe.get(timeframe)
+            if prior_open is None:
+                signal_rows = [candles[timeframe][-1]]
+            else:
+                signal_rows = [
+                    row for row in candles[timeframe]
+                    if int(row["timestamp"]) > int(prior_open)
+                ]
+                if not signal_rows:
+                    processed_boundaries[timeframe] = int(prior_open)
+                    processed_counts[timeframe] = 0
+                    continue
+                expected_open = int(prior_open) + TIMEFRAME_MS[timeframe]
+                if int(signal_rows[0]["timestamp"]) != expected_open:
+                    raise ValueError(
+                        f"{symbol} {timeframe}: closed-candle gap after "
+                        f"last processed timestamp {prior_open}"
+                    )
+                for previous, current in zip(signal_rows, signal_rows[1:]):
+                    if int(current["timestamp"]) != (
+                        int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
+                    ):
+                        raise ValueError(
+                            f"{symbol} {timeframe}: missing closed signal candle"
+                        )
+
+            processed_counts[timeframe] = 0
+            for signal_row in signal_rows:
+                signal_open_ms = int(signal_row["timestamp"])
+                context = point_in_time_context(
+                    candles, timeframe, signal_candle_open_ms=signal_open_ms
                 )
-            entry_prices[timeframe] = entry_price
-            events.extend(evaluate_forward_snapshot(
-                symbol=symbol,
-                timeframe=timeframe,
-                candles=context,
-                live_price=entry_price,
-                observed_at=observed_utc,
-                run_id=run_id,
-                source_sha=source_sha,
-                scanner=assignment["scanner"],
-                scanner_role=assignment["scanner_role"],
-            ))
+                signal_close_ms = int(signal_row["close_time"])
+                next_open_ms = signal_close_ms + 1
+                next_candle = next(
+                    (
+                        row for row in candles[timeframe]
+                        if int(row["timestamp"]) == next_open_ms
+                    ),
+                    None,
+                )
+                entry_price = (
+                    float(next_candle["open"])
+                    if next_candle is not None
+                    else fetch_next_bar_open(
+                        symbol,
+                        timeframe,
+                        signal_close_ms=signal_close_ms,
+                        cutoff_ms=cutoff_ms,
+                        client=http,
+                    )
+                )
+                if entry_price is None:
+                    if cutoff_ms < next_open_ms:
+                        break
+                    raise ValueError(
+                        f"{symbol} {timeframe}: first next-bar open is missing"
+                    )
+                entry_prices[timeframe] = entry_price
+                events.extend(evaluate_forward_snapshot(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    candles=context,
+                    live_price=entry_price,
+                    observed_at=observed_utc,
+                    run_id=run_id,
+                    source_sha=source_sha,
+                    scanner=assignment["scanner"],
+                    scanner_role=assignment["scanner_role"],
+                ))
+                processed_boundaries[timeframe] = signal_open_ms
+                processed_counts[timeframe] += 1
+            if timeframe not in processed_boundaries and prior_open is not None:
+                processed_boundaries[timeframe] = int(prior_open)
         return symbol, events, {
             "timeframes": list(TIMEFRAMES),
             "closed_candles_per_timeframe": {
                 timeframe: len(candles[timeframe]) for timeframe in TIMEFRAMES
             },
             "entry_observation_prices": entry_prices,
+            "processed_signal_candle_open_ms": processed_boundaries,
+            "processed_signal_count": processed_counts,
         }
 
     results: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
@@ -164,6 +219,10 @@ def run_forward_cycle(
         "market": "BINANCE_USDM_FUTURES",
         "symbols_processed": len(results),
         "candidate_events": ordered_events,
+        "processed_boundaries": {
+            symbol: results[symbol][1]["processed_signal_candle_open_ms"]
+            for symbol in sorted(results)
+        },
         "coverage": {
             symbol: results[symbol][1] for symbol in sorted(results)
         },
