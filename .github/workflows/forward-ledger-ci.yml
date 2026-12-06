@@ -6,14 +6,20 @@ on:
     paths:
       - "src/holm/forward_ledger.py"
       - "src/holm/forward_validation.py"
+      - "src/holm/forward_market_data.py"
       - "tests/test_forward_ledger.py"
       - "tests/test_forward_validation.py"
+      - "tests/test_forward_market_data.py"
       - ".github/workflows/forward-ledger-ci.yml"
   push:
     branches: ["research/forward-validation-ledger"]
     paths:
       - "src/holm/forward_ledger.py"
+      - "src/holm/forward_validation.py"
+      - "src/holm/forward_market_data.py"
       - "tests/test_forward_ledger.py"
+      - "tests/test_forward_validation.py"
+      - "tests/test_forward_market_data.py"
       - ".github/workflows/forward-ledger-ci.yml"
 
 permissions:
@@ -35,7 +41,7 @@ jobs:
           cache: pip
       - name: Install project and test dependencies
         run: pip install -e ".[dev]"
-      - name: Lint ledger implementation
-        run: ruff check src/holm/forward_ledger.py src/holm/forward_validation.py tests/test_forward_ledger.py tests/test_forward_validation.py
-      - name: Test ledger integrity, recovery, and concurrency
-        run: pytest -q tests/test_forward_ledger.py tests/test_forward_validation.py
+      - name: Lint forward validation implementation
+        run: ruff check src/holm/forward_ledger.py src/holm/forward_validation.py src/holm/forward_market_data.py tests/test_forward_ledger.py tests/test_forward_validation.py tests/test_forward_market_data.py
+      - name: Test forward validation, market data, ledger integrity and recovery
+        run: pytest -q tests/test_forward_ledger.py tests/test_forward_validation.py tests/test_forward_market_data.py
