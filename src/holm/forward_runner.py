@@ -8,7 +8,6 @@ from holm.hybrid import _strategy_evidence
 from holm.research import TIMEFRAME_MS, build_abcs_signals
 
 
-
 def point_in_time_context(
     candles: dict[str, list[dict[str, Any]]],
     signal_timeframe: str,
