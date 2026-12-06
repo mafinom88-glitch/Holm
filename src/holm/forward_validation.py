@@ -217,7 +217,7 @@ def apply_variant_cooldowns(
         for event in prior_events
         if event.get("event_type") == "outcome"
     }
-    cooldowns: dict[tuple[str, str, str], dict[str, Any]] = {}
+    grouped_prior: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for event in prior_events:
         if (
             event.get("event_type") != "candidate"
@@ -228,22 +228,31 @@ def apply_variant_cooldowns(
         if timeframe not in TIMEFRAME_MS:
             raise ValueError("unsupported timeframe in prior cooldown event")
         key = (str(event["symbol"]), timeframe, str(event["variant"]))
-        outcome = outcomes.get(str(event["event_id"]))
-        if outcome is None:
-            state = {"pending": True, "until_ms": None}
-        else:
-            until_ms = int(event["signal_candle_open_ms"]) + max(
-                1, int(outcome["bars_held"])
-            ) * TIMEFRAME_MS[timeframe]
-            state = {"pending": False, "until_ms": until_ms}
-        previous = cooldowns.get(key)
-        if previous is not None and previous["pending"] and state["pending"]:
-            raise ValueError(f"multiple unresolved READY trades for {key}")
-        if previous is None or state["pending"] or (
-            not previous["pending"]
-            and int(state["until_ms"]) > int(previous["until_ms"])
-        ):
-            cooldowns[key] = state
+        grouped_prior.setdefault(key, []).append(event)
+
+    cooldowns: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for key, candidates in grouped_prior.items():
+        candidates.sort(key=lambda event: int(event["signal_candle_open_ms"]))
+        previous_until: int | None = None
+        previous_pending = False
+        for candidate in candidates:
+            signal_open_ms = int(candidate["signal_candle_open_ms"])
+            if previous_pending:
+                raise ValueError(f"overlapping READY trades before prior outcome for {key}")
+            if previous_until is not None and signal_open_ms < previous_until:
+                raise ValueError(f"READY trade violates prior variant cooldown for {key}")
+            outcome = outcomes.get(str(candidate["event_id"]))
+            if outcome is None:
+                previous_pending = True
+                previous_until = None
+            else:
+                previous_until = signal_open_ms + max(
+                    1, int(outcome["bars_held"])
+                ) * TIMEFRAME_MS[key[1]]
+        if previous_pending:
+            cooldowns[key] = {"pending": True, "until_ms": None}
+        elif previous_until is not None:
+            cooldowns[key] = {"pending": False, "until_ms": previous_until}
 
     result: list[dict[str, Any]] = []
     for original in candidate_events:
