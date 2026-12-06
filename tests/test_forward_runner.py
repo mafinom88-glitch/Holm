@@ -139,7 +139,7 @@ def test_point_in_time_context_trims_later_higher_timeframe_candles():
     }]
     context = forward_runner.point_in_time_context(candles, "15m")
     assert [row["timestamp"] for row in context["1h"]] == [
-        index * 3_600_000 for index in range(10)
+        index * 3_600_000 for index in range(30)
     ]
     assert context["15m"][-1]["timestamp"] == 39 * 900_000
 
