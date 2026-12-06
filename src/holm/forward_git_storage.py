@@ -258,3 +258,54 @@ def restore_ledger_from_git_branch(
         "reason": "local ledger already matches remote",
         "events": remote_state["events"],
     }
+
+def read_json_from_git_branch(
+    *,
+    repository: Path,
+    branch: str,
+    destination: str,
+) -> dict[str, Any] | None:
+    """Read an immutable JSON manifest from the durable data branch."""
+    destination = _safe_relative_path(destination)
+    branch_check = subprocess.run(
+        ["git", "check-ref-format", "--branch", branch],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if branch_check.returncode:
+        raise ValueError("invalid Git storage branch")
+    root = Path(_run(repository, "rev-parse", "--show-toplevel").stdout.strip())
+    _run(root, "fetch", "origin")
+    remote = _run(
+        root, "ls-remote", "--exit-code", "--heads", "origin",
+        f"refs/heads/{branch}", check=False,
+    )
+    if remote.returncode == 2:
+        return None
+    if remote.returncode != 0:
+        raise RuntimeError(f"unable to inspect remote storage branch: {remote.stderr.strip()}")
+    _run(
+        root, "fetch", "origin",
+        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+    )
+    ref = f"refs/remotes/origin/{branch}"
+    exists = _run(root, "cat-file", "-e", f"{ref}:{destination}", check=False)
+    if exists.returncode == 1:
+        return None
+    if exists.returncode != 0:
+        raise RuntimeError(f"unable to inspect remote manifest: {exists.stderr.strip()}")
+    result = subprocess.run(
+        ["git", "-C", str(root), "show", f"{ref}:{destination}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError("unable to read remote manifest")
+    try:
+        payload = json.loads(result.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("remote manifest is not valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("remote manifest must be a JSON object")
+    return payload
