@@ -30,6 +30,9 @@ class SimulatedTrade:
     bars_held: int
     false_positive: bool
     strategy_ids: tuple[str, ...] = ()
+    quality_score: int | None = None
+    readiness_score: int | None = None
+    plan_risk_reward: float | None = None
 
 
 
@@ -222,6 +225,9 @@ def simulate_trade_path(
     regime: str = "unknown",
     scanner: str = "unknown",
     strategy_ids: tuple[str, ...] = (),
+    quality_score: int | None = None,
+    readiness_score: int | None = None,
+    plan_risk_reward: float | None = None,
     fee_bps_per_side: float = 5.0,
     slippage_bps_per_side: float = 3.0,
     max_bars: int = 500,
@@ -253,6 +259,9 @@ def simulate_trade_path(
         "regime": regime,
         "scanner": scanner,
         "strategy_ids": strategy_ids,
+        "quality_score": quality_score,
+        "readiness_score": readiness_score,
+        "plan_risk_reward": plan_risk_reward,
     }
     if not bars:
         return SimulatedTrade(**base, outcome="NO_DATA", net_r=None, net_bps=None,
