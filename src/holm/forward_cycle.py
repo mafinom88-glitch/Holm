@@ -90,6 +90,11 @@ def run_forward_cycle(
                     f"{symbol} {timeframe}: only {len(rows)} closed candles; "
                     f"{MIN_CONTEXT_CANDLES} required"
                 )
+            for previous, current in zip(rows, rows[1:]):
+                if int(current["timestamp"]) != (
+                    int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
+                ):
+                    raise ValueError(f"{symbol} {timeframe}: missing context candle")
             candles[timeframe] = rows
 
         events: list[dict[str, Any]] = []
