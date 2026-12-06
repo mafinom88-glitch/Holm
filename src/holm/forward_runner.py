@@ -48,8 +48,10 @@ def point_in_time_context(
             )) <= signal_close_ms
         ]
         eligible.sort(key=lambda row: int(row["timestamp"]))
-        if not eligible:
-            raise ValueError(f"no point-in-time candles available for {timeframe}")
+        if len(eligible) < 30:
+            if timeframe == signal_timeframe:
+                raise ValueError("insufficient point-in-time signal candles")
+            continue
         context[timeframe] = eligible
     if int(context[signal_timeframe][-1]["timestamp"]) != signal_open_ms:
         raise ValueError("signal candle is not available at its own close")
