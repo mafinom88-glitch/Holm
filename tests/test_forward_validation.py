@@ -112,3 +112,20 @@ def test_naive_observation_timestamp_is_rejected():
             source_sha="d" * 40, scanner="major_liquidity",
             candles=_candles(), fixed_b_signal=_signal(),
         )
+
+
+def test_future_candle_is_rejected_from_signal_snapshot():
+    import pytest
+
+    candles = _candles()
+    candles["15m"].append({
+        "timestamp": 900000, "close_time": 1799999, "open": 101.0,
+        "high": 103.0, "low": 100.0, "close": 102.0, "volume": 9.0,
+    })
+    with pytest.raises(ValueError, match="future candle"):
+        build_candidate_events(
+            symbol="BTCUSDT", timeframe="15m", signal_candle_open_ms=0,
+            observed_at=datetime(2026, 12, 6, tzinfo=UTC), run_id="test-run",
+            source_sha="d" * 40, scanner="major_liquidity",
+            candles=candles, fixed_b_signal=_signal(),
+        )
