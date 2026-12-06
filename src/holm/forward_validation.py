@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 from holm.research import TIMEFRAME_MS, simulate_trade_path
@@ -52,6 +53,7 @@ def build_candidate_events(
     scanner: str,
     candles: dict[str, list[dict[str, Any]]],
     fixed_b_signal: Any,
+    entry_observation_price: float | None = None,
 ) -> list[dict[str, Any]]:
     """Create paired B/D decision events from one immutable signal snapshot.
 
@@ -69,6 +71,10 @@ def build_candidate_events(
         raise ValueError("signal timestamp must be non-negative")
     if getattr(fixed_b_signal, "variant", None) != "B":
         raise ValueError("D must be derived from the frozen B signal")
+    if entry_observation_price is not None and (
+        not isfinite(float(entry_observation_price)) or float(entry_observation_price) <= 0
+    ):
+        raise ValueError("entry observation price must be finite and positive")
     observed = _utc_iso(observed_at)
     signal_close_ms = int(signal_candle_open_ms) + TIMEFRAME_MS[timeframe] - 1
     signal_rows = candles.get(timeframe, [])
@@ -112,6 +118,8 @@ def build_candidate_events(
             "signal_candle_open_ms": int(signal_candle_open_ms),
             "variant": variant,
             "decision_state": state,
+            "candle_snapshot_sha256": snapshot_hash,
+            "entry_observation_price": entry_observation_price,
         })
         events.append({
             "schema_version": 1,
@@ -141,6 +149,10 @@ def build_candidate_events(
             "quality_score": int(fixed_b_signal.quality_score),
             "readiness_score": int(fixed_b_signal.readiness_score),
             "candle_snapshot_sha256": snapshot_hash,
+            "entry_observation_price": (
+                float(entry_observation_price)
+                if entry_observation_price is not None else None
+            ),
         })
     if events[0]["candle_snapshot_sha256"] != events[1]["candle_snapshot_sha256"]:
         raise AssertionError("B and D must share an identical candle snapshot")
