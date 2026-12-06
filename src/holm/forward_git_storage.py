@@ -41,6 +41,7 @@ def create_ledger_manifest(
     run_id: str,
     source_sha: str,
     observed_at: datetime,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a reproducibility manifest bound to a verified ledger snapshot."""
     if not run_id or not source_sha:
@@ -57,6 +58,7 @@ def create_ledger_manifest(
         "ledger_sha256": hashlib.sha256(payload).hexdigest(),
         "ledger_head_hash": state["head_hash"],
         "event_count": state["events"],
+        "metadata": metadata or {},
     }
 
 
