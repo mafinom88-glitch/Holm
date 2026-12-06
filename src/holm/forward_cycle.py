@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
 import httpx
 
+from holm.engine_runtime import discovery_engine_assignments
 from holm.forward_market_data import (
     AggTradeBudget,
     capture_cutoff_ms,
@@ -16,10 +17,9 @@ from holm.forward_market_data import (
     fetch_closed_klines,
     fetch_next_bar_open,
 )
-from holm.engine_runtime import discovery_engine_assignments
 from holm.forward_runner import evaluate_forward_snapshot, point_in_time_context
-from holm.research import TIMEFRAME_MS
 from holm.hybrid import summarize_aggregate_trades
+from holm.research import TIMEFRAME_MS
 from holm.scanner import MAJOR_CRYPTO_PRIORITY
 
 TIMEFRAMES = ("15m", "1h", "4h", "1d")
