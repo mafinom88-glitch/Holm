@@ -10,6 +10,7 @@ import pytest
 from holm.forward_git_storage import (
     create_ledger_manifest,
     persist_ledger_to_git_branch,
+    restore_ledger_from_git_branch,
 )
 from holm.forward_ledger import append_events, verify_ledger
 
@@ -123,4 +124,80 @@ def test_manifest_requires_verified_ledger_and_aware_timestamp(tmp_path: Path):
             run_id="run",
             source_sha="a" * 40,
             observed_at=datetime(2026, 12, 6),
+        )
+
+def test_restore_recovers_ledger_from_remote_data_branch(tmp_path: Path):
+    repository, _ = _git_repo(tmp_path)
+    ledger = tmp_path / "events.jsonl"
+    manifest = tmp_path / "run.json"
+    append_events(ledger, [{"event_id": "remote-event"}])
+    _write_manifest(ledger, manifest, "run-remote")
+    persist_ledger_to_git_branch(
+        repository=repository,
+        ledger_path=ledger,
+        manifest_path=manifest,
+        branch="forward-ledger-data",
+        manifest_destination="manifests/run-remote.json",
+    )
+    expected = ledger.read_bytes()
+    ledger.unlink()
+
+    restored = restore_ledger_from_git_branch(
+        repository=repository,
+        ledger_path=ledger,
+        branch="forward-ledger-data",
+    )
+    assert restored["restored"] is True
+    assert restored["events"] == 1
+    assert ledger.read_bytes() == expected
+
+
+def test_restore_preserves_valid_local_unpushed_append_tail(tmp_path: Path):
+    repository, _ = _git_repo(tmp_path)
+    ledger = tmp_path / "events.jsonl"
+    manifest = tmp_path / "run.json"
+    append_events(ledger, [{"event_id": "remote-event"}])
+    _write_manifest(ledger, manifest, "run-remote")
+    persist_ledger_to_git_branch(
+        repository=repository,
+        ledger_path=ledger,
+        manifest_path=manifest,
+        branch="forward-ledger-data",
+        manifest_destination="manifests/run-remote.json",
+    )
+    append_events(ledger, [{"event_id": "local-tail"}])
+    expected = ledger.read_bytes()
+
+    restored = restore_ledger_from_git_branch(
+        repository=repository,
+        ledger_path=ledger,
+        branch="forward-ledger-data",
+    )
+    assert restored["restored"] is False
+    assert "unpushed append-only tail" in restored["reason"]
+    assert ledger.read_bytes() == expected
+    assert verify_ledger(ledger)["events"] == 2
+
+
+def test_restore_rejects_divergent_local_and_remote_history(tmp_path: Path):
+    repository, _ = _git_repo(tmp_path)
+    remote_ledger = tmp_path / "remote-events.jsonl"
+    manifest = tmp_path / "run.json"
+    append_events(remote_ledger, [{"event_id": "remote-event"}])
+    _write_manifest(remote_ledger, manifest, "run-remote")
+    persist_ledger_to_git_branch(
+        repository=repository,
+        ledger_path=remote_ledger,
+        manifest_path=manifest,
+        branch="forward-ledger-data",
+        manifest_destination="manifests/run-remote.json",
+    )
+
+    local_ledger = tmp_path / "local-events.jsonl"
+    append_events(local_ledger, [{"event_id": "different-local-event"}])
+    with pytest.raises(ValueError, match="divergent histories"):
+        restore_ledger_from_git_branch(
+            repository=repository,
+            ledger_path=local_ledger,
+            branch="forward-ledger-data",
         )
