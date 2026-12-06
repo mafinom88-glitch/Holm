@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from holm.forward_ledger import append_events, verify_ledger
+from holm.forward_ledger import append_events, read_ledger_events, verify_ledger
 
 
 def test_append_and_resume_preserve_hash_chain(tmp_path: Path):
@@ -71,3 +71,13 @@ def test_replaying_identical_events_is_idempotent(tmp_path: Path):
     second = append_events(ledger, [event, event])
     assert second["events"] == first["events"] == 1
     assert ledger.read_bytes() == original
+
+def test_read_ledger_events_returns_verified_append_order(tmp_path: Path):
+    ledger = tmp_path / "events.jsonl"
+    append_events(
+        ledger,
+        [{"event_id": "first"}, {"event_id": "second"}],
+    )
+    events = read_ledger_events(ledger)
+    assert [event["event_id"] for event in events] == ["first", "second"]
+    assert verify_ledger(ledger)["events"] == 2
