@@ -141,7 +141,7 @@ def test_point_in_time_context_trims_later_higher_timeframe_candles():
     assert [row["timestamp"] for row in context["1h"]] == [
         index * 3_600_000 for index in range(30)
     ]
-    assert context["15m"][-1]["timestamp"] == 39 * 900_000
+    assert context["15m"][-1]["timestamp"] == 119 * 900_000
 
 
 def test_point_in_time_context_omits_higher_timeframe_without_point_in_time_history():
