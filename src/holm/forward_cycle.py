@@ -7,7 +7,6 @@ from typing import Any
 import httpx
 
 from holm.forward_market_data import (
-    INTERVALS,
     capture_cutoff_ms,
     fetch_closed_klines,
     fetch_next_bar_open,
@@ -44,8 +43,10 @@ def run_forward_cycle(
         raise ValueError("run_id and source_sha are required")
     if not assignments:
         raise ValueError("at least one symbol assignment is required")
-    if not 1 <= candle_limit <= 1500:
-        raise ValueError("candle_limit must be between 1 and 1500")
+    if not MIN_CONTEXT_CANDLES <= candle_limit <= 1500:
+        raise ValueError(
+            f"candle_limit must be between {MIN_CONTEXT_CANDLES} and 1500"
+        )
     if not 1 <= max_workers <= MAX_WORKERS:
         raise ValueError(f"max_workers must be between 1 and {MAX_WORKERS}")
 
