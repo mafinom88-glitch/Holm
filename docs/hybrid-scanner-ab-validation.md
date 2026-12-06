@@ -208,3 +208,8 @@ The hypothesis must be judged on the untouched validation split first and then o
 
 This is a measurement improvement, not a strategy-performance fix. It does not change production signal gates, and the score-cutoff sweep only filters already generated READY trades for research comparison. No timeframe or market-regime filter is accepted unless it is selected without peeking at validation/OOS and then passes a fresh independent test. The next research artifact must be reviewed before any strategy change is proposed for production.
 
+
+
+### Metric-unit clarification (run #81 follow-up)
+
+The report's legacy `profit_factor` is calculated from net R values, while `expectancy_net_bps` is calculated from equal-notional net basis-point returns. These are different weighting conventions and must not be read as interchangeable. The research report now explicitly labels the legacy field as `profit_factor_unit: R` and adds `profit_factor_net_bps` plus `total_net_bps`. This prevents a positive risk-normalized PF from obscuring a negative average/equal-notional return. For run #81 D validation, the 8 trades had +0.09930R expectancy but -69.45 bps average and -555.598 bps total; therefore the validation result is not positive under equal-notional returns. This reporting correction does not change any signal, entry, exit, strategy or production behavior.
