@@ -7,7 +7,6 @@ import pytest
 
 from holm import forward_cycle
 
-
 INTERVAL_MS = {
     "15m": 900_000,
     "1h": 3_600_000,
