@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 from holm.forward_validation import build_candidate_events
@@ -60,7 +61,7 @@ def evaluate_forward_snapshot(
     quote_volume_usdt: float | None = None,
     min_quality_score: int = 75,
 ) -> list[dict[str, Any]]:
-    """Run frozen B/D decision logic against one closed-candle/live-price snapshot.
+    """Run frozen B/D logic using closed candles and the first next-bar open.
 
     The final signal-timeframe row is the signal candle. Every supplied candle
     must have closed by the UTC observation cutoff, preventing future data from
@@ -103,8 +104,12 @@ def evaluate_forward_snapshot(
             )
             if row_open < 0 or row_close > signal_close_ms:
                 raise ValueError("future candle detected in forward snapshot")
-    if not isinstance(live_price, (int, float)) or live_price <= 0:
-        raise ValueError("a valid public live futures price is required")
+    if (
+        not isinstance(live_price, (int, float))
+        or not isfinite(float(live_price))
+        or live_price <= 0
+    ):
+        raise ValueError("a valid first next-bar open price is required")
 
     evidence = _strategy_evidence(candles, order_flow, quote_volume_usdt)
     signals = build_abcs_signals(
