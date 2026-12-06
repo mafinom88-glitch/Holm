@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from holm.forward_validation import build_candidate_events
@@ -40,7 +40,7 @@ def evaluate_forward_snapshot(
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         raise ValueError("observed_at must be timezone-aware")
 
-    cutoff_ms = int(observed_at.astimezone(timezone.utc).timestamp() * 1000)
+    cutoff_ms = int(observed_at.astimezone(UTC).timestamp() * 1000)
     signal_rows = candles[timeframe]
     signal_candle = signal_rows[-1]
     signal_open_ms = int(signal_candle["timestamp"])
