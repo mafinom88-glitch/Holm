@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 import httpx
@@ -11,8 +12,10 @@ from holm.forward_market_data import (
     fetch_closed_klines,
     fetch_next_bar_open,
 )
+from holm.engine_runtime import discovery_engine_assignments
 from holm.forward_runner import evaluate_forward_snapshot, point_in_time_context
 from holm.research import TIMEFRAME_MS
+from holm.scanner import MAJOR_CRYPTO_PRIORITY
 
 TIMEFRAMES = ("15m", "1h", "4h", "1d")
 MIN_CONTEXT_CANDLES = 30
@@ -21,6 +24,61 @@ MAX_WORKERS = 8
 
 class ForwardCycleError(RuntimeError):
     """Raised when any requested symbol/timeframe cannot be evaluated completely."""
+
+
+def default_forward_assignments(
+    symbols: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Build the frozen 15-engine base assignment for the curated 20-market universe."""
+    universe = [str(symbol).strip().upper() for symbol in (symbols or MAJOR_CRYPTO_PRIORITY)]
+    if not universe or len(universe) != len(set(universe)):
+        raise ValueError("symbol universe must be non-empty and unique")
+    if any(not symbol.endswith("USDT") or not symbol[:-4].isalnum() for symbol in universe):
+        raise ValueError("only Binance USD-M USDT symbols are supported")
+    major = set(MAJOR_CRYPTO_PRIORITY[:4])
+    discovery = discovery_engine_assignments(
+        [symbol for symbol in universe if symbol not in major]
+    )
+    return {
+        symbol: (
+            {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}
+            if symbol in major
+            else {"scanner": discovery[symbol], "scanner_role": "discovery"}
+        )
+        for symbol in universe
+    }
+
+
+def _high_volatility_assignments(
+    candles_by_symbol: dict[str, dict[str, list[dict[str, Any]]]],
+    major_symbols: set[str],
+) -> dict[int, set[str]]:
+    """Match the replay's top-two non-major 96-bar range assignment per 15m close."""
+    candidates: dict[int, list[tuple[str, float]]] = {}
+    for symbol, frames in candles_by_symbol.items():
+        rows = frames.get("15m", [])
+        for index in range(95, len(rows)):
+            window = rows[index - 95:index + 1]
+            close = float(rows[index]["close"])
+            if close <= 0 or not isfinite(close):
+                continue
+            high = max(float(row["high"]) for row in window)
+            low = min(float(row["low"]) for row in window)
+            range_pct = (high - low) / close * 100
+            if not isfinite(range_pct):
+                continue
+            close_ms = int(rows[index]["close_time"])
+            candidates.setdefault(close_ms, []).append((symbol, range_pct))
+    assignments: dict[int, set[str]] = {}
+    for close_ms, values in candidates.items():
+        non_major = [
+            (symbol, value) for symbol, value in values if symbol not in major_symbols
+        ]
+        non_major.sort(key=lambda item: (-item[1], item[0]))
+        assignments[close_ms] = {
+            symbol for symbol, _ in non_major[:2]
+        }
+    return assignments
 
 
 def run_forward_cycle(
@@ -34,10 +92,11 @@ def run_forward_cycle(
     max_workers: int = MAX_WORKERS,
     last_processed_ms: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Collect one point-in-time USD-M cycle and evaluate paired B/D candidates.
+    """Collect a complete point-in-time USD-M cycle and evaluate paired B/D candidates.
 
-    Every timeframe uses its first subsequent candle open as entry evidence.
-    The function is read-only and returns events; it does not persist or publish.
+    High-volatility roles are assigned per 15m close using the same top-two
+    non-major 96-candle range rule as the frozen historical replay. Every
+    timeframe uses its first subsequent candle open as entry evidence.
     """
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         raise ValueError("observed_at must be timezone-aware")
@@ -73,9 +132,7 @@ def run_forward_cycle(
         limits=httpx.Limits(max_connections=max_workers, max_keepalive_connections=max_workers),
     )
 
-    def evaluate_symbol(
-        symbol: str, assignment: dict[str, str]
-    ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    def collect_symbol(symbol: str) -> tuple[str, dict[str, list[dict[str, Any]]]]:
         candles: dict[str, list[dict[str, Any]]] = {}
         for timeframe in TIMEFRAMES:
             rows = fetch_closed_klines(
@@ -95,12 +152,22 @@ def run_forward_cycle(
                     int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
                 ):
                     raise ValueError(f"{symbol} {timeframe}: missing context candle")
+            if cutoff_ms - int(rows[-1]["close_time"]) > 2 * TIMEFRAME_MS[timeframe]:
+                raise ValueError(f"{symbol} {timeframe}: latest closed candle is stale")
             candles[timeframe] = rows
+        return symbol, candles
 
+    def evaluate_symbol(
+        symbol: str,
+        candles: dict[str, list[dict[str, Any]]],
+        base_assignment: dict[str, str],
+        high_vol_roles: dict[int, set[str]],
+    ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
         events: list[dict[str, Any]] = []
         entry_prices: dict[str, float] = {}
         processed_boundaries: dict[str, int] = {}
         processed_counts: dict[str, int] = {}
+        scanner_by_signal: dict[str, list[dict[str, Any]]] = {}
         prior_by_timeframe = (last_processed_ms or {}).get(symbol, {})
         for timeframe in TIMEFRAMES:
             prior_open = prior_by_timeframe.get(timeframe)
@@ -114,6 +181,7 @@ def run_forward_cycle(
                 if not signal_rows:
                     processed_boundaries[timeframe] = int(prior_open)
                     processed_counts[timeframe] = 0
+                    scanner_by_signal[timeframe] = []
                     continue
                 expected_open = int(prior_open) + TIMEFRAME_MS[timeframe]
                 if int(signal_rows[0]["timestamp"]) != expected_open:
@@ -121,7 +189,9 @@ def run_forward_cycle(
                         f"{symbol} {timeframe}: closed-candle gap after "
                         f"last processed timestamp {prior_open}"
                     )
-                for previous, current in zip(signal_rows, signal_rows[1:], strict=False):
+                for previous, current in zip(
+                    signal_rows, signal_rows[1:], strict=False
+                ):
                     if int(current["timestamp"]) != (
                         int(previous["timestamp"]) + TIMEFRAME_MS[timeframe]
                     ):
@@ -130,12 +200,23 @@ def run_forward_cycle(
                         )
 
             processed_counts[timeframe] = 0
+            scanner_by_signal[timeframe] = []
             for signal_row in signal_rows:
                 signal_open_ms = int(signal_row["timestamp"])
+                signal_close_ms = int(signal_row["close_time"])
+                if base_assignment["scanner_role"] == "major_liquidity":
+                    scanner, scanner_role = "major_liquidity", "major_liquidity"
+                elif (
+                    base_assignment["scanner_role"] == "high_volatility"
+                    or symbol in high_vol_roles.get(signal_close_ms, set())
+                ):
+                    scanner, scanner_role = "high_volatility", "high_volatility"
+                else:
+                    scanner, scanner_role = base_assignment["scanner"], "discovery"
+
                 context = point_in_time_context(
                     candles, timeframe, signal_candle_open_ms=signal_open_ms
                 )
-                signal_close_ms = int(signal_row["close_time"])
                 next_open_ms = signal_close_ms + 1
                 next_candle = next(
                     (
@@ -162,6 +243,11 @@ def run_forward_cycle(
                         f"{symbol} {timeframe}: first next-bar open is missing"
                     )
                 entry_prices[timeframe] = entry_price
+                scanner_by_signal[timeframe].append({
+                    "signal_candle_open_ms": signal_open_ms,
+                    "scanner": scanner,
+                    "scanner_role": scanner_role,
+                })
                 events.extend(evaluate_forward_snapshot(
                     symbol=symbol,
                     timeframe=timeframe,
@@ -170,8 +256,8 @@ def run_forward_cycle(
                     observed_at=observed_utc,
                     run_id=run_id,
                     source_sha=source_sha,
-                    scanner=assignment["scanner"],
-                    scanner_role=assignment["scanner_role"],
+                    scanner=scanner,
+                    scanner_role=scanner_role,
                 ))
                 processed_boundaries[timeframe] = signal_open_ms
                 processed_counts[timeframe] += 1
@@ -185,15 +271,50 @@ def run_forward_cycle(
             "entry_observation_prices": entry_prices,
             "processed_signal_candle_open_ms": processed_boundaries,
             "processed_signal_count": processed_counts,
+            "scanner_by_signal": scanner_by_signal,
         }
 
-    results: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
-    errors: dict[str, str] = {}
+    collected: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    collection_errors: dict[str, str] = {}
     try:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = {
-                pool.submit(evaluate_symbol, symbol, assignment): symbol
-                for symbol, assignment in normalized.items()
+                pool.submit(collect_symbol, symbol): symbol
+                for symbol in normalized
+            }
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    result_symbol, candles = future.result()
+                    collected[result_symbol] = candles
+                except Exception as exc:
+                    collection_errors[symbol] = f"{type(exc).__name__}: {exc}"
+        if collection_errors:
+            raise ForwardCycleError(
+                "incomplete forward cycle; no partial result accepted: "
+                + "; ".join(
+                    f"{symbol}={reason}"
+                    for symbol, reason in sorted(collection_errors.items())
+                )
+            )
+
+        major_symbols = {
+            symbol for symbol, assignment in normalized.items()
+            if assignment["scanner_role"] == "major_liquidity"
+        }
+        high_vol_roles = _high_volatility_assignments(collected, major_symbols)
+        results: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+        evaluation_errors: dict[str, str] = {}
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {
+                pool.submit(
+                    evaluate_symbol,
+                    symbol,
+                    collected[symbol],
+                    normalized[symbol],
+                    high_vol_roles,
+                ): symbol
+                for symbol in normalized
             }
             for future in as_completed(futures):
                 symbol = futures[future]
@@ -201,11 +322,14 @@ def run_forward_cycle(
                     result_symbol, events, coverage = future.result()
                     results[result_symbol] = (events, coverage)
                 except Exception as exc:
-                    errors[symbol] = f"{type(exc).__name__}: {exc}"
-        if errors:
+                    evaluation_errors[symbol] = f"{type(exc).__name__}: {exc}"
+        if evaluation_errors:
             raise ForwardCycleError(
                 "incomplete forward cycle; no partial result accepted: "
-                + "; ".join(f"{symbol}={reason}" for symbol, reason in sorted(errors.items()))
+                + "; ".join(
+                    f"{symbol}={reason}"
+                    for symbol, reason in sorted(evaluation_errors.items())
+                )
             )
     finally:
         if owns_client:
