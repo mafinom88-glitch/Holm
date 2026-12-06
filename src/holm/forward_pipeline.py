@@ -295,7 +295,14 @@ def run_cycle_and_persist(
         max_workers=max_workers,
         last_processed_ms=last_processed_ms,
     )
-    state = append_events(ledger_path, cycle["candidate_events"])
+    append_events(ledger_path, cycle["candidate_events"])
+    maturity = mature_pending_candidate_events(
+        read_ledger_events(ledger_path),
+        observed_at=observed_at,
+        client=client,
+        max_bars=FROZEN_CONFIG["outcome_horizon_bars"],
+    )
+    state = append_events(ledger_path, maturity["outcomes"])
     manifest = create_ledger_manifest(
         ledger_path,
         run_id=run_id,
@@ -322,6 +329,9 @@ def run_cycle_and_persist(
                 event["event_id"]: event["candle_snapshot_sha256"]
                 for event in cycle["candidate_events"]
             },
+            "matured_outcome_count": len(maturity["outcomes"]),
+            "evaluated_pending_candidates": maturity["evaluated_candidates"],
+            "still_pending_candidates": maturity["pending_candidates"],
         },
     )
     manifest_path = manifest_directory / f"{run_id}.json"
@@ -338,6 +348,8 @@ def run_cycle_and_persist(
         "initialized_window": False,
         "symbols_processed": cycle["symbols_processed"],
         "candidate_event_count": len(cycle["candidate_events"]),
+        "matured_outcome_count": len(maturity["outcomes"]),
+        "still_pending_candidates": maturity["pending_candidates"],
         "ledger_event_count": state["events"],
         "ledger_head_hash": state["head_hash"],
         "restored": restored,
