@@ -267,3 +267,99 @@ def test_maturity_poll_skips_candidates_with_existing_outcome(monkeypatch):
         "evaluated_candidates": 0,
         "pending_candidates": 0,
     }
+
+def test_end_to_end_pipeline_persists_and_resumes_matured_ready_outcome(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setattr(
+        forward_pipeline, "capture_window_start_boundaries", _boundary_data
+    )
+    future_bars = [
+        {
+            "timestamp": 1_800_000, "close_time": 2_699_999,
+            "open": 100.5, "high": 103.0, "low": 100.2,
+            "close": 102.0, "volume": 10.0,
+        },
+        {
+            "timestamp": 2_700_000, "close_time": 3_599_999,
+            "open": 102.0, "high": 106.0, "low": 101.0,
+            "close": 105.0, "volume": 10.0,
+        },
+    ]
+    fetch_calls = []
+
+    def fake_fetch(*args, **kwargs):
+        fetch_calls.append(kwargs.get("start_ms"))
+        return future_bars
+
+    monkeypatch.setattr(forward_pipeline, "fetch_closed_klines", fake_fetch)
+
+    def ready_cycle(assignments, **kwargs):
+        prior = kwargs["last_processed_ms"]["BTCUSDT"]
+        is_new = prior["15m"] < 900_000
+        candidate = {
+            "event_id": "ready-forward-candidate",
+            "event_type": "candidate",
+            "decision_state": "READY",
+            "run_id": kwargs["run_id"],
+            "source_sha": kwargs["source_sha"],
+            "market": "BINANCE_USDM_FUTURES",
+            "symbol": "BTCUSDT",
+            "timeframe": "15m",
+            "signal_candle_open_ms": 900_000,
+            "variant": "B",
+            "direction": "BUY",
+            "scanner": "major_liquidity",
+            "regime": "bull",
+            "entry_low": 100.0,
+            "entry_high": 101.0,
+            "stop_loss": 98.0,
+            "take_profit": 105.0,
+            "risk_reward": 2.0,
+            "quality_score": 91,
+            "readiness_score": 100,
+            "entry_observation_price": 100.5,
+            "candle_snapshot_sha256": "b" * 64,
+        }
+        return {
+            "symbols_processed": 1,
+            "market": "BINANCE_USDM_FUTURES",
+            "cutoff_ms": 4_000_000,
+            "processed_boundaries": {
+                "BTCUSDT": {
+                    "15m": 900_000 if is_new else prior["15m"],
+                    "1h": prior["1h"],
+                    "4h": prior["4h"],
+                    "1d": prior["1d"],
+                }
+            },
+            "candidate_events": [candidate] if is_new else [],
+            "coverage": {"BTCUSDT": {"timeframes": ["15m", "1h", "4h", "1d"]}},
+        }
+
+    monkeypatch.setattr(forward_pipeline, "run_forward_cycle", ready_cycle)
+    repository = _repository(tmp_path)
+    arguments = _arguments(repository, tmp_path)
+    forward_pipeline.run_cycle_and_persist(**arguments)
+
+    first = forward_pipeline.run_cycle_and_persist(**arguments)
+    assert first["candidate_event_count"] == 1
+    assert first["matured_outcome_count"] == 1
+    assert first["ledger_event_count"] == 2
+    assert fetch_calls == [1_800_000]
+
+    expected = arguments["ledger_path"].read_bytes()
+    arguments["ledger_path"].unlink()
+    arguments["run_id"] = "ready-resume"
+    arguments["observed_at"] = datetime(2026, 12, 6, 0, 5, tzinfo=UTC)
+    monkeypatch.setattr(
+        forward_pipeline,
+        "fetch_closed_klines",
+        lambda *args, **kwargs: pytest.fail("already matured outcome must not be fetched"),
+    )
+    resumed = forward_pipeline.run_cycle_and_persist(**arguments)
+    assert resumed["restored"]["restored"] is True
+    assert resumed["candidate_event_count"] == 0
+    assert resumed["matured_outcome_count"] == 0
+    assert resumed["ledger_event_count"] == 2
+    assert arguments["ledger_path"].read_bytes() == expected
