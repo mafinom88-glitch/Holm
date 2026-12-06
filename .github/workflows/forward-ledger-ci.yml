@@ -19,6 +19,8 @@ on:
       - "tests/test_forward_cycle.py"
       - "tests/test_forward_pipeline.py"
       - ".github/workflows/forward-ledger-ci.yml"
+      - ".github/workflows/forward-validation-cycle.yml"
+      - "scripts/run_forward_validation_cycle.py"
   push:
     branches: ["research/forward-validation-ledger"]
     paths:
@@ -37,6 +39,8 @@ on:
       - "tests/test_forward_validation.py"
       - "tests/test_forward_market_data.py"
       - ".github/workflows/forward-ledger-ci.yml"
+      - ".github/workflows/forward-validation-cycle.yml"
+      - "scripts/run_forward_validation_cycle.py"
 
 permissions:
   contents: read
@@ -58,6 +62,6 @@ jobs:
       - name: Install project and test dependencies
         run: pip install -e ".[dev]"
       - name: Lint forward validation implementation
-        run: ruff check src/holm/forward_ledger.py src/holm/forward_validation.py src/holm/forward_market_data.py src/holm/forward_runner.py src/holm/forward_git_storage.py src/holm/forward_cycle.py src/holm/forward_pipeline.py tests/test_forward_ledger.py tests/test_forward_validation.py tests/test_forward_market_data.py tests/test_forward_runner.py tests/test_forward_git_storage.py tests/test_forward_cycle.py tests/test_forward_pipeline.py
+        run: ruff check src/holm/forward_ledger.py src/holm/forward_validation.py src/holm/forward_market_data.py src/holm/forward_runner.py src/holm/forward_git_storage.py src/holm/forward_cycle.py src/holm/forward_pipeline.py tests/test_forward_ledger.py tests/test_forward_validation.py tests/test_forward_market_data.py tests/test_forward_runner.py tests/test_forward_git_storage.py tests/test_forward_cycle.py tests/test_forward_pipeline.py scripts/run_forward_validation_cycle.py
       - name: Test forward validation, market data, ledger integrity and recovery
         run: pytest -q tests/test_forward_ledger.py tests/test_forward_validation.py tests/test_forward_market_data.py tests/test_forward_runner.py tests/test_forward_git_storage.py tests/test_forward_cycle.py tests/test_forward_pipeline.py
