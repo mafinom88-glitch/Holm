@@ -84,3 +84,46 @@ def test_cutoff_requires_timezone_aware_datetime():
 
     with pytest.raises(ValueError, match="timezone-aware"):
         capture_cutoff_ms(datetime(2026, 12, 6))
+
+def test_fetch_next_bar_open_uses_first_bar_after_signal_close():
+    from holm.forward_market_data import fetch_next_bar_open
+
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=[_row(900000, 1799999)])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    price = fetch_next_bar_open(
+        "BTCUSDT", "15m", signal_close_ms=899999,
+        cutoff_ms=1_000_000, client=client,
+    )
+    client.close()
+    assert price == 100.0
+    assert requests[0].url.params["startTime"] == "900000"
+    assert requests[0].url.params["endTime"] == "1000000"
+    assert requests[0].url.params["limit"] == "1"
+
+
+def test_fetch_next_bar_open_returns_none_before_next_bar_starts():
+    from holm.forward_market_data import fetch_next_bar_open
+
+    assert fetch_next_bar_open(
+        "BTCUSDT", "15m", signal_close_ms=899999,
+        cutoff_ms=899999,
+    ) is None
+
+
+def test_fetch_next_bar_open_rejects_misaligned_or_invalid_price():
+    from holm.forward_market_data import fetch_next_bar_open
+
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=[_row(900001, 1800000)])
+    ))
+    with pytest.raises(ValueError, match="missing or misaligned"):
+        fetch_next_bar_open(
+            "BTCUSDT", "15m", signal_close_ms=899999,
+            cutoff_ms=1_000_000, client=client,
+        )
+    client.close()
