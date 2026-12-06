@@ -33,7 +33,7 @@ def _repository(tmp_path: Path) -> Path:
     return repository
 
 
-def _fake_cycle(**kwargs):
+def _fake_cycle(assignments, **kwargs):
     return {
         "symbols_processed": 1,
         "candidate_events": [
