@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from holm.forward_validation import (
+    apply_variant_cooldowns,
     build_candidate_events,
     candle_snapshot_hash,
     mature_candidate_outcome,
@@ -249,3 +250,72 @@ def test_candidate_events_persist_order_flow_status_hash_and_quote_volume():
     assert events[0]["order_flow_source_sha256"] == "a" * 64
     assert events[0]["quote_volume_usdt"] == 1200.0
     assert events[0]["order_flow"]["15m"]["trade_count"] == 2
+
+def test_unresolved_ready_trade_blocks_only_its_own_variant():
+    prior = _events()
+    new_events = []
+    for event in prior:
+        current = dict(event)
+        current["signal_candle_open_ms"] = 900000
+        current["event_id"] = current["event_id"] + "-next"
+        new_events.append(current)
+
+    result = apply_variant_cooldowns(new_events, prior)
+
+    assert [event["decision_state"] for event in result] == [
+        "COOLDOWN_BLOCKED", "COOLDOWN_BLOCKED"
+    ]
+    assert all(event["cooldown_until_ms"] is None for event in result)
+    assert all("unresolved" in event["reason"] for event in result)
+
+
+def test_matured_variant_cooldown_ends_at_signal_plus_bars_held():
+    prior = _events()
+    b_candidate, d_candidate = prior
+    b_outcome = {
+        "event_type": "outcome",
+        "candidate_event_id": b_candidate["event_id"],
+        "bars_held": 2,
+    }
+    new_events = []
+    for event in prior:
+        current = dict(event)
+        current["signal_candle_open_ms"] = 1_800_000
+        current["event_id"] = current["event_id"] + "-next"
+        new_events.append(current)
+
+    result = apply_variant_cooldowns(new_events, [*prior, b_outcome])
+
+    assert result[0]["decision_state"] == "READY"
+    assert result[1]["decision_state"] == "COOLDOWN_BLOCKED"
+    assert result[1]["cooldown_until_ms"] is None
+    assert "unresolved" in result[1]["reason"]
+
+
+def test_matured_cooldown_allows_signal_at_exact_next_allowed_bar():
+    prior = _events()
+    b_candidate = prior[0]
+    outcome = {
+        "event_type": "outcome",
+        "candidate_event_id": b_candidate["event_id"],
+        "bars_held": 2,
+    }
+    new_event = dict(b_candidate)
+    new_event["signal_candle_open_ms"] = 1_800_000
+    new_event["event_id"] = "next-b-signal"
+
+    result = apply_variant_cooldowns([new_event], [b_candidate, outcome])
+
+    assert result[0]["decision_state"] == "READY"
+    assert "cooldown_until_ms" not in result[0]
+
+
+def test_waiting_candidates_do_not_start_trade_cooldowns():
+    waiting = _events(ready=False)
+    new_event = dict(waiting[0])
+    new_event["signal_candle_open_ms"] = 900000
+    new_event["event_id"] = "next-waiting-signal"
+
+    result = apply_variant_cooldowns([new_event], waiting)
+
+    assert result[0]["decision_state"] == "WAITING"
