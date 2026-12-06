@@ -110,3 +110,11 @@ def append_events(path: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
         finally:
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
     return verify_ledger(path)
+
+def read_ledger_events(path: Path) -> list[dict[str, Any]]:
+    """Return verified ledger events in append order."""
+    verify_ledger(path)
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle]
