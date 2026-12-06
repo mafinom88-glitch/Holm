@@ -370,6 +370,9 @@ def summarize_trades(
     positive = sum(max(0.0, float(trade.net_r)) for trade in decisive)
     negative = sum(min(0.0, float(trade.net_r)) for trade in decisive)
     net_returns = [float(trade.net_r) for trade in decisive]
+    net_bps_values = [float(trade.net_bps or 0.0) for trade in decisive]
+    positive_bps = sum(max(0.0, value) for value in net_bps_values)
+    negative_bps = sum(min(0.0, value) for value in net_bps_values)
     equity = peak = 100.0
     max_drawdown_pct = None
     if risk_per_trade_pct is not None:
@@ -402,11 +405,18 @@ def summarize_trades(
         "no_data": sum(trade.outcome == "NO_DATA" for trade in trades),
         "win_rate_pct": round(win_rate, 2) if win_rate is not None else None,
         "win_rate_95pct_ci": interval,
+        # The legacy profit_factor is risk-normalized (R); expose its unit and
+        # a separate equal-notional bps profit factor to prevent mixed-unit reading.
         "profit_factor": round(positive / abs(negative), 4) if negative < 0 else None,
+        "profit_factor_unit": "R",
+        "profit_factor_net_bps": (
+            round(positive_bps / abs(negative_bps), 4) if negative_bps < 0 else None
+        ),
+        "total_net_bps": round(sum(net_bps_values), 3) if decisive else None,
         "expectancy_net_r": round(sum(net_returns) / len(net_returns), 5) if net_returns else None,
-        "expectancy_net_bps": round(
-            sum(float(trade.net_bps or 0) for trade in decisive) / len(decisive), 3
-        ) if decisive else None,
+        "expectancy_net_bps": (
+            round(sum(net_bps_values) / len(net_bps_values), 3) if decisive else None
+        ),
         "max_drawdown_r": round(drawdown_r, 5),
         "risk_per_trade_pct": risk_per_trade_pct,
         "max_drawdown_pct": (
