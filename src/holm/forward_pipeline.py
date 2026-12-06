@@ -29,7 +29,10 @@ from holm.forward_git_storage import (
 )
 from holm.forward_ledger import append_events, read_ledger_events
 from holm.forward_market_data import capture_cutoff_ms, fetch_closed_klines
-from holm.forward_validation import mature_candidate_outcome
+from holm.forward_validation import (
+    apply_variant_cooldowns,
+    mature_candidate_outcome,
+)
 from holm.research import TIMEFRAME_MS
 
 FROZEN_CONFIG = {
@@ -316,7 +319,10 @@ def run_cycle_and_persist(
         last_processed_ms=last_processed_ms,
         agg_trade_weight_per_minute=agg_trade_weight_per_minute,
     )
-    append_events(ledger_path, cycle["candidate_events"])
+    cooldown_events = apply_variant_cooldowns(
+        cycle["candidate_events"], prior_events
+    )
+    append_events(ledger_path, cooldown_events)
     maturity = mature_pending_candidate_events(
         read_ledger_events(ledger_path),
         observed_at=observed_at,
@@ -348,8 +354,12 @@ def run_cycle_and_persist(
             "coverage": cycle["coverage"],
             "candidate_snapshot_hashes": {
                 event["event_id"]: event["candle_snapshot_sha256"]
-                for event in cycle["candidate_events"]
+                for event in cooldown_events
             },
+            "cooldown_blocked_count": sum(
+                event["decision_state"] == "COOLDOWN_BLOCKED"
+                for event in cooldown_events
+            ),
             "matured_outcome_count": len(maturity["outcomes"]),
             "evaluated_pending_candidates": maturity["evaluated_candidates"],
             "still_pending_candidates": maturity["pending_candidates"],
@@ -368,7 +378,11 @@ def run_cycle_and_persist(
         "run_id": run_id,
         "initialized_window": False,
         "symbols_processed": cycle["symbols_processed"],
-        "candidate_event_count": len(cycle["candidate_events"]),
+        "candidate_event_count": len(cooldown_events),
+            "cooldown_blocked_count": sum(
+                event["decision_state"] == "COOLDOWN_BLOCKED"
+                for event in cooldown_events
+            ),
         "matured_outcome_count": len(maturity["outcomes"]),
         "still_pending_candidates": maturity["pending_candidates"],
         "ledger_event_count": state["events"],
