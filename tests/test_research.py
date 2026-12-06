@@ -1,4 +1,4 @@
-from holm.research import compare_variants, simulate_trade_path, summarize_trades
+from holm.research import SimulatedTrade, compare_variants, simulate_trade_path, summarize_trades
 
 
 def _plan():
@@ -167,6 +167,24 @@ def test_summary_reports_net_metrics_and_separates_unfilled_signals():
     assert summary["max_drawdown_r"] >= 0
     assert summary["max_drawdown_pct"] is not None
     assert summary["false_positive_rate_pct"] is not None
+
+
+def test_summary_labels_r_profit_factor_and_reports_equal_notional_bps_factor():
+    common = {
+        "variant": "D", "symbol": "BTCUSDT", "timeframe": "15m",
+        "signal_timestamp_ms": 0, "regime": "bull", "scanner": "major_liquidity",
+        "bars_held": 2, "false_positive": False,
+    }
+    trades = [
+        SimulatedTrade(**common, outcome="WIN", net_r=2.0, net_bps=100.0),
+        SimulatedTrade(**common, outcome="LOSS", net_r=-1.0, net_bps=-300.0),
+    ]
+    summary = summarize_trades(trades)
+    assert summary["profit_factor"] == 2.0
+    assert summary["profit_factor_unit"] == "R"
+    assert summary["profit_factor_net_bps"] == 0.3333
+    assert summary["expectancy_net_bps"] == -100.0
+    assert summary["total_net_bps"] == -200.0
 
 
 def test_variant_comparison_keeps_A_B_C_separate():
