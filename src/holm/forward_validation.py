@@ -93,6 +93,17 @@ def build_candidate_events(
         not isfinite(float(entry_observation_price)) or float(entry_observation_price) <= 0
     ):
         raise ValueError("entry observation price must be finite and positive")
+    if order_flow_status not in {"COMPLETE", "NO_TRADES", "NOT_AVAILABLE", "NOT_REQUESTED"}:
+        raise ValueError("unsupported order-flow status")
+    if quote_volume_usdt is not None and (
+        not isfinite(float(quote_volume_usdt)) or float(quote_volume_usdt) < 0
+    ):
+        raise ValueError("quote volume must be finite and non-negative")
+    if order_flow_source_sha256 is not None and (
+        len(order_flow_source_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in order_flow_source_sha256)
+    ):
+        raise ValueError("order-flow source hash must be a lowercase SHA-256 digest")
     observed = _utc_iso(observed_at)
     signal_close_ms = int(signal_candle_open_ms) + TIMEFRAME_MS[timeframe] - 1
     signal_rows = candles.get(timeframe, [])
