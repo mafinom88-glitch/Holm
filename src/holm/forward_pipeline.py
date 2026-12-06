@@ -34,6 +34,9 @@ FROZEN_CONFIG = {
     "fee_bps_per_side": 5.0,
     "slippage_bps_per_side": 3.0,
     "outcome_horizon_bars": 500,
+    "agg_trade_max_pages": AGG_TRADE_MAX_PAGES,
+    "agg_trade_max_weight_per_cycle": AGG_TRADE_MAX_WEIGHT,
+    "agg_trade_weight_per_minute": 1200,
 }
 
 
@@ -187,6 +190,7 @@ def run_cycle_and_persist(
     client: httpx.Client | None = None,
     candle_limit: int = 500,
     max_workers: int = 8,
+    agg_trade_weight_per_minute: int = 1200,
 ) -> dict[str, Any]:
     """Initialize a clean window, then restore, catch up, append, and persist cycles."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", run_id):
@@ -294,6 +298,7 @@ def run_cycle_and_persist(
         candle_limit=candle_limit,
         max_workers=max_workers,
         last_processed_ms=last_processed_ms,
+        agg_trade_weight_per_minute=agg_trade_weight_per_minute,
     )
     append_events(ledger_path, cycle["candidate_events"])
     maturity = mature_pending_candidate_events(
