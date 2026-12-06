@@ -168,3 +168,41 @@ def test_forward_cycle_fails_closed_when_catch_up_history_has_a_gap(monkeypatch)
             last_processed_ms={"BTCUSDT": {"15m": too_old}},
         )
     client.close()
+
+def test_capture_window_start_boundaries_records_each_latest_closed_timeframe(monkeypatch):
+    seen = []
+
+    def fake_fetch(symbol, timeframe, *, cutoff_ms, limit, client):
+        seen.append((symbol, timeframe, cutoff_ms, limit))
+        interval = INTERVAL_MS[timeframe]
+        open_ms = 40 * 86_400_000 - interval
+        return [{
+            "timestamp": open_ms,
+            "close_time": open_ms + interval - 1,
+        }]
+
+    monkeypatch.setattr(forward_cycle, "fetch_closed_klines", fake_fetch)
+    result = forward_cycle.capture_window_start_boundaries(
+        {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+        observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+        max_workers=1,
+    )
+    assert result["symbol_universe"] == ["BTCUSDT"]
+    assert set(result["boundaries"]["BTCUSDT"]) == set(INTERVAL_MS)
+    assert len(seen) == 4
+    assert all(item[3] == 1 for item in seen)
+
+
+def test_capture_window_start_boundaries_fails_if_any_timeframe_is_missing(monkeypatch):
+    def fake_fetch(symbol, timeframe, *, cutoff_ms, limit, client):
+        if timeframe == "1d":
+            return []
+        return [{"timestamp": 0, "close_time": INTERVAL_MS[timeframe] - 1}]
+
+    monkeypatch.setattr(forward_cycle, "fetch_closed_klines", fake_fetch)
+    with pytest.raises(forward_cycle.ForwardCycleError, match="1d"):
+        forward_cycle.capture_window_start_boundaries(
+            {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+            observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+            max_workers=1,
+        )
