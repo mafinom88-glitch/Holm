@@ -204,6 +204,7 @@ def run_cycle_and_persist(
     candle_limit: int = 500,
     max_workers: int = 8,
     agg_trade_weight_per_minute: int = 1200,
+    require_existing_window: bool = False,
 ) -> dict[str, Any]:
     """Initialize a clean window, then restore, catch up, append, and persist cycles."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", run_id):
@@ -232,6 +233,9 @@ def run_cycle_and_persist(
         destination="manifests/window-start.json",
     )
     config_sha256 = _config_sha256()
+
+    if window_manifest is None and require_existing_window:
+        raise ValueError("scheduled forward cycle requires an initialized window")
 
     if window_manifest is None:
         if restored.get("reason") != "storage branch does not exist" or prior_events:
