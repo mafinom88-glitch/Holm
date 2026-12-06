@@ -88,3 +88,33 @@ def test_forward_runner_rejects_future_context_before_signal_generation(monkeypa
             scanner="major_liquidity",
             scanner_role="major_liquidity",
         )
+
+def test_forward_runner_rejects_context_closed_after_signal_even_if_before_observation(monkeypatch):
+    monkeypatch.setattr(
+        forward_runner,
+        "build_abcs_signals",
+        lambda *args, **kwargs: pytest.fail("later context candle must not reach signal engine"),
+    )
+    candles = _candles()
+    candles["1h"] = [{
+        "timestamp": 36_000_000,
+        "close_time": 39_599_999,
+        "open": 100.0,
+        "high": 102.0,
+        "low": 99.0,
+        "close": 101.0,
+        "volume": 10.0,
+    }]
+    observed_at = datetime.fromtimestamp(39_599_999 / 1000, tz=UTC)
+    with pytest.raises(ValueError, match="future candle"):
+        forward_runner.evaluate_forward_snapshot(
+            symbol="BTCUSDT",
+            timeframe="15m",
+            candles=candles,
+            live_price=101.0,
+            observed_at=observed_at,
+            run_id="test-run",
+            source_sha="abc123",
+            scanner="major_liquidity",
+            scanner_role="major_liquidity",
+        )
