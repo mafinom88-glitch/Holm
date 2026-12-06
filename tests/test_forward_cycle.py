@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from holm import forward_cycle
+from holm.engine_runtime import DISCOVERY_ENGINE_NAMES
 
 INTERVAL_MS = {
     "15m": 900_000,
@@ -206,3 +207,47 @@ def test_capture_window_start_boundaries_fails_if_any_timeframe_is_missing(monke
             observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
             max_workers=1,
         )
+
+def test_default_forward_assignments_cover_curated_20_and_15_scanner_roles():
+    assignments = forward_cycle.default_forward_assignments()
+    assert len(assignments) == 20
+    assert list(assignments)[:4] == ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]
+    assert all(
+        assignments[symbol]["scanner_role"] == "major_liquidity"
+        for symbol in ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")
+    )
+    discovery = {
+        assignment["scanner"]
+        for assignment in assignments.values()
+        if assignment["scanner_role"] == "discovery"
+    }
+    assert discovery.issubset(set(DISCOVERY_ENGINE_NAMES))
+    assert len(discovery) == 13
+
+
+def test_dynamic_high_volatility_assignment_matches_top_two_non_major_ranges():
+    candles = {}
+    ranges = {"AAAUSDT": 2.0, "BBBUSDT": 20.0, "CCCUSDT": 10.0}
+    for symbol, range_pct in ranges.items():
+        rows = []
+        for index in range(96):
+            open_ms = index * INTERVAL_MS["15m"]
+            half_range = range_pct / 2
+            rows.append({
+                "timestamp": open_ms,
+                "close_time": open_ms + INTERVAL_MS["15m"] - 1,
+                "open": 100.0,
+                "high": 100.0 + half_range,
+                "low": 100.0 - half_range,
+                "close": 100.0,
+                "volume": 10.0,
+            })
+        candles[symbol] = {"15m": rows}
+    close_ms = 96 * INTERVAL_MS["15m"] - 1
+    assignments = forward_cycle._high_volatility_assignments(candles, set())
+    assert assignments[close_ms] == {"BBBUSDT", "CCCUSDT"}
+
+
+def test_default_forward_assignments_reject_empty_custom_universe():
+    with pytest.raises(ValueError, match="non-empty"):
+        forward_cycle.default_forward_assignments([])
