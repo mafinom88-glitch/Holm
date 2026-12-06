@@ -160,9 +160,25 @@ def test_forward_cycle_catches_up_every_unprocessed_closed_signal_candle(monkeyp
     )
     client.close()
 
-    assert len(result["candidate_events"]) == 10
-    assert result["coverage"]["BTCUSDT"]["processed_signal_count"]["15m"] == 2
-    assert result["processed_boundaries"]["BTCUSDT"]["15m"] == last_open
+    first_unprocessed = first_open + 38 * interval
+    assert len(result["candidate_events"]) == 8
+    assert result["coverage"]["BTCUSDT"]["processed_signal_count"]["15m"] == 1
+    assert result["processed_boundaries"]["BTCUSDT"]["15m"] == first_unprocessed
+
+    next_client = _client()
+    next_result = forward_cycle.run_forward_cycle(
+        {"BTCUSDT": {"scanner": "major_liquidity", "scanner_role": "major_liquidity"}},
+        observed_at=datetime.fromtimestamp(CUTOFF_MS / 1000, tz=UTC),
+        run_id="catch-up-2",
+        source_sha="c" * 40,
+        client=next_client,
+        max_workers=1,
+        agg_trade_weight_per_minute=120_000,
+        last_processed_ms=result["processed_boundaries"],
+    )
+    next_client.close()
+    assert len(next_result["candidate_events"]) == 2
+    assert next_result["processed_boundaries"]["BTCUSDT"]["15m"] == last_open
     assert sum(1 for timeframe, _ in seen if timeframe == "15m") == 2
 
 
