@@ -252,11 +252,11 @@ def fetch_aggregate_trades(
                 return None
             params: dict[str, Any] = {
                 "symbol": normalized_symbol,
-                "startTime": start_ms,
-                "endTime": end_ms,
                 "limit": limit,
             }
-            if from_id is not None:
+            if from_id is None:
+                params.update({"startTime": start_ms, "endTime": end_ms})
+            else:
                 params["fromId"] = from_id
             response = http.get(FUTURES_AGGTRADES_URL, params=params)
             response.raise_for_status()
