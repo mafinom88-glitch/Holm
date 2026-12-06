@@ -157,3 +157,47 @@ def test_next_bar_open_rejects_missing_following_candle():
 
     with pytest.raises(IndexError, match="following candle"):
         _runner._next_bar_open([{"open": 100.0, "close": 105.0}], 0)
+
+def test_split_diagnostics_and_quality_threshold_sensitivity_are_time_separated():
+    from holm.research import SimulatedTrade
+
+    rows = [
+        SimulatedTrade(
+            variant="B", symbol="BTCUSDT", timeframe="1h",
+            signal_timestamp_ms=100, regime="range", scanner="major_liquidity",
+            outcome="WIN", net_r=2.0, net_bps=150.0, bars_held=3,
+            false_positive=False, quality_score=88, readiness_score=100,
+            plan_risk_reward=2.0,
+        ),
+        SimulatedTrade(
+            variant="B", symbol="ETHUSDT", timeframe="15m",
+            signal_timestamp_ms=200, regime="high_volatility", scanner="discovery_01",
+            outcome="LOSS", net_r=-1.0, net_bps=-80.0, bars_held=2,
+            false_positive=True, quality_score=80, readiness_score=100,
+            plan_risk_reward=1.8,
+        ),
+        SimulatedTrade(
+            variant="B", symbol="SOLUSDT", timeframe="1h",
+            signal_timestamp_ms=300, regime="bull", scanner="discovery_02",
+            outcome="WIN", net_r=1.5, net_bps=120.0, bars_held=4,
+            false_positive=False, quality_score=90, readiness_score=100,
+            plan_risk_reward=2.2,
+        ),
+    ]
+
+    diagnostics = _runner._chronological_segment_diagnostics(
+        rows, train_end_ms=150, validation_end_ms=250, risk_per_trade_pct=1.0,
+    )
+    assert diagnostics["splits"]["train"]["overall"]["B"]["closed"] == 1
+    assert diagnostics["splits"]["validation"]["timeframe"]["15m"]["B"]["losses"] == 1
+    assert diagnostics["splits"]["out_of_sample"]["regime"]["bull"]["B"]["wins"] == 1
+
+    sensitivity = _runner._quality_threshold_sensitivity(
+        rows, train_end_ms=150, validation_end_ms=250,
+        risk_per_trade_pct=1.0, thresholds=(75, 85),
+    )
+    assert sensitivity["splits"]["train"]["85"]["B"]["closed"] == 1
+    assert sensitivity["splits"]["validation"]["85"] == {}
+    assert sensitivity["splits"]["out_of_sample"]["85"]["B"]["closed"] == 1
+    assert "not a win probability" in sensitivity["interpretation"]
+
