@@ -2,19 +2,24 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+import hashlib
+import json
 from math import isfinite
 from typing import Any
 
 import httpx
 
 from holm.forward_market_data import (
+    AggTradeBudget,
     capture_cutoff_ms,
+    fetch_aggregate_trades,
     fetch_closed_klines,
     fetch_next_bar_open,
 )
 from holm.engine_runtime import discovery_engine_assignments
 from holm.forward_runner import evaluate_forward_snapshot, point_in_time_context
 from holm.research import TIMEFRAME_MS
+from holm.hybrid import summarize_aggregate_trades
 from holm.scanner import MAJOR_CRYPTO_PRIORITY
 
 TIMEFRAMES = ("15m", "1h", "4h", "1d")
@@ -92,6 +97,7 @@ def run_forward_cycle(
     candle_limit: int = 500,
     max_workers: int = MAX_WORKERS,
     last_processed_ms: dict[str, dict[str, int]] | None = None,
+    agg_trade_weight_per_minute: int = 1200,
 ) -> dict[str, Any]:
     """Collect a complete point-in-time USD-M cycle and evaluate paired B/D candidates.
 
@@ -111,6 +117,8 @@ def run_forward_cycle(
         )
     if not 1 <= max_workers <= MAX_WORKERS:
         raise ValueError(f"max_workers must be between 1 and {MAX_WORKERS}")
+    if agg_trade_weight_per_minute <= 0:
+        raise ValueError("aggregate-trade weight rate must be positive")
 
     normalized: dict[str, dict[str, str]] = {}
     for symbol, assignment in assignments.items():
@@ -131,6 +139,9 @@ def run_forward_cycle(
     http = client or httpx.Client(
         timeout=20.0,
         limits=httpx.Limits(max_connections=max_workers, max_keepalive_connections=max_workers),
+    )
+    agg_trade_budget = AggTradeBudget(
+        max_weight=6000, weight_per_minute=agg_trade_weight_per_minute
     )
 
     def collect_symbol(symbol: str) -> tuple[str, dict[str, list[dict[str, Any]]]]:
@@ -175,6 +186,7 @@ def run_forward_cycle(
         processed_boundaries: dict[str, int] = {}
         processed_counts: dict[str, int] = {}
         scanner_by_signal: dict[str, list[dict[str, Any]]] = {}
+        flow_cache: dict[tuple[int, int], tuple[dict[str, Any] | None, str, str]] = {}
         prior_by_timeframe = (last_processed_ms or {}).get(symbol, {})
         for timeframe in TIMEFRAMES:
             prior_open = prior_by_timeframe.get(timeframe)
@@ -257,6 +269,44 @@ def run_forward_cycle(
                     raise ValueError(
                         f"{symbol} {timeframe}: first next-bar open is missing"
                     )
+                recent_15m = context.get("15m")
+                if not recent_15m:
+                    raise ValueError(
+                        f"{symbol} {timeframe}: 15m context is required for frozen flow inputs"
+                    )
+                flow_candle = recent_15m[-1]
+                flow_key = (
+                    int(flow_candle["timestamp"]), int(flow_candle["close_time"])
+                )
+                if flow_key not in flow_cache:
+                    trades = fetch_aggregate_trades(
+                        symbol,
+                        flow_key[0],
+                        flow_key[1],
+                        client=http,
+                        budget=agg_trade_budget,
+                        max_pages=10,
+                    )
+                    if trades is None:
+                        raise ValueError(
+                            f"{symbol} {timeframe}: aggregate-trade window incomplete "
+                            "or cycle budget exhausted"
+                        )
+                    flow_hash = hashlib.sha256(
+                        json.dumps(
+                            trades, sort_keys=True, separators=(",", ":"),
+                            ensure_ascii=False, allow_nan=False,
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    flow_summary = summarize_aggregate_trades(trades)
+                    flow_status = "COMPLETE" if flow_summary is not None else "NO_TRADES"
+                    flow_cache[flow_key] = (flow_summary, flow_hash, flow_status)
+                flow_summary, flow_hash, flow_status = flow_cache[flow_key]
+                order_flow = {"15m": flow_summary} if flow_summary is not None else None
+                quote_volume_usdt = sum(
+                    float(row.get("quote_volume", 0.0))
+                    for row in recent_15m[-96:]
+                )
                 entry_prices[timeframe] = entry_price
                 scanner_by_signal[timeframe].append({
                     "signal_candle_open_ms": signal_open_ms,
@@ -273,6 +323,10 @@ def run_forward_cycle(
                     source_sha=source_sha,
                     scanner=scanner,
                     scanner_role=scanner_role,
+                    order_flow=order_flow,
+                    order_flow_source_sha256=flow_hash,
+                    order_flow_status=flow_status,
+                    quote_volume_usdt=quote_volume_usdt,
                 ))
                 processed_boundaries[timeframe] = signal_open_ms
                 processed_counts[timeframe] += 1
