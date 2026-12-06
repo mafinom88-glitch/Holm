@@ -4,7 +4,6 @@ import httpx
 import pytest
 
 from holm.forward_market_data import (
-    FUTURES_KLINES_URL,
     capture_cutoff_ms,
     fetch_closed_klines,
 )
