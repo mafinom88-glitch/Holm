@@ -201,3 +201,26 @@ def test_fetch_aggregate_trades_rejects_invalid_window_and_trade_fields():
         "BTCUSDT", 1000, 2000, client=client
     ) is None
     client.close()
+
+
+def test_fetch_closed_klines_overfetches_open_candle_to_return_latest_closed_boundary():
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=[
+            _row(900000, 1799999),
+            _row(1800000, 2699999),
+        ])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    rows = fetch_closed_klines(
+        "BTCUSDT", "15m", cutoff_ms=2000000, limit=1, client=client
+    )
+    client.close()
+
+    assert len(rows) == 1
+    assert rows[0]["timestamp"] == 900000
+    assert rows[0]["close_time"] == 1799999
+    assert requests[0].url.params["limit"] == "2"
+    assert requests[0].url.params["endTime"] == "2000000"
