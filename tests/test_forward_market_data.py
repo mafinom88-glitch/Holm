@@ -163,6 +163,29 @@ def test_fetch_aggregate_trades_uses_public_usdm_endpoint_and_paginates():
     assert "endTime" not in requests[1].url.params
 
 
+def test_fetch_aggregate_trades_handles_more_than_ten_dense_pages():
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        page = len(requests)
+        timestamp = 1000 + page
+        return httpx.Response(200, json=[
+            {"a": page, "p": "100", "q": "1", "T": timestamp, "m": False}
+        ])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    trades = fetch_aggregate_trades(
+        "BTCUSDT", 1000, 1012, client=client, limit=1, max_pages=12
+    )
+    client.close()
+
+    assert trades is not None
+    assert len(trades) == 12
+    assert len(requests) == 12
+    assert requests[-1].url.params["fromId"] == "12"
+
+
 def test_fetch_aggregate_trades_returns_none_when_page_budget_cannot_prove_completeness():
     client = httpx.Client(transport=httpx.MockTransport(
         lambda request: httpx.Response(200, json=[
