@@ -59,7 +59,7 @@ jobs:
       - name: Check out the CI-verified frozen research source
         uses: actions/checkout@v5
         with:
-          ref: 553a392c00cef2d1a0b159b5a0ac2d90886044a7
+          ref: 61e33c77c1088ebe8177f8e5842dd965f2a48cd5
           fetch-depth: 0
           persist-credentials: false
 
