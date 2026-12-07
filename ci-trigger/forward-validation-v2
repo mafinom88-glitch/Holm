@@ -1,2 +1,3 @@
 Temporary path trigger for the isolated fresh forward-validation window. This file contains no runtime code and is not used by Holm production.
 Trigger commit: 2026-12-07 PR #73 merged; run isolated-state validation.
+Second-cycle trigger: verify persisted cursor and manifest resume without duplicate initialization.
