@@ -77,8 +77,8 @@ jobs:
           test -n "$HOLM_VPS_KNOWN_HOSTS"
           mkdir -p "$HOME/.ssh"
           chmod 700 "$HOME/.ssh"
-          printf '%s\\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_forward"
-          printf '%s\\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_forward"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/holm_forward" "$HOME/.ssh/known_hosts"
 
       - name: Verify Binance access from VPS and run isolated research cycle
