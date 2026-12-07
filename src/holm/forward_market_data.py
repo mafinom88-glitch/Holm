@@ -44,7 +44,11 @@ def fetch_closed_klines(
             FUTURES_KLINES_URL,
             params={
                 "symbol": normalized_symbol, "interval": interval,
-                "endTime": cutoff_ms, "limit": limit,
+                "endTime": cutoff_ms,
+                # Binance may return the currently-open candle as the single
+                # row when limit=1. Over-fetch one row so closed-candle
+                # filtering can still return the most recent completed candle.
+                "limit": min(limit + 1, MAX_LIMIT),
                 **({"startTime": start_ms} if start_ms is not None else {}),
             },
         )
@@ -86,7 +90,9 @@ def fetch_closed_klines(
         if start_ms is not None and timestamp < start_ms:
             continue
         rows[timestamp] = {"timestamp": timestamp, **values}
-    return [rows[key] for key in sorted(rows)]
+    ordered = [rows[key] for key in sorted(rows)]
+    # Preserve the public API's requested result count after over-fetching.
+    return ordered[-limit:]
 
 
 def fetch_futures_price(
