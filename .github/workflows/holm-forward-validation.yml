@@ -61,36 +61,98 @@ jobs:
         with:
           ref: 553a392c00cef2d1a0b159b5a0ac2d90886044a7
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Capture exact source revision
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install Holm and research dependencies
-        run: pip install -e ".[dev]"
-
-      - name: Initialize or manually advance the confirmed forward window
-        if: github.event_name == 'workflow_dispatch'
+      - name: Prepare strict SSH configuration
         env:
-          HOLM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
-        run: >-
-          python scripts/run_forward_validation_cycle.py
-          --confirm-public-data-only true
-          --data-branch forward-ledger-data
+          HOLM_VPS_SSH_KEY: ${{ secrets.HOLM_VPS_SSH_KEY }}
+          HOLM_VPS_KNOWN_HOSTS: ${{ secrets.HOLM_VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_SSH_KEY"
+          test -n "$HOLM_VPS_KNOWN_HOSTS"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_forward"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/holm_forward" "$HOME/.ssh/known_hosts"
 
-      - name: Advance an already initialized window
-        if: github.event_name == 'schedule'
+      - name: Verify Binance access from VPS and run isolated research cycle
         env:
+          HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
+          HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
+          GH_TOKEN: ${{ github.token }}
           HOLM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
-        run: >-
-          python scripts/run_forward_validation_cycle.py
-          --confirm-public-data-only true
-          --data-branch forward-ledger-data
-          --require-existing-window
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_HOST"
+          test -n "$HOLM_VPS_USER"
+          test -n "$GH_TOKEN"
+          SSH=(ssh -i "$HOME/.ssh/holm_forward" -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15)
+          TARGET="$HOLM_VPS_USER@$HOLM_VPS_HOST"
+          REMOTE_DIR="/tmp/holm-forward-validation-$RUN_ID-$RUN_ATTEMPT"
+          "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
+          printf '%s' "$GH_TOKEN" | "${SSH[@]}" "$TARGET" "umask 077; cat > '$REMOTE_DIR/token'"
+          "${SSH[@]}" "$TARGET" \
+            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+          set -euo pipefail
+          WORKSPACE="$REMOTE_DIR/source"
+          VENV="$REMOTE_DIR/venv"
+          cleanup() {
+            if [ -d "$WORKSPACE/.git" ]; then
+              git -C "$WORKSPACE" remote set-url origin https://github.com/mafinom88-glitch/Holm.git >/dev/null 2>&1 || true
+            fi
+            rm -rf "$REMOTE_DIR"
+          }
+          trap cleanup EXIT
+
+          echo "Checking public Binance USD-M Futures connectivity from VPS..."
+          HTTP_CODE="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+            --output "$REMOTE_DIR/binance-response.txt" \
+            --write-out '%{http_code}' https://fapi.binance.com/fapi/v1/ping)"
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "VPS_BINANCE_PREFLIGHT_FAILED: HTTP $HTTP_CODE"
+            cat "$REMOTE_DIR/binance-response.txt" || true
+            exit 31
+          fi
+          echo "VPS_BINANCE_PREFLIGHT_OK: HTTP 200"
+
+          TOKEN="$(cat "$REMOTE_DIR/token")"
+          test -n "$TOKEN"
+          git clone --quiet "https://x-access-token:${TOKEN}@github.com/mafinom88-glitch/Holm.git" "$WORKSPACE"
+          unset TOKEN
+          git -C "$WORKSPACE" checkout --quiet --detach "$HOLM_SOURCE_SHA"
+          ACTUAL_SHA="$(git -C "$WORKSPACE" rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "$HOLM_SOURCE_SHA"
+
+          python3.12 -m venv "$VENV"
+          "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
+          "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE[dev]"
+
+          REQUIRE_WINDOW=""
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            REQUIRE_WINDOW="--require-existing-window"
+          fi
+          cd "$WORKSPACE"
+          GITHUB_ACTIONS=true \
+          GITHUB_WORKSPACE="$WORKSPACE" \
+          HOLM_SOURCE_SHA="$ACTUAL_SHA" \
+          GITHUB_RUN_ID="$RUN_ID" \
+          GITHUB_RUN_ATTEMPT="$RUN_ATTEMPT" \
+            "$VENV/bin/python" scripts/run_forward_validation_cycle.py \
+              --confirm-public-data-only true \
+              --data-branch forward-ledger-data \
+              $REQUIRE_WINDOW
+
+          echo "VPS_FORWARD_VALIDATION_CYCLE_COMPLETED"
+          REMOTE
