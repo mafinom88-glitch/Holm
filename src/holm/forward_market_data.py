@@ -244,7 +244,7 @@ def fetch_aggregate_trades(
         raise ValueError("only USD-M USDT symbols are supported")
     if start_ms < 0 or end_ms < start_ms or end_ms - start_ms >= 3_600_000:
         raise ValueError("aggregate-trade window must be non-negative and shorter than one hour")
-    if not 1 <= limit <= 1000 or not 1 <= max_pages <= 10:
+    if not 1 <= limit <= 1000 or not 1 <= max_pages <= 100:
         raise ValueError("invalid aggregate-trade pagination limits")
 
     own_client = client is None
