@@ -1,6 +1,9 @@
 name: Holm forward validation (research only)
 
 on:
+  push:
+    branches: ["main"]
+    paths: ["ci-trigger/forward-validation-v2"]
   workflow_dispatch:
     inputs:
       confirm_public_data_only:
@@ -35,12 +38,12 @@ jobs:
         id: check
         shell: bash
         run: |
-          if ! git ls-remote --exit-code --heads origin refs/heads/forward-ledger-data >/dev/null 2>&1; then
+          if ! git ls-remote --exit-code --heads origin refs/heads/forward-ledger-data-v2 >/dev/null 2>&1; then
             echo "initialized=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags origin refs/heads/forward-ledger-data:refs/remotes/origin/forward-ledger-data
-          if git cat-file -e refs/remotes/origin/forward-ledger-data:manifests/window-start.json 2>/dev/null; then
+          git fetch --no-tags origin refs/heads/forward-ledger-data-v2:refs/remotes/origin/forward-ledger-data-v2
+          if git cat-file -e refs/remotes/origin/forward-ledger-data-v2:manifests/window-start.json 2>/dev/null; then
             echo "initialized=true" >> "$GITHUB_OUTPUT"
           else
             echo "initialized=false" >> "$GITHUB_OUTPUT"
@@ -51,6 +54,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.confirm_public_data_only == true)
       || (github.event_name == 'schedule' && needs.inspect-window.outputs.initialized == 'true')
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -151,7 +155,7 @@ jobs:
           GITHUB_RUN_ATTEMPT="$RUN_ATTEMPT" \
             "$VENV/bin/python" scripts/run_forward_validation_cycle.py \
               --confirm-public-data-only true \
-              --data-branch forward-ledger-data \
+              --data-branch forward-ledger-data-v2 \
               $REQUIRE_WINDOW
 
           echo "VPS_FORWARD_VALIDATION_CYCLE_COMPLETED"
