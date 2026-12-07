@@ -1,0 +1,144 @@
+name: Holm CI
+
+on:
+  push:
+    branches: ["main", "deployment/**", "strategy/**", "fix/**"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holm-ci-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Ruff
+        run: ruff check .
+      - name: Tests
+        run: pytest -q
+      - name: Validate deployment scripts
+        run: |
+          test -s scripts/setup-vps-env.sh
+          test -s scripts/configure-github-deploy-termux.sh
+          bash -n scripts/setup-vps-env.sh
+          bash -n scripts/configure-github-deploy-termux.sh
+      - name: Validate Docker Compose
+        run: |
+          cp .env.example .env
+          docker compose -p holm config --quiet
+          rm -f .env
+      - name: Build container image
+        run: docker build -t holm-ci:validation .
+
+  deploy:
+    name: Deploy tested main commit to VPS
+    needs: test
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.HOLM_DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the exact tested commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Prepare strict SSH configuration
+        env:
+          HOLM_VPS_SSH_KEY: ${{ secrets.HOLM_VPS_SSH_KEY }}
+          HOLM_VPS_KNOWN_HOSTS: ${{ secrets.HOLM_VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_SSH_KEY"
+          test -n "$HOLM_VPS_KNOWN_HOSTS"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_deploy"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/holm_deploy" "$HOME/.ssh/known_hosts"
+
+      - name: Package source without secrets
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/holm-source.tar.gz" \
+            --exclude=.git --exclude=.env --exclude=.venv \
+            --exclude=__pycache__ --exclude=.pytest_cache .
+
+      - name: Transfer and deploy only to ~/Holm
+        env:
+          HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
+          HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_HOST"
+          test -n "$HOLM_VPS_USER"
+          SSH=(ssh -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
+          SCP=(scp -i "$HOME/.ssh/holm_deploy" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes)
+          "${SCP[@]}" "$RUNNER_TEMP/holm-source.tar.gz" \
+            "$HOLM_VPS_USER@$HOLM_VPS_HOST:/tmp/holm-source.tar.gz"
+          "${SSH[@]}" "$HOLM_VPS_USER@$HOLM_VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          APP_DIR="$HOME/Holm"
+          mkdir -p "$APP_DIR"
+          tar -xzf /tmp/holm-source.tar.gz -C "$APP_DIR"
+          rm -f /tmp/holm-source.tar.gz
+          if [ ! -s "$APP_DIR/.env" ]; then
+            echo "Holm deployment blocked: create $APP_DIR/.env first."
+            exit 20
+          fi
+          chmod 600 "$APP_DIR/.env"
+          cd "$APP_DIR"
+          if docker info >/dev/null 2>&1; then
+            DOCKER=(docker)
+          elif sudo -n docker info >/dev/null 2>&1; then
+            DOCKER=(sudo -n docker)
+          else
+            echo "Docker is unavailable to this SSH user (directly or via passwordless sudo)."
+            exit 22
+          fi
+          "${DOCKER[@]}" compose -p holm config --quiet
+          if "${DOCKER[@]}" image inspect holm-market-analyst:latest >/dev/null 2>&1; then
+            "${DOCKER[@]}" tag holm-market-analyst:latest holm-market-analyst:rollback
+          fi
+          "${DOCKER[@]}" compose -p holm build
+          if ! "${DOCKER[@]}" compose -p holm up -d --force-recreate; then
+            echo "New Holm container could not start; attempting rollback."
+            if "${DOCKER[@]}" image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
+              "${DOCKER[@]}" tag holm-market-analyst:rollback holm-market-analyst:latest
+              "${DOCKER[@]}" compose -p holm up -d --force-recreate || true
+            fi
+            "${DOCKER[@]}" compose -p holm logs --tail=100 || true
+            exit 21
+          fi
+          for attempt in $(seq 1 8); do
+            HEALTH="$("${DOCKER[@]}" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+            [ "$HEALTH" = "healthy" ] && break
+            sleep 5
+          done
+          RUNNING="$("${DOCKER[@]}" inspect -f '{{.State.Running}}' holm-market-analyst 2>/dev/null || true)"
+          HEALTH="$("${DOCKER[@]}" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' holm-market-analyst 2>/dev/null || true)"
+          if [ "$RUNNING" != "true" ] || [ "$HEALTH" != "healthy" ]; then
+            echo "New Holm container failed health verification; attempting rollback."
+            "${DOCKER[@]}" compose -p holm logs --tail=100 || true
+            if "${DOCKER[@]}" image inspect holm-market-analyst:rollback >/dev/null 2>&1; then
+              "${DOCKER[@]}" tag holm-market-analyst:rollback holm-market-analyst:latest
+              "${DOCKER[@]}" compose -p holm up -d --force-recreate
+            fi
+            exit 21
+          fi
+          "${DOCKER[@]}" compose -p holm ps
+          REMOTE
