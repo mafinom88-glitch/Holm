@@ -605,7 +605,9 @@ def _score(evidence: list[StrategyEvidence], weights: dict[str, float]
     normalized = weighted / total_weight if total_weight else 0.0
     # Quality measures evidence strength, not bullish/bearish polarity.
     # Mirrored BUY and SELL evidence must receive the same quality score.
-    quality = round(50 + 50 * abs(max(-1.0, min(1.0, normalized))))
+    quality = 50 if conflict else round(
+        50 + 50 * abs(max(-1.0, min(1.0, normalized)))
+    )
     direction = "NEUTRAL" if conflict or abs(normalized) < 0.12 else (
         "BUY" if normalized > 0 else "SELL"
     )
