@@ -1,0 +1,56 @@
+name: Holm forward validation (manual, research only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_public_data_only:
+        description: Confirm public Binance USD-M data only; no trading, Telegram, or production writes
+        required: true
+        type: boolean
+        default: false
+      data_branch:
+        description: Dedicated branch for the append-only research ledger
+        required: true
+        type: string
+        default: forward-ledger-data
+
+permissions:
+  contents: write
+
+concurrency:
+  group: holm-forward-validation-data-branch
+  cancel-in-progress: false
+
+jobs:
+  forward-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout frozen source revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Holm and research dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run one confirmed public-data-only cycle
+        env:
+          GITHUB_ACTIONS: "true"
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          GITHUB_SHA: ${{ github.sha }}
+          HOLM_SOURCE_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: >-
+          python scripts/run_forward_validation_cycle.py
+          --confirm-public-data-only "${{ inputs.confirm_public_data_only }}"
+          --data-branch "${{ inputs.data_branch }}"
