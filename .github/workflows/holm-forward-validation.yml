@@ -11,6 +11,16 @@ on:
         required: true
         type: boolean
         default: false
+      source_ref:
+        description: Exact research source branch or commit to test on the VPS
+        required: true
+        type: string
+        default: fix/direction-neutral-quality-score
+      data_branch:
+        description: Isolated append-only research ledger branch (letters, digits, dot, underscore, hyphen only)
+        required: true
+        type: string
+        default: forward-ledger-direction-neutral-v1
   schedule:
     - cron: "*/15 * * * *"
 
@@ -63,7 +73,7 @@ jobs:
       - name: Check out the CI-verified frozen research source
         uses: actions/checkout@v5
         with:
-          ref: fbe6d57208f34f8df1eaae6fa5c527a6ee8177c6
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || 'fbe6d57208f34f8df1eaae6fa5c527a6ee8177c6' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -94,12 +104,17 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
+          DATA_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.data_branch || 'forward-ledger-data-v2' }}
         shell: bash
         run: |
           set -euo pipefail
           test -n "$HOLM_VPS_HOST"
           test -n "$HOLM_VPS_USER"
           test -n "$GH_TOKEN"
+          if [[ ! "$DATA_BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$ ]]; then
+            echo "Invalid isolated data branch name"
+            exit 2
+          fi
           SSH=(ssh -i "$HOME/.ssh/holm_forward" -o IdentitiesOnly=yes
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
             -o ConnectTimeout=15)
@@ -108,7 +123,7 @@ jobs:
           "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
           printf '%s' "$GH_TOKEN" | "${SSH[@]}" "$TARGET" "umask 077; cat > '$REMOTE_DIR/token'"
           "${SSH[@]}" "$TARGET" \
-            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' DATA_BRANCH='$DATA_BRANCH' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
           set -euo pipefail
           WORKSPACE="$REMOTE_DIR/source"
           VENV="$REMOTE_DIR/venv"
@@ -155,7 +170,7 @@ jobs:
           GITHUB_RUN_ATTEMPT="$RUN_ATTEMPT" \
             "$VENV/bin/python" scripts/run_forward_validation_cycle.py \
               --confirm-public-data-only true \
-              --data-branch forward-ledger-data-v2 \
+              --data-branch "$DATA_BRANCH" \
               $REQUIRE_WINDOW
 
           echo "VPS_FORWARD_VALIDATION_CYCLE_COMPLETED"
