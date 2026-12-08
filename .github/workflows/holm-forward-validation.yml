@@ -53,8 +53,23 @@ jobs:
             exit 0
           fi
           git fetch --no-tags origin refs/heads/forward-ledger-direction-neutral-v1:refs/remotes/origin/forward-ledger-direction-neutral-v1
-          if git cat-file -e refs/remotes/origin/forward-ledger-direction-neutral-v1:manifests/window-start.json 2>/dev/null; then
-            echo "initialized=true" >> "$GITHUB_OUTPUT"
+          MANIFEST_REF="refs/remotes/origin/forward-ledger-direction-neutral-v1"
+          if git cat-file -e "$MANIFEST_REF:manifests/window-start.json" 2>/dev/null; then
+            git show "$MANIFEST_REF:manifests/window-start.json" > /tmp/holm-window-start.json
+            python - <<'PY'
+          import json
+          from datetime import UTC, datetime, timedelta
+          from pathlib import Path
+          manifest = json.loads(Path("/tmp/holm-window-start.json").read_text())
+          started = datetime.fromisoformat(manifest["observed_at_utc"])
+          if started.tzinfo is None:
+              raise SystemExit("window-start timestamp must be timezone-aware")
+          age = datetime.now(UTC) - started.astimezone(UTC)
+          active = timedelta(0) <= age < timedelta(hours=2)
+          with open("$GITHUB_OUTPUT", "a") as output:
+              output.write(f"initialized={'true' if active else 'false'}\\n")
+          print(f"Forward validation window age: {age}; active={active}")
+          PY
           else
             echo "initialized=false" >> "$GITHUB_OUTPUT"
           fi
