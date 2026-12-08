@@ -68,7 +68,7 @@ jobs:
           age = datetime.now(UTC) - started.astimezone(UTC)
           active = timedelta(0) <= age < timedelta(hours=2)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"initialized={'true' if active else 'false'}\\n")
+              output.write(f"initialized={'true' if active else 'false'}\n")
           print(f"Forward validation window age: {age}; active={active}")
           PY
           else
