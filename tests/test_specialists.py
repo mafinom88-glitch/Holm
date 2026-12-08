@@ -14,7 +14,7 @@ from holm.specialists import (
 def _candles(count: int = 60) -> list[dict[str, float]]:
     return [
         {
-            "open": 100.0,
+            "open": 99.5,
             "high": 101.0,
             "low": 99.0,
             "close": 100.0,
@@ -68,7 +68,9 @@ def test_auction_volume_abstains_without_volume_expansion():
 
 def test_order_flow_missing_or_incomplete_is_abstention():
     assert order_flow_specialist(None).status == "ABSTAIN"
-    assert order_flow_specialist({"complete": False, "delta": 20, "total_volume": 100}).status == "ABSTAIN"
+    assert order_flow_specialist(
+        {"complete": False, "delta": 20, "total_volume": 100}
+    ).status == "ABSTAIN"
 
 
 def test_order_flow_requires_complete_aggregate_and_directional_delta():
