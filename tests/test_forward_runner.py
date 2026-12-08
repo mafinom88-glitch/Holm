@@ -45,7 +45,11 @@ def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypat
     monkeypatch.setattr(
         forward_runner,
         "evaluate_hybrid",
-        lambda *args, **kwargs: SimpleNamespace(evidence=(), weights={}, unavailable=()),
+        lambda *args, **kwargs: SimpleNamespace(
+            evidence=(), weights={}, unavailable=(), regime="normal",
+            scanner_role="major_liquidity", direction="BUY", conflict=False,
+            adaptive_quality_score=71, fixed_quality_score=70,
+        ),
     )
     monkeypatch.setattr(
         forward_runner, "diagnose_evidence",
@@ -69,7 +73,10 @@ def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypat
     assert events[0]["candle_snapshot_sha256"] == events[1]["candle_snapshot_sha256"]
     assert events[0]["entry_observation_price"] == 101.5
     assert events[1]["entry_observation_price"] == 101.5
-    assert events[0]["hybrid_diagnostics"]["family_coverage_ratio"] == 0.0
+    assert events[0]["hybrid_diagnostics"]["adaptive"]["family_coverage_ratio"] == 0.0
+    assert events[0]["hybrid_diagnostics"]["fixed"]["family_coverage_ratio"] == 0.0
+    assert events[0]["hybrid_diagnostics"]["fixed_quality_score"] == 70
+    assert events[0]["hybrid_diagnostics"]["adaptive_quality_score"] == 71
     assert events[0]["hybrid_diagnostics"] == events[1]["hybrid_diagnostics"]
     assert seen["kwargs"]["live_price"] == 101.5
     assert seen["kwargs"]["scanner_role"] == "major_liquidity"
