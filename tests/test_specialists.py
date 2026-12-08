@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from holm.specialists import (
-    audit_specialists,
     auction_volume_specialist,
+    audit_specialists,
     ict_liquidity_specialist,
     order_flow_specialist,
     risk_plan_specialist,
