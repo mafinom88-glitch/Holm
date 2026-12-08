@@ -5,7 +5,8 @@ from math import isfinite
 from typing import Any
 
 from holm.forward_validation import build_candidate_events
-from holm.hybrid import _strategy_evidence
+from holm.hybrid import _strategy_evidence, evaluate_hybrid
+from holm.hybrid_diagnostics import diagnose_evidence
 from holm.research import TIMEFRAME_MS, build_abcs_signals
 
 
@@ -139,7 +140,17 @@ def evaluate_forward_snapshot(
         precomputed_evidence=evidence,
     )
     fixed_b = signals["B"]
-    return build_candidate_events(
+    hybrid = evaluate_hybrid(
+        candles,
+        order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
+        precomputed_evidence=evidence,
+    )
+    diagnostics = diagnose_evidence(
+        hybrid.evidence, hybrid.weights, hybrid.unavailable
+    )
+    events = build_candidate_events(
         symbol=symbol,
         timeframe=timeframe,
         signal_candle_open_ms=signal_open_ms,
@@ -155,3 +166,6 @@ def evaluate_forward_snapshot(
         order_flow_status=order_flow_status,
         quote_volume_usdt=quote_volume_usdt,
     )
+    for event in events:
+        event["hybrid_diagnostics"] = diagnostics
+    return events
