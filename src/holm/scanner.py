@@ -48,6 +48,7 @@ def _combine_timeframes(
                 cautions=["بيانات هذا الفريم غير متاحة؛ بقية الفريمات حُللت بشكل مستقل"],
                 status="NO_DATA",
             )
+            per_timeframe[timeframe].specialist_diagnostics = audit_specialists([])
             continue
 
         plan = None
