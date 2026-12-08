@@ -125,7 +125,10 @@ def order_flow_specialist(
         complete = flow.get("complete") is True
         delta = float(flow["delta"])
         total = float(flow["total_volume"])
-        if not complete or not isfinite(delta) or not isfinite(total) or total <= 0:
+        if (
+            not complete or not isfinite(delta) or not isfinite(total)
+            or total <= 0 or abs(delta) > total
+        ):
             return _abstain("order_flow", "order_flow_incomplete_or_invalid")
     except (KeyError, TypeError, ValueError, OverflowError):
         return _abstain("order_flow", "order_flow_incomplete_or_invalid")
@@ -179,8 +182,11 @@ def risk_plan_specialist(
         stop = float(plan["stop_loss"])
         target = float(plan["take_profit"])
         declared_rr = float(plan["risk_reward"])
-        if not all(isfinite(value) and value > 0 for value in (low, high, stop, target)):
-            raise ValueError("invalid_price")
+        if not all(
+            isfinite(value) and value > 0
+            for value in (low, high, stop, target, declared_rr)
+        ):
+            raise ValueError("invalid_price_or_reward_risk")
         if direction == "BUY":
             geometry = stop < low <= high < target
             risk, reward = high - stop, target - high
