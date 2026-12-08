@@ -76,6 +76,10 @@ def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
         'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
     )
     assert result.timeframe_analyses['1d'].status == 'NO_DATA'
+    missing_audit = result.timeframe_analyses['1d'].specialist_diagnostics
+    assert missing_audit["mode"] == "SHADOW_ONLY"
+    assert missing_audit["observed_count"] == 0
+    assert missing_audit["abstained_count"] == 6
     assert result.status == 'ALERT_CANDIDATE'
 
 
