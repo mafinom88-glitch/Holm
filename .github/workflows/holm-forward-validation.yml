@@ -15,12 +15,12 @@ on:
         description: Exact research source branch or commit to test on the VPS
         required: true
         type: string
-        default: fix/direction-neutral-quality-score
+        default: strategy/hybrid-evidence-diagnostics-v1
       data_branch:
         description: Isolated append-only research ledger branch (letters, digits, dot, underscore, hyphen only)
         required: true
         type: string
-        default: forward-ledger-direction-neutral-v1
+        default: forward-ledger-hybrid-diagnostics-v3
   schedule:
     - cron: "*/15 * * * *"
 
@@ -38,6 +38,7 @@ jobs:
       contents: read
     outputs:
       initialized: ${{ steps.check.outputs.initialized }}
+      source_sha: ${{ steps.check.outputs.source_sha }}
     steps:
       - name: Check out default branch
         uses: actions/checkout@v5
@@ -48,15 +49,19 @@ jobs:
         id: check
         shell: bash
         run: |
-          if ! git ls-remote --exit-code --heads origin refs/heads/forward-ledger-direction-neutral-v1 >/dev/null 2>&1; then
+          DATA_BRANCH="forward-ledger-hybrid-diagnostics-v3"
+          if ! git ls-remote --exit-code --heads origin "refs/heads/$DATA_BRANCH" >/dev/null 2>&1; then
             echo "initialized=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags origin refs/heads/forward-ledger-direction-neutral-v1:refs/remotes/origin/forward-ledger-direction-neutral-v1
-          MANIFEST_REF="refs/remotes/origin/forward-ledger-direction-neutral-v1"
-          if git cat-file -e "$MANIFEST_REF:manifests/window-start.json" 2>/dev/null; then
-            git show "$MANIFEST_REF:manifests/window-start.json" > /tmp/holm-window-start.json
-            python - <<'PY'
+          git fetch --no-tags origin "refs/heads/$DATA_BRANCH:refs/remotes/origin/$DATA_BRANCH"
+          MANIFEST_REF="refs/remotes/origin/$DATA_BRANCH"
+          if ! git cat-file -e "$MANIFEST_REF:manifests/window-start.json" 2>/dev/null; then
+            echo "initialized=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git show "$MANIFEST_REF:manifests/window-start.json" > /tmp/holm-window-start.json
+          python - <<'PY'
           import json
           import os
           from datetime import UTC, datetime, timedelta
@@ -69,11 +74,13 @@ jobs:
           active = timedelta(0) <= age < timedelta(hours=2)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"initialized={'true' if active else 'false'}\n")
-          print(f"Forward validation window age: {age}; active={active}")
+              if active:
+                  source_sha = manifest.get("source_sha", "")
+                  if not source_sha:
+                      raise SystemExit("active manifest is missing source_sha")
+                  output.write(f"source_sha={source_sha}\n")
+          print(f"Forward validation window age: {age}; active={active}; source_sha={manifest.get('source_sha', 'missing')}")
           PY
-          else
-            echo "initialized=false" >> "$GITHUB_OUTPUT"
-          fi
 
   forward-validation:
     needs: inspect-window
@@ -89,7 +96,7 @@ jobs:
       - name: Check out the CI-verified frozen research source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || '6e2f751ecf038912253b84708f5e6b9a65a33cac' }}
+          ref: ${{ (github.event_name == 'schedule' && needs.inspect-window.outputs.source_sha) || (github.event_name == 'workflow_dispatch' && inputs.source_ref) || '6e2f751ecf038912253b84708f5e6b9a65a33cac' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -120,7 +127,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
-          DATA_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.data_branch || 'forward-ledger-direction-neutral-v1' }}
+          DATA_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.data_branch || 'forward-ledger-hybrid-diagnostics-v3' }}
         shell: bash
         run: |
           set -euo pipefail
