@@ -119,8 +119,10 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
         "limitations": [
             "Shadow diagnostics only; no signal score, eligibility, Telegram, or trading writes.",
             "OHLCV specialists are evaluated on closed candles only.",
-            "Order-flow specialist abstains because this public replay does not fetch aggregate trades.",
-            "This report is an evidence-coverage smoke test, not a profitability or win-rate validation.",
+            "Order-flow specialist abstains because this public replay does not "
+            "fetch aggregate trades.",
+            "This report is an evidence-coverage smoke test, not a "
+            "profitability or win-rate validation.",
         ],
     }
     output.parent.mkdir(parents=True, exist_ok=True)
