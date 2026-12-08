@@ -59,6 +59,22 @@ def point_in_time_context(
     return context
 
 
+
+def _label_order_flow_availability(
+    evidence: tuple[list[Any], list[str], str],
+    order_flow_status: str,
+) -> tuple[list[Any], list[str], str]:
+    """Distinguish a successfully fetched empty trade window from missing data."""
+    items, unavailable, regime = evidence
+    if order_flow_status == "NO_TRADES":
+        unavailable = [
+            item for item in unavailable
+            if item != "15m:true_order_flow_not_fetched"
+        ]
+        unavailable.append("15m:true_order_flow_no_trades")
+    return items, unavailable, regime
+
+
 def evaluate_forward_snapshot(
     *,
     symbol: str,
@@ -126,7 +142,10 @@ def evaluate_forward_snapshot(
     ):
         raise ValueError("a valid first next-bar open price is required")
 
-    evidence = _strategy_evidence(candles, order_flow, quote_volume_usdt)
+    evidence = _label_order_flow_availability(
+        _strategy_evidence(candles, order_flow, quote_volume_usdt),
+        order_flow_status,
+    )
     signals = build_abcs_signals(
         symbol,
         timeframe,
