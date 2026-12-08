@@ -41,7 +41,16 @@ def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypat
         seen["kwargs"] = kwargs
         return {"B": fixed}
 
-    monkeypatch.setattr(forward_runner, "_strategy_evidence", lambda *args: ("evidence",))
+    monkeypatch.setattr(forward_runner, "_strategy_evidence", lambda *args: ([], [], "normal"))
+    monkeypatch.setattr(
+        forward_runner,
+        "evaluate_hybrid",
+        lambda *args, **kwargs: SimpleNamespace(evidence=(), weights={}, unavailable=()),
+    )
+    monkeypatch.setattr(
+        forward_runner, "diagnose_evidence",
+        lambda *args: {"family_coverage_ratio": 0.0, "family_breakdown": {}},
+    )
     monkeypatch.setattr(forward_runner, "build_abcs_signals", fake_signals)
 
     events = forward_runner.evaluate_forward_snapshot(
@@ -60,6 +69,8 @@ def test_forward_runner_calls_frozen_b_signal_and_builds_paired_events(monkeypat
     assert events[0]["candle_snapshot_sha256"] == events[1]["candle_snapshot_sha256"]
     assert events[0]["entry_observation_price"] == 101.5
     assert events[1]["entry_observation_price"] == 101.5
+    assert events[0]["hybrid_diagnostics"]["family_coverage_ratio"] == 0.0
+    assert events[0]["hybrid_diagnostics"] == events[1]["hybrid_diagnostics"]
     assert seen["kwargs"]["live_price"] == 101.5
     assert seen["kwargs"]["scanner_role"] == "major_liquidity"
     assert seen["args"][2][-1]["timestamp"] == 39 * 900_000
