@@ -173,3 +173,24 @@ def test_point_in_time_context_omits_higher_timeframe_without_point_in_time_hist
     context = forward_runner.point_in_time_context(candles, "15m")
     assert "4h" not in context
     assert context["15m"][-1]["timestamp"] == 39 * 900_000
+
+
+def test_forward_runner_distinguishes_empty_trade_window_from_missing_flow():
+    evidence = (
+        [],
+        [
+            "15m:true_order_flow_not_fetched",
+            "1h:true_order_flow_not_fetched",
+        ],
+        "normal",
+    )
+
+    items, unavailable, regime = forward_runner._label_order_flow_availability(
+        evidence, "NO_TRADES"
+    )
+
+    assert items == []
+    assert regime == "normal"
+    assert "15m:true_order_flow_no_trades" in unavailable
+    assert "15m:true_order_flow_not_fetched" not in unavailable
+    assert "1h:true_order_flow_not_fetched" in unavailable
