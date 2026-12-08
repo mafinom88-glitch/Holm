@@ -115,3 +115,18 @@ def test_shadow_audit_reports_conflict_without_changing_signal_policy():
     assert audit["directional_conflict"] is True
     assert audit["changes_signal_score"] is False
     assert audit["changes_signal_eligibility"] is False
+
+def test_order_flow_rejects_impossible_delta_magnitude():
+    result = order_flow_specialist(
+        {"complete": True, "delta": 150.0, "total_volume": 100.0}
+    )
+    assert result.status == "ABSTAIN"
+
+
+def test_risk_specialist_rejects_non_finite_declared_rr():
+    plan = {
+        "entry_low": 100.0, "entry_high": 101.0,
+        "stop_loss": 99.0, "take_profit": 104.0,
+        "risk_reward": float("nan"),
+    }
+    assert risk_plan_specialist("BUY", plan).status == "ABSTAIN"
