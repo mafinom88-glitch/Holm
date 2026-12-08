@@ -48,12 +48,12 @@ jobs:
         id: check
         shell: bash
         run: |
-          if ! git ls-remote --exit-code --heads origin refs/heads/forward-ledger-data-v2 >/dev/null 2>&1; then
+          if ! git ls-remote --exit-code --heads origin refs/heads/forward-ledger-direction-neutral-v1 >/dev/null 2>&1; then
             echo "initialized=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags origin refs/heads/forward-ledger-data-v2:refs/remotes/origin/forward-ledger-data-v2
-          if git cat-file -e refs/remotes/origin/forward-ledger-data-v2:manifests/window-start.json 2>/dev/null; then
+          git fetch --no-tags origin refs/heads/forward-ledger-direction-neutral-v1:refs/remotes/origin/forward-ledger-direction-neutral-v1
+          if git cat-file -e refs/remotes/origin/forward-ledger-direction-neutral-v1:manifests/window-start.json 2>/dev/null; then
             echo "initialized=true" >> "$GITHUB_OUTPUT"
           else
             echo "initialized=false" >> "$GITHUB_OUTPUT"
@@ -73,7 +73,7 @@ jobs:
       - name: Check out the CI-verified frozen research source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || 'fbe6d57208f34f8df1eaae6fa5c527a6ee8177c6' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_ref || '6e2f751ecf038912253b84708f5e6b9a65a33cac' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -104,7 +104,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
-          DATA_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.data_branch || 'forward-ledger-data-v2' }}
+          DATA_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.data_branch || 'forward-ledger-direction-neutral-v1' }}
         shell: bash
         run: |
           set -euo pipefail
