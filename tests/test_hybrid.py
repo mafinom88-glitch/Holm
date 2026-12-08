@@ -235,3 +235,37 @@ def test_precomputed_evidence_supports_isolated_family_filtering():
     )
     assert isolated.evidence
     assert {item.family for item in isolated.evidence} == {"structure"}
+
+def test_quality_score_is_direction_neutral_for_mirrored_buy_and_sell_evidence():
+    buy = [
+        StrategyEvidence("trend", "structure", "1h", "BUY", 0.8, 0.8, "bull trend"),
+        StrategyEvidence("smc", "smc", "1h", "BUY", 0.6, 0.9, "bull displacement"),
+    ]
+    sell = [
+        StrategyEvidence("trend", "structure", "1h", "SELL", 0.8, 0.8, "bear trend"),
+        StrategyEvidence("smc", "smc", "1h", "SELL", 0.6, 0.9, "bear displacement"),
+    ]
+
+    buy_score, _, buy_conflict, _, buy_direction = _score(
+        buy, FAMILY_WEIGHTS["default"]
+    )
+    sell_score, _, sell_conflict, _, sell_direction = _score(
+        sell, FAMILY_WEIGHTS["default"]
+    )
+
+    assert buy_score == sell_score
+    assert buy_score > 50
+    assert not buy_conflict and not sell_conflict
+    assert buy_direction == "BUY"
+    assert sell_direction == "SELL"
+
+
+def test_conflicting_strong_families_remain_neutral_and_do_not_gain_quality():
+    evidence = [
+        StrategyEvidence("bos", "structure", "1h", "BUY", 0.9, 0.9, "bull BOS"),
+        StrategyEvidence("sweep", "smc", "1h", "SELL", 0.9, 0.9, "bear sweep"),
+    ]
+    score, _, conflict, _, direction = _score(evidence, FAMILY_WEIGHTS["default"])
+    assert conflict
+    assert direction == "NEUTRAL"
+    assert score == 50
