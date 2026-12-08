@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from holm.market_data import BinancePublicClient
+from holm.specialists import audit_specialists
+
+DEFAULT_SYMBOLS = (
+    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",
+    "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT",
+)
+TIMEFRAMES = ("15m", "1h", "4h", "1d")
+
+
+def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, float]]:
+    """Convert Binance USD-M public klines to closed-bar specialist input."""
+    rows: list[dict[str, float]] = []
+    for item in raw_rows:
+        if not isinstance(item, (list, tuple)) or len(item) < 6:
+            continue
+        try:
+            rows.append({
+                "timestamp": int(item[0]),
+                "open": float(item[1]),
+                "high": float(item[2]),
+                "low": float(item[3]),
+                "close": float(item[4]),
+                "volume": float(item[5]),
+                "close_time": int(item[6]) if len(item) > 6 else 0,
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return rows
+
+
+def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
+    specialists: dict[str, dict[str, int]] = {}
+    observed_total = 0
+    abstained_total = 0
+    conflicts = 0
+    for record in records:
+        audit = record["audit"]
+        observed_total += int(audit["observed_count"])
+        abstained_total += int(audit["abstained_count"])
+        conflicts += int(audit["directional_conflict"])
+        for result in audit["specialists"]:
+            item = specialists.setdefault(
+                result["name"], {"observed": 0, "abstained": 0}
+            )
+            item["observed" if result["status"] == "OBSERVED" else "abstained"] += 1
+    return {
+        "snapshots": len(records),
+        "specialists": specialists,
+        "observed_results": observed_total,
+        "abstained_results": abstained_total,
+        "directional_conflict_snapshots": conflicts,
+        "mode": "SHADOW_ONLY",
+        "trading_or_signal_changes": False,
+    }
+
+
+async def run(symbols: list[str], output: Path) -> dict[str, Any]:
+    started = time.monotonic()
+    client = BinancePublicClient(timeout=12.0)
+    semaphore = asyncio.Semaphore(8)
+    records: list[dict[str, Any]] = []
+
+    async def collect(symbol: str, timeframe: str) -> dict[str, Any]:
+        async with semaphore:
+            try:
+                raw = await client.futures_klines(symbol, timeframe, 120)
+                rows = normalize_klines(raw)
+                now_ms = int(time.time() * 1000)
+                duration_ms = {
+                    "15m": 900_000, "1h": 3_600_000,
+                    "4h": 14_400_000, "1d": 86_400_000,
+                }[timeframe]
+                closed = [
+                    row for row in rows
+                    if row["timestamp"] + duration_ms <= now_ms
+                ]
+                audit = audit_specialists(closed)
+                return {
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "bars": len(closed),
+                    "latest_closed_open_ms": closed[-1]["timestamp"] if closed else None,
+                    "audit": audit,
+                    "data_status": "OK" if len(closed) >= 51 else "INSUFFICIENT_CLOSED_BARS",
+                }
+            except Exception as exc:
+                return {
+                    "symbol": symbol, "timeframe": timeframe,
+                    "bars": 0, "audit": audit_specialists([]),
+                    "data_status": "FETCH_ERROR",
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+
+    tasks = [
+        collect(symbol.upper(), timeframe)
+        for symbol in symbols for timeframe in TIMEFRAMES
+    ]
+    records = await asyncio.gather(*tasks)
+    report = {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "source": "Binance USD-M Futures public klines only",
+        "symbols": [item.upper() for item in symbols],
+        "timeframes": list(TIMEFRAMES),
+        "duration_seconds": round(time.monotonic() - started, 3),
+        "summary": summarize(records),
+        "records": records,
+        "limitations": [
+            "Shadow diagnostics only; no signal score, eligibility, Telegram, or trading writes.",
+            "OHLCV specialists are evaluated on closed candles only.",
+            "Order-flow specialist abstains because this public replay does not "
+            "fetch aggregate trades.",
+            "This report is an evidence-coverage smoke test, not a "
+            "profitability or win-rate validation.",
+        ],
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
+    parser.add_argument("--output", default="specialist-shadow-report.json")
+    args = parser.parse_args()
+    symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    if not symbols or len(symbols) > 20:
+        raise SystemExit("Provide between 1 and 20 symbols.")
+    report = asyncio.run(run(symbols, Path(args.output)))
+    print(json.dumps(report["summary"], indent=2, sort_keys=True))
+    if report["summary"]["snapshots"] != len(symbols) * len(TIMEFRAMES):
+        raise SystemExit("FAIL: incomplete snapshot matrix")
+    if any(record["data_status"] == "FETCH_ERROR" for record in report["records"]):
+        raise SystemExit("FAIL: at least one public market-data fetch failed")
+    print("PASS: complete shadow diagnostic matrix; no production side effects")
+
+
+if __name__ == "__main__":
+    main()
