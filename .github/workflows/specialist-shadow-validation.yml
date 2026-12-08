@@ -1,0 +1,58 @@
+name: Holm Specialist Shadow Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Comma-separated Binance USD-M symbols (1-20)"
+        required: false
+        default: "BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holm-specialist-shadow-validation
+  cancel-in-progress: false
+
+jobs:
+  shadow-replay:
+    name: Public-data shadow replay (isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Holm without production credentials
+        run: pip install -e .
+      - name: Validate symbols input
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          python - <<'PY'
+          import os
+          symbols = [item.strip().upper() for item in os.environ["SYMBOLS"].split(",") if item.strip()]
+          if not symbols or len(symbols) > 20 or len(set(symbols)) != len(symbols):
+              raise SystemExit("symbols must contain 1-20 unique symbols")
+          if any(not symbol.endswith(("USDT", "USDC")) or not symbol.isalnum() for symbol in symbols):
+              raise SystemExit("only Binance USD-M crypto quote symbols are allowed")
+          print(f"Validated {len(symbols)} symbols")
+          PY
+      - name: Run isolated specialist diagnostics
+        env:
+          SYMBOLS: ${{ inputs.symbols }}
+        run: |
+          python scripts/run_specialist_shadow_validation.py \
+            --symbols "$SYMBOLS" \
+            --output specialist-shadow-report.json
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-specialist-shadow-report
+          path: specialist-shadow-report.json
+          if-no-files-found: warn
+          retention-days: 14
