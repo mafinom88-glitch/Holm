@@ -5,7 +5,8 @@ from math import isfinite
 from typing import Any
 
 from holm.forward_validation import build_candidate_events
-from holm.hybrid import _strategy_evidence
+from holm.hybrid import FAMILY_WEIGHTS, _strategy_evidence, evaluate_hybrid
+from holm.hybrid_diagnostics import diagnose_evidence
 from holm.research import TIMEFRAME_MS, build_abcs_signals
 
 
@@ -56,6 +57,22 @@ def point_in_time_context(
     if int(context[signal_timeframe][-1]["timestamp"]) != signal_open_ms:
         raise ValueError("signal candle is not available at its own close")
     return context
+
+
+
+def _label_order_flow_availability(
+    evidence: tuple[list[Any], list[str], str],
+    order_flow_status: str,
+) -> tuple[list[Any], list[str], str]:
+    """Distinguish a successfully fetched empty trade window from missing data."""
+    items, unavailable, regime = evidence
+    if order_flow_status == "NO_TRADES":
+        unavailable = [
+            item for item in unavailable
+            if item != "15m:true_order_flow_not_fetched"
+        ]
+        unavailable.append("15m:true_order_flow_no_trades")
+    return items, unavailable, regime
 
 
 def evaluate_forward_snapshot(
@@ -125,7 +142,10 @@ def evaluate_forward_snapshot(
     ):
         raise ValueError("a valid first next-bar open price is required")
 
-    evidence = _strategy_evidence(candles, order_flow, quote_volume_usdt)
+    evidence = _label_order_flow_availability(
+        _strategy_evidence(candles, order_flow, quote_volume_usdt),
+        order_flow_status,
+    )
     signals = build_abcs_signals(
         symbol,
         timeframe,
@@ -139,7 +159,28 @@ def evaluate_forward_snapshot(
         precomputed_evidence=evidence,
     )
     fixed_b = signals["B"]
-    return build_candidate_events(
+    hybrid = evaluate_hybrid(
+        candles,
+        order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
+        precomputed_evidence=evidence,
+    )
+    diagnostics = {
+        "adaptive": diagnose_evidence(
+            hybrid.evidence, hybrid.weights, hybrid.unavailable
+        ),
+        "fixed": diagnose_evidence(
+            hybrid.evidence, FAMILY_WEIGHTS["default"], hybrid.unavailable
+        ),
+        "regime": hybrid.regime,
+        "scanner_role": hybrid.scanner_role,
+        "direction": hybrid.direction,
+        "conflict": hybrid.conflict,
+        "adaptive_quality_score": hybrid.adaptive_quality_score,
+        "fixed_quality_score": hybrid.fixed_quality_score,
+    }
+    events = build_candidate_events(
         symbol=symbol,
         timeframe=timeframe,
         signal_candle_open_ms=signal_open_ms,
@@ -155,3 +196,6 @@ def evaluate_forward_snapshot(
         order_flow_status=order_flow_status,
         quote_volume_usdt=quote_volume_usdt,
     )
+    for event in events:
+        event["hybrid_diagnostics"] = diagnostics
+    return events
