@@ -177,7 +177,11 @@ def build_candidate_events(
             "decision_state": state,
             "reason": (
                 "D high_volatility abstention"
-                if state == "FILTERED_BY_D" else None
+                if state == "FILTERED_BY_D"
+                else (
+                    getattr(fixed_b_signal, "decision_reason", None)
+                    if state == "REJECTED" else None
+                )
             ),
             "entry_low": float(plan["entry_low"]) if plan else None,
             "entry_high": float(plan["entry_high"]) if plan else None,

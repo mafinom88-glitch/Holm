@@ -31,7 +31,10 @@ def main() -> None:
     source_sha = os.environ["HOLM_SOURCE_SHA"]
     run_id = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     observed_at = datetime.now(UTC)
-    state_dir = Path(gettempdir()) / "holm-forward-validation"
+    state_dir_value = os.environ.get("HOLM_FORWARD_STATE_DIR")
+    state_dir = Path(state_dir_value) if state_dir_value else (
+        Path(gettempdir()) / f"holm-forward-validation-{run_id}" / args.data_branch
+    )
     assignments = default_forward_assignments()
 
     with httpx.Client(

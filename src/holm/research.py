@@ -52,6 +52,7 @@ class VariantSignal:
     near_ready: bool
     plan: dict[str, Any] | None
     strategy_ids: tuple[str, ...] = ()
+    decision_reason: str | None = None
 
 
 def _historical_readiness(
@@ -163,14 +164,22 @@ def build_abcs_signals(
     output: dict[str, VariantSignal] = {}
     for variant, direction, score, eligible, conflict in candidates:
         plan = None
-        can_build_plan = (
-            eligible and score >= min_quality_score
-            and direction in {"BUY", "SELL"} and not conflict
-        )
-        if can_build_plan:
+        decision_reason = None
+        if not eligible:
+            decision_reason = "candidate_not_eligible"
+        elif score < min_quality_score:
+            decision_reason = "quality_below_minimum"
+        elif direction not in {"BUY", "SELL"}:
+            decision_reason = "invalid_direction"
+        elif conflict:
+            decision_reason = "strategy_conflict"
+        else:
             plan = build_trade_plan(direction, candles, timeframe)
-        if plan and float(plan.get("risk_reward", 0.0)) < 1.5:
-            plan = None
+            if plan is None:
+                decision_reason = "trade_plan_unavailable"
+            elif float(plan.get("risk_reward", 0.0)) < 1.5:
+                plan = None
+                decision_reason = "risk_reward_below_minimum"
         readiness, near_score, missing = _historical_readiness(
             candles, direction, plan, price
         ) if plan else (0, 0, ())
@@ -189,6 +198,7 @@ def build_abcs_signals(
             near_ready=bool(plan and 90 <= near_score < 100),
             plan=plan,
             strategy_ids=() if variant == "A" else evidence_ids,
+            decision_reason=decision_reason,
         )
     return output
 
