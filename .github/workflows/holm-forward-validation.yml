@@ -170,7 +170,7 @@ jobs:
           GITHUB_RUN_ATTEMPT="$RUN_ATTEMPT" \
             "$VENV/bin/python" scripts/run_forward_validation_cycle.py \
               --confirm-public-data-only true \
-              --data-branch forward-ledger-data-v2 \
+              --data-branch "$DATA_BRANCH" \
               $REQUIRE_WINDOW
 
           echo "VPS_FORWARD_VALIDATION_CYCLE_COMPLETED"
