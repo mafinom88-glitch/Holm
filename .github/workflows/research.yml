@@ -1,0 +1,65 @@
+name: Research A-B-C-D historical validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holm-hybrid-research-dataset-v2
+  cancel-in-progress: true
+
+jobs:
+  historical-abcs:
+    name: Collect public data and run A-B-C replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project and research dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Collect checksum-verified USD-M historical data
+        run: |
+          python scripts/collect_research_data.py \
+            --symbols \
+              BTCUSDT ETHUSDT BNBUSDT SOLUSDT XRPUSDT \
+              DOGEUSDT ADAUSDT LINKUSDT AVAXUSDT LTCUSDT \
+              DOTUSDT TRXUSDT 1000SHIBUSDT 1000PEPEUSDT WIFUSDT \
+              SUIUSDT ARBUSDT OPUSDT APTUSDT NEARUSDT \
+            --start-month 2026-06 \
+            --end-month 2026-11 \
+            --intervals 15m 1h 4h 1d \
+            --workers 4 \
+            --output /tmp/holm-research-data
+          cp /tmp/holm-research-data/manifest.json research-manifest.json
+
+      - name: Run identical-snapshot A-B-C-D historical replay
+        run: |
+          python scripts/run_abcs_research.py \
+            --dataset-dir /tmp/holm-research-data \
+            --output abcs-report.json \
+            --min-score 75 \
+            --fee-bps-per-side 5 \
+            --slippage-bps-per-side 3 \
+            --risk-per-trade-pct 1
+
+      - name: Upload numerical report and dataset coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-abcd-2026-06-to-2026-11
+          path: |
+            abcs-report.json
+            research-manifest.json
+          if-no-files-found: warn
+          retention-days: 30

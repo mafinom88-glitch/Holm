@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+from dataclasses import asdict
 from datetime import UTC, datetime
 from math import isfinite
 from statistics import mean
 
 from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
+from holm.coordinator import coordinate_hybrid_results
+from holm.engine_runtime import (
+    DISCOVERY_ENGINE_COUNT,
+    DISCOVERY_ENGINE_NAMES,
+    discovery_engine_assignments,
+)
+from holm.hybrid import evaluate_hybrid, summarize_aggregate_trades
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
 
@@ -35,9 +44,27 @@ def _combine_timeframes(
     symbol: str, market: str, analyses: dict[str, Analysis],
     candles_by_tf: dict[str, list[dict]], min_score: int,
     live_price: float | None = None,
+    order_flow: dict[str, dict[str, float | int | bool]] | None = None,
+    quote_volume_usdt: float | None = None,
+    scanner_role: str = "discovery",
 ) -> Analysis:
     """Keep every timeframe independent; other frames are context, never a veto."""
     per_timeframe: dict[str, Analysis] = {}
+    hybrid_by_timeframe = {
+        timeframe: evaluate_hybrid(
+            {timeframe: candles},
+            order_flow={timeframe: (order_flow or {}).get(timeframe)}
+            if (order_flow or {}).get(timeframe) else None,
+            quote_volume_usdt=quote_volume_usdt,
+            scanner_role=scanner_role,
+        )
+        for timeframe, candles in candles_by_tf.items()
+    }
+    overall_hybrid = evaluate_hybrid(
+        candles_by_tf, order_flow=order_flow,
+        quote_volume_usdt=quote_volume_usdt,
+        scanner_role=scanner_role,
+    )
     for timeframe in TIMEFRAME_ORDER:
         result = analyses.get(timeframe)
         candles = candles_by_tf.get(timeframe, [])
@@ -81,6 +108,10 @@ def _combine_timeframes(
             f"{symbol} {timeframe}", result.direction, result.score, result.quality,
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
+            hybrid_result=(
+                asdict(hybrid_by_timeframe[timeframe])
+                if timeframe in hybrid_by_timeframe else None
+            ),
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
@@ -122,6 +153,7 @@ def _combine_timeframes(
         primary.plan,
         per_timeframe,
         live_price=live_price,
+        hybrid_result=asdict(overall_hybrid),
     )
 
 
@@ -134,7 +166,7 @@ def _invalid_frame(symbol: str, timeframe: str, quality: str, reason: str) -> An
 
 async def analyze_crypto(
     client: BinancePublicClient, symbol: str, min_score: int = 75,
-    settings: Settings | None = None
+    settings: Settings | None = None, scanner_role: str = "discovery"
 ) -> Analysis:
     async def fetch(interval: str) -> list:
         return await client.futures_klines(symbol, interval, 200)
@@ -198,9 +230,41 @@ async def analyze_crypto(
             continue
         candles_by_tf[timeframe] = candles
         analyses[timeframe] = analyze_candles(symbol, candles, min_score)
+    order_flow: dict[str, dict[str, float | int | bool]] = {}
+    entry_candles = candles_by_tf.get("15m")
+    quote_volume = getattr(client, "quote_volume_by_symbol", {}).get(symbol)
+    preliminary = evaluate_hybrid(
+        candles_by_tf, quote_volume_usdt=quote_volume,
+        scanner_role=scanner_role,
+    )
+    entry_analysis = analyses.get("15m")
+    order_flow_candidate = (
+        entry_candles is not None
+        and (
+            (entry_analysis is not None and entry_analysis.score >= min_score)
+            or preliminary.fixed_quality_score >= min_score
+            or preliminary.adaptive_quality_score >= min_score
+        )
+    )
+    fetch_trades = getattr(client, "futures_aggregate_trades", None)
+    if order_flow_candidate and callable(fetch_trades):
+        start_ms = int(entry_candles[-1]["timestamp"])
+        try:
+            rows = await fetch_trades(
+                symbol, start_ms, start_ms + 900_000 - 1,
+            )
+            summary = summarize_aggregate_trades(rows) if rows is not None else None
+            if summary is not None:
+                order_flow["15m"] = summary
+        except Exception as exc:
+            log.warning(
+                "Aggregate-trade enrichment unavailable for %s: %s",
+                symbol, type(exc).__name__,
+            )
     market = "Futures"
     return _combine_timeframes(
-        symbol, market, analyses, candles_by_tf, min_score, live_price
+        symbol, market, analyses, candles_by_tf, min_score, live_price,
+        order_flow, quote_volume,
     )
 
 
@@ -229,6 +293,59 @@ async def scan_watchlist(client: BinancePublicClient, settings: Settings) -> lis
     return results
 
 
+def _discovery_engine_for_symbol(
+    symbol: str, assignments: dict[str, str] | None = None
+) -> str:
+    """Resolve a symbol to one of the 13 balanced discovery shards."""
+    normalized = symbol.upper()
+    if assignments and normalized in assignments:
+        return assignments[normalized]
+    bucket = hashlib.sha256(normalized.encode("utf-8")).digest()[0] % DISCOVERY_ENGINE_COUNT
+    return f"discovery_{bucket + 1:02d}"
+
+
+def _select_discovery_batch(
+    remainder: list[tuple[str, str]],
+    slots: int,
+    cursor: int,
+    assignments: dict[str, str],
+) -> list[tuple[str, str]]:
+    """Take one symbol per discovery shard first, then fill remaining slots fairly."""
+    if slots <= 0 or not remainder:
+        return []
+    start = cursor % len(remainder)
+    ordered = remainder[start:] + remainder[:start]
+    by_engine: dict[str, list[tuple[str, str]]] = {
+        name: [] for name in DISCOVERY_ENGINE_NAMES
+    }
+    for item in ordered:
+        engine = assignments.get(item[1].upper())
+        if engine in by_engine:
+            by_engine[engine].append(item)
+    for group in by_engine.values():
+        group.sort(key=lambda item: item[1])
+
+    selected: list[tuple[str, str]] = []
+    rotation = cursor % len(DISCOVERY_ENGINE_NAMES)
+    engine_order = (
+        DISCOVERY_ENGINE_NAMES[rotation:] + DISCOVERY_ENGINE_NAMES[:rotation]
+    )
+    group_cycle = cursor
+    for engine in engine_order:
+        group = by_engine[engine]
+        if group:
+            selected.append(group[group_cycle % len(group)])
+            if len(selected) >= slots:
+                return selected[:slots]
+
+    for item in ordered:
+        if item not in selected:
+            selected.append(item)
+            if len(selected) >= slots:
+                break
+    return selected
+
+
 def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
     """Put core markets first while preserving the provider order of all others."""
     available = set(universe)
@@ -247,7 +364,7 @@ def _prioritize_universe(universe: list, preferred: tuple | list) -> list:
 
 async def scan_market_universe_batch(
     client: BinancePublicClient, settings: Settings, cursor: int = 0,
-    batch_size: int = 15, engine_registry=None,
+    batch_size: int = 19, engine_registry=None,
 ) -> tuple[list[Analysis], int, list[tuple[str, str]]]:
     """Coordinate specialized and discovery engines over one bounded scan batch."""
     universe = await client.tradable_universe(
@@ -283,46 +400,47 @@ async def scan_market_universe_batch(
 
     selected = set(selected_major) | set(selected_volatility)
     remainder = [item for item in universe if item not in selected]
-    if discovery_slots and remainder:
-        start = cursor % len(remainder)
-        discovery_batch = [
-            remainder[(start + offset) % len(remainder)]
-            for offset in range(min(discovery_slots, len(remainder)))
-        ]
-    else:
-        discovery_batch = []
+    # Assign the full non-major universe, including currently reserved
+    # high-volatility symbols, so a symbol's discovery shard never changes
+    # merely because it moves into or out of this cycle's volatility slots.
+    discovery_assignments = discovery_engine_assignments(
+        [item[1] for item in universe if item not in selected_major_set]
+    )
+    discovery_batch = _select_discovery_batch(
+        remainder, discovery_slots, cursor, discovery_assignments
+    )
     batch_with_engines = [
         (item, "major_liquidity") for item in selected_major
     ] + [
         (item, "high_volatility") for item in selected_volatility
     ] + [
-        (item, f"discovery_{(index % 7) + 1:02d}")
-        for index, item in enumerate(discovery_batch)
+        (
+            item,
+            _discovery_engine_for_symbol(item[1], discovery_assignments),
+        )
+        for item in discovery_batch
     ]
-    # If the universe is smaller than the requested batch, fill remaining slots
-    # from the unselected remainder without duplicating a market.
-    already_selected = {item for item, _ in batch_with_engines}
-    for item in remainder:
-        if len(batch_with_engines) >= count:
-            break
-        if item not in already_selected:
-            index = sum(1 for _, name in batch_with_engines if name.startswith("discovery_"))
-            batch_with_engines.append((item, f"discovery_{(index % 7) + 1:02d}"))
-            already_selected.add(item)
-
-    next_cursor = (
-        (cursor + len(discovery_batch)) % len(remainder)
-        if remainder else 0
-    )
+    # Keep a monotonic cycle cursor; selection applies modulo only when indexing.
+    # This lets discovery shards rotate inside each shard without losing cycle position.
+    next_cursor = cursor + 1 if discovery_batch else cursor
 
     async def analyze_one(item: tuple[str, str], engine_name: str):
         market, symbol = item
         started = engine_registry.start(engine_name) if engine_registry else None
         try:
             async with asyncio.timeout(settings.analysis_timeout_seconds):
+                role = (
+                    "major_liquidity" if engine_name == "major_liquidity"
+                    else "high_volatility" if engine_name == "high_volatility"
+                    else "discovery"
+                )
                 result = await analyze_crypto(
                     client, symbol, settings.min_signal_score, settings,
+                    scanner_role=role,
                 )
+            result.scanner_engine = engine_name
+            for frame in result.timeframe_analyses.values():
+                frame.scanner_engine = engine_name
             if engine_registry and started is not None:
                 engine_registry.success(engine_name, started, items=1)
             return result
@@ -353,6 +471,17 @@ async def scan_market_universe_batch(
         for item, engine_name in batch_with_engines
     ))
     results = [result for result in scanned if result is not None]
+    coordinated = coordinate_hybrid_results(results)
+    for result in results:
+        result.coordinator_result = {
+            timeframe: coordinated[(result.symbol.upper(), timeframe)]
+            for timeframe in result.timeframe_analyses
+            if (result.symbol.upper(), timeframe) in coordinated
+        }
+        for timeframe, frame in result.timeframe_analyses.items():
+            frame.coordinator_result = coordinated.get(
+                (result.symbol.upper(), timeframe)
+            )
     return results, next_cursor, universe
 
 

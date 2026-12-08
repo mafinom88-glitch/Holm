@@ -13,8 +13,8 @@ Signals are probabilistic analysis, not guarantees or personal financial advice.
 - Binance USD-M perpetual Futures only (public market data).
 - Timeframes: 15m, 1h, 4h, and 1d.
 - Telegram: interactive analysis commands, automatic Futures alerts, and a `/engines` health report.
-- Coordinated 16-engine runtime: 15 analysis/orchestration roles plus bounded self-healing scan recovery.
-- Up to 15 parallel symbol analyses per scan batch, with a 12-second per-symbol deadline and shared Binance API throttling.
+- Coordinated 22-role runtime: 15 scanner task groups (major liquidity, high volatility, and 13 discovery shards) plus 7 support/control roles.
+- Up to 19 symbols selected per scan batch (4 major-liquidity, 2 high-volatility, 13 discovery); at most 15 analyses run concurrently in one process, each with a 12-second deadline and shared Binance API throttling.
 - Optional Finnhub crypto news; only headlines published within the previous 60 minutes are shown.
 - No web dashboard.
 
