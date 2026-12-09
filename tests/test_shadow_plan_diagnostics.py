@@ -15,8 +15,6 @@ def test_shadow_plan_diagnostic_runs_for_direction_below_production_gate():
         calls.append((direction, timeframe))
         return {"entry_low": 100.0}
 
-    # Functions retain the globals dictionary created by runpy; update that
-    # dictionary rather than the separate mapping returned by run_path.
     namespace["build_shadow_diagnostic_plan"].__globals__["build_trade_plan"] = fake_builder
     result = namespace["build_shadow_diagnostic_plan"]("BUY", [{"close": 100.0}], "1h")
 
@@ -71,4 +69,3 @@ def test_shadow_summary_counts_specialist_abstention_reasons():
         "market_structure": {"no_confirmed_20_bar_range_break": 1}
     }
     assert summary["order_flow_status_counts"] == {"COMPLETE": 1}
-}
