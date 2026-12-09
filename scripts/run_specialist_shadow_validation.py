@@ -56,8 +56,13 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 result["name"], {"observed": 0, "abstained": 0}
             )
             item["observed" if result["status"] == "OBSERVED" else "abstained"] += 1
+    data_status_counts: dict[str, int] = {}
+    for record in records:
+        status = str(record.get("data_status", "MISSING_STATUS"))
+        data_status_counts[status] = data_status_counts.get(status, 0) + 1
     return {
         "snapshots": len(records),
+        "data_status_counts": data_status_counts,
         "specialists": specialists,
         "observed_results": observed_total,
         "abstained_results": abstained_total,
@@ -165,6 +170,23 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
     return report
 
 
+def validation_errors(records: list[dict[str, Any]], expected_snapshots: int) -> list[str]:
+    errors: list[str] = []
+    if len(records) != expected_snapshots:
+        errors.append(
+            f"incomplete snapshot matrix: expected {expected_snapshots}, got {len(records)}"
+        )
+    invalid = [
+        f"{record.get('symbol', '?')}:{record.get('timeframe', '?')}="
+        f"{record.get('data_status', 'MISSING_STATUS')}"
+        for record in records
+        if record.get("data_status") != "OK"
+    ]
+    if invalid:
+        errors.append("non-OK data snapshots: " + ", ".join(invalid))
+    return errors
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
@@ -175,11 +197,12 @@ def main() -> None:
         raise SystemExit("Provide between 1 and 20 symbols.")
     report = asyncio.run(run(symbols, Path(args.output)))
     print(json.dumps(report["summary"], indent=2, sort_keys=True))
-    if report["summary"]["snapshots"] != len(symbols) * len(TIMEFRAMES):
-        raise SystemExit("FAIL: incomplete snapshot matrix")
-    if any(record["data_status"] == "FETCH_ERROR" for record in report["records"]):
-        raise SystemExit("FAIL: at least one public market-data fetch failed")
-    print("PASS: complete shadow diagnostic matrix; no production side effects")
+    errors = validation_errors(
+        report["records"], expected_snapshots=len(symbols) * len(TIMEFRAMES)
+    )
+    if errors:
+        raise SystemExit("FAIL: " + "; ".join(errors))
+    print("PASS: complete, data-qualified shadow matrix; no production side effects")
 
 
 if __name__ == "__main__":
