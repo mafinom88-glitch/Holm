@@ -36,6 +36,8 @@ def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, float]]:
                 "close": float(item[4]),
                 "volume": float(item[5]),
                 "close_time": int(item[6]) if len(item) > 6 else 0,
+                # Binance USD-M kline field 9 is taker-buy base-asset volume.
+                "taker_buy_volume": float(item[9]) if len(item) > 9 else None,
             })
         except (TypeError, ValueError, OverflowError):
             continue
@@ -112,51 +114,46 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     if analysis.direction in {"BUY", "SELL"} and analysis.score >= 75
                     else None
                 )
-                # Keep diagnostics explicit: a missing plan or flow input must be
-                # explainable from the report, not inferred from specialist abstentions.
+                # Binance USD-M klines include taker-buy base volume (field 9),
+                # which covers the full candle and avoids aggTrades' 1,000-row cap.
                 flow: dict[str, Any] | None = None
                 flow_diagnostics: dict[str, Any] = {
                     "status": "NO_CLOSED_CANDLE",
-                    "trade_count": 0,
+                    "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
                     "complete": False,
-                    "total_volume": 0.0,
+                    "total_volume": None,
                     "delta_ratio": None,
                 }
-                # Evaluate order flow only across the latest fully closed candle.
                 if closed:
-                    start_ms = closed[-1]["timestamp"]
-                    trades = await client.futures_aggregate_trades(
-                        symbol, start_ms, start_ms + duration_ms - 1, limit=1000
-                    )
-                    if len(trades) < 1000:
-                        buy_aggressive = sum(
-                            float(item["q"]) for item in trades if item.get("m") is False
-                        )
-                        sell_aggressive = sum(
-                            float(item["q"]) for item in trades if item.get("m") is True
-                        )
-                        total_volume = buy_aggressive + sell_aggressive
-                        delta = buy_aggressive - sell_aggressive
+                    candle = closed[-1]
+                    total_volume = float(candle["volume"])
+                    taker_buy_volume = candle.get("taker_buy_volume")
+                    if (
+                        taker_buy_volume is not None
+                        and total_volume > 0
+                        and 0 <= float(taker_buy_volume) <= total_volume
+                    ):
+                        buy_aggressive = float(taker_buy_volume)
+                        delta = 2.0 * buy_aggressive - total_volume
                         flow = {
                             "complete": True,
                             "delta": delta,
                             "total_volume": total_volume,
                         }
                         flow_diagnostics = {
-                            "status": "COMPLETE" if total_volume > 0 else "EMPTY_WINDOW",
-                            "trade_count": len(trades),
+                            "status": "COMPLETE",
+                            "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
                             "complete": True,
                             "total_volume": total_volume,
-                            "delta_ratio": delta / total_volume if total_volume > 0 else None,
+                            "taker_buy_volume": buy_aggressive,
+                            "delta_ratio": delta / total_volume,
                         }
                     else:
-                        # A full page may be truncated by Binance's 1,000-row cap.
-                        flow = {"complete": False}
                         flow_diagnostics = {
-                            "status": "POSSIBLY_TRUNCATED",
-                            "trade_count": len(trades),
+                            "status": "INVALID_OR_MISSING_KLINE_TAKER_BUY_VOLUME",
+                            "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
                             "complete": False,
-                            "total_volume": None,
+                            "total_volume": total_volume,
                             "delta_ratio": None,
                         }
                 audit = audit_specialists(
@@ -211,8 +208,8 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
         "limitations": [
             "Shadow diagnostics only; no signal score, eligibility, Telegram, or trading writes.",
             "OHLCV specialists are evaluated on closed candles only.",
-            "Order-flow uses aggregate trades from the latest closed candle; a full "
-            "1,000-row page is marked incomplete to avoid truncated-flow votes.",
+            "Order-flow uses Binance USD-M kline taker-buy base volume for the latest "
+            "closed candle, avoiding aggregate-trade pagination truncation.",
             "Risk-plan diagnostics reuse the production analysis and plan builder at "
             "the existing 75-point threshold; they do not change signal eligibility.",
             "This report is an evidence-coverage smoke test, not a "
