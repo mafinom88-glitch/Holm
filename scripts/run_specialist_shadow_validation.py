@@ -11,8 +11,8 @@ from typing import Any
 from holm.analysis import analyze_candles
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
-from holm.specialists import audit_specialists
 from holm.shadow_validation import validation_errors
+from holm.specialists import audit_specialists
 
 DEFAULT_SYMBOLS = (
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",
