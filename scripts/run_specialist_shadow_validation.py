@@ -44,6 +44,15 @@ def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, float]]:
     return rows
 
 
+def build_shadow_diagnostic_plan(
+    direction: str, candles: list[dict[str, Any]], timeframe: str
+) -> dict[str, Any] | None:
+    """Build a shadow diagnostic plan without applying signal-score eligibility."""
+    if direction not in {"BUY", "SELL"}:
+        return None
+    return build_trade_plan(direction, candles, timeframe)
+
+
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     specialists: dict[str, dict[str, int]] = {}
     observed_total = 0
@@ -120,10 +129,8 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                 # Build a plan diagnostically whenever direction is directional,
                 # even below the signal threshold. This is shadow-only: it does not
                 # change the production score, eligibility, Telegram, or trading.
-                plan = (
-                    build_trade_plan(analysis.direction, closed, timeframe)
-                    if analysis.direction in {"BUY", "SELL"}
-                    else None
+                plan = build_shadow_diagnostic_plan(
+                    analysis.direction, closed, timeframe
                 )
                 # Binance USD-M klines include taker-buy base volume (field 9),
                 # which covers the full candle and avoids aggTrades' 1,000-row cap.
