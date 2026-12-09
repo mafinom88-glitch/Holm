@@ -11,6 +11,7 @@ from typing import Any
 from holm.analysis import analyze_candles
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
+from holm.shadow_validation import validation_errors
 from holm.specialists import audit_specialists
 
 DEFAULT_SYMBOLS = (
@@ -35,10 +36,21 @@ def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, float]]:
                 "close": float(item[4]),
                 "volume": float(item[5]),
                 "close_time": int(item[6]) if len(item) > 6 else 0,
+                # Binance USD-M kline field 9 is taker-buy base-asset volume.
+                "taker_buy_volume": float(item[9]) if len(item) > 9 else None,
             })
         except (TypeError, ValueError, OverflowError):
             continue
     return rows
+
+
+def build_shadow_diagnostic_plan(
+    direction: str, candles: list[dict[str, Any]], timeframe: str
+) -> dict[str, Any] | None:
+    """Build a shadow diagnostic plan without applying signal-score eligibility."""
+    if direction not in {"BUY", "SELL"}:
+        return None
+    return build_trade_plan(direction, candles, timeframe)
 
 
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -56,8 +68,34 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 result["name"], {"observed": 0, "abstained": 0}
             )
             item["observed" if result["status"] == "OBSERVED" else "abstained"] += 1
+    data_status_counts: dict[str, int] = {}
+    for record in records:
+        status = str(record.get("data_status", "MISSING_STATUS"))
+        data_status_counts[status] = data_status_counts.get(status, 0) + 1
+    analysis_status_counts: dict[str, int] = {}
+    plan_status_counts: dict[str, int] = {}
+    order_flow_status_counts: dict[str, int] = {}
+    specialist_abstention_reasons: dict[str, dict[str, int]] = {}
+    for record in records:
+        analysis_status = str(record.get("analysis", {}).get("status", "MISSING"))
+        plan_status = str(record.get("plan_status", "MISSING"))
+        flow_status = str(record.get("order_flow", {}).get("status", "MISSING"))
+        analysis_status_counts[analysis_status] = analysis_status_counts.get(analysis_status, 0) + 1
+        plan_status_counts[plan_status] = plan_status_counts.get(plan_status, 0) + 1
+        order_flow_status_counts[flow_status] = order_flow_status_counts.get(flow_status, 0) + 1
+        for specialist in record.get("audit", {}).get("specialists", []):
+            if specialist.get("status") == "ABSTAIN":
+                name = str(specialist.get("name", "UNKNOWN"))
+                reason = str(specialist.get("evidence", "unspecified"))
+                reasons = specialist_abstention_reasons.setdefault(name, {})
+                reasons[reason] = reasons.get(reason, 0) + 1
     return {
         "snapshots": len(records),
+        "data_status_counts": data_status_counts,
+        "analysis_status_counts": analysis_status_counts,
+        "plan_status_counts": plan_status_counts,
+        "order_flow_status_counts": order_flow_status_counts,
+        "specialist_abstention_reasons": specialist_abstention_reasons,
         "specialists": specialists,
         "observed_results": observed_total,
         "abstained_results": abstained_total,
@@ -88,34 +126,54 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     if row["timestamp"] + duration_ms <= now_ms
                 ]
                 analysis = analyze_candles(symbol, closed, min_score=75)
-                plan = (
-                    build_trade_plan(analysis.direction, closed, timeframe)
-                    if analysis.direction in {"BUY", "SELL"} and analysis.score >= 75
-                    else None
+                # Build a plan diagnostically whenever direction is directional,
+                # even below the signal threshold. This is shadow-only: it does not
+                # change the production score, eligibility, Telegram, or trading.
+                plan = build_shadow_diagnostic_plan(
+                    analysis.direction, closed, timeframe
                 )
-                # Evaluate order flow only across the latest fully closed candle.
-                start_ms = closed[-1]["timestamp"] if closed else 0
-                flow = None
+                # Binance USD-M klines include taker-buy base volume (field 9),
+                # which covers the full candle and avoids aggTrades' 1,000-row cap.
+                flow: dict[str, Any] | None = None
+                flow_diagnostics: dict[str, Any] = {
+                    "status": "NO_CLOSED_CANDLE",
+                    "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
+                    "complete": False,
+                    "total_volume": None,
+                    "delta_ratio": None,
+                }
                 if closed:
-                    trades = await client.futures_aggregate_trades(
-                        symbol, start_ms, start_ms + duration_ms - 1, limit=1000
-                    )
-                    if len(trades) < 1000:
-                        buy_aggressive = sum(
-                            float(item["q"]) for item in trades if item.get("m") is False
-                        )
-                        sell_aggressive = sum(
-                            float(item["q"]) for item in trades if item.get("m") is True
-                        )
-                        total_volume = buy_aggressive + sell_aggressive
+                    candle = closed[-1]
+                    total_volume = float(candle["volume"])
+                    taker_buy_volume = candle.get("taker_buy_volume")
+                    if (
+                        taker_buy_volume is not None
+                        and total_volume > 0
+                        and 0 <= float(taker_buy_volume) <= total_volume
+                    ):
+                        buy_aggressive = float(taker_buy_volume)
+                        delta = 2.0 * buy_aggressive - total_volume
                         flow = {
                             "complete": True,
-                            "delta": buy_aggressive - sell_aggressive,
+                            "delta": delta,
                             "total_volume": total_volume,
                         }
+                        flow_diagnostics = {
+                            "status": "COMPLETE",
+                            "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
+                            "complete": True,
+                            "total_volume": total_volume,
+                            "taker_buy_volume": buy_aggressive,
+                            "delta_ratio": delta / total_volume,
+                        }
                     else:
-                        # A full page may be truncated by Binance's 1,000-row cap.
-                        flow = {"complete": False}
+                        flow_diagnostics = {
+                            "status": "INVALID_OR_MISSING_KLINE_TAKER_BUY_VOLUME",
+                            "source": "BINANCE_KLINE_TAKER_BUY_VOLUME",
+                            "complete": False,
+                            "total_volume": total_volume,
+                            "delta_ratio": None,
+                        }
                 audit = audit_specialists(
                     closed, direction=analysis.direction, plan=plan, order_flow=flow
                 )
@@ -124,13 +182,30 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     "timeframe": timeframe,
                     "bars": len(closed),
                     "latest_closed_open_ms": closed[-1]["timestamp"] if closed else None,
+                    "analysis": {
+                        "direction": analysis.direction,
+                        "score": analysis.score,
+                        "quality": analysis.quality,
+                        "status": analysis.status,
+                        "evidence_count": len(analysis.evidence),
+                    },
+                    "plan_status": (
+                        "BUILT_SHADOW_DIAGNOSTIC" if plan is not None else
+                        "NO_DIRECTION" if analysis.direction not in {"BUY", "SELL"} else
+                        "NO_STRUCTURAL_PLAN"
+                    ),
+                    "order_flow": flow_diagnostics,
                     "audit": audit,
                     "data_status": "OK" if len(closed) >= 51 else "INSUFFICIENT_CLOSED_BARS",
                 }
             except Exception as exc:
                 return {
                     "symbol": symbol, "timeframe": timeframe,
-                    "bars": 0, "audit": audit_specialists([]),
+                    "bars": 0,
+                    "analysis": {"direction": "UNKNOWN", "score": None, "status": "ERROR"},
+                    "plan_status": "UNKNOWN",
+                    "order_flow": {"status": "FETCH_ERROR", "trade_count": 0, "complete": False},
+                    "audit": audit_specialists([]),
                     "data_status": "FETCH_ERROR",
                     "error": f"{type(exc).__name__}: {exc}",
                 }
@@ -152,10 +227,11 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
         "limitations": [
             "Shadow diagnostics only; no signal score, eligibility, Telegram, or trading writes.",
             "OHLCV specialists are evaluated on closed candles only.",
-            "Order-flow uses aggregate trades from the latest closed candle; a full "
-            "1,000-row page is marked incomplete to avoid truncated-flow votes.",
-            "Risk-plan diagnostics reuse the production analysis and plan builder at "
-            "the existing 75-point threshold; they do not change signal eligibility.",
+            "Order-flow uses Binance USD-M kline taker-buy base volume for the latest "
+            "closed candle, avoiding aggregate-trade pagination truncation.",
+            "Risk-plan diagnostics call the existing plan builder for directional "
+            "analysis even below 75 points; this shadow-only diagnostic does not "
+            "change the production score or signal eligibility.",
             "This report is an evidence-coverage smoke test, not a "
             "profitability or win-rate validation.",
         ],
@@ -175,11 +251,12 @@ def main() -> None:
         raise SystemExit("Provide between 1 and 20 symbols.")
     report = asyncio.run(run(symbols, Path(args.output)))
     print(json.dumps(report["summary"], indent=2, sort_keys=True))
-    if report["summary"]["snapshots"] != len(symbols) * len(TIMEFRAMES):
-        raise SystemExit("FAIL: incomplete snapshot matrix")
-    if any(record["data_status"] == "FETCH_ERROR" for record in report["records"]):
-        raise SystemExit("FAIL: at least one public market-data fetch failed")
-    print("PASS: complete shadow diagnostic matrix; no production side effects")
+    errors = validation_errors(
+        report["records"], expected_snapshots=len(symbols) * len(TIMEFRAMES)
+    )
+    if errors:
+        raise SystemExit("FAIL: " + "; ".join(errors))
+    print("PASS: complete, data-qualified shadow matrix; no production side effects")
 
 
 if __name__ == "__main__":
