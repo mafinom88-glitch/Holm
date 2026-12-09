@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from holm.analysis import analyze_candles
 from holm.market_data import BinancePublicClient
+from holm.plans import build_trade_plan
 from holm.specialists import audit_specialists
 
 DEFAULT_SYMBOLS = (
@@ -85,7 +87,38 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     row for row in rows
                     if row["timestamp"] + duration_ms <= now_ms
                 ]
-                audit = audit_specialists(closed)
+                analysis = analyze_candles(symbol, closed, min_score=75)
+                plan = (
+                    build_trade_plan(analysis.direction, closed, timeframe)
+                    if analysis.direction in {"BUY", "SELL"} and analysis.score >= 75
+                    else None
+                )
+                # Evaluate order flow only across the latest fully closed candle.
+                start_ms = closed[-1]["timestamp"] if closed else 0
+                flow = None
+                if closed:
+                    trades = await client.futures_aggregate_trades(
+                        symbol, start_ms, start_ms + duration_ms - 1, limit=1000
+                    )
+                    if len(trades) < 1000:
+                        buy_aggressive = sum(
+                            float(item["q"]) for item in trades if item.get("m") is False
+                        )
+                        sell_aggressive = sum(
+                            float(item["q"]) for item in trades if item.get("m") is True
+                        )
+                        total_volume = buy_aggressive + sell_aggressive
+                        flow = {
+                            "complete": True,
+                            "delta": buy_aggressive - sell_aggressive,
+                            "total_volume": total_volume,
+                        }
+                    else:
+                        # A full page may be truncated by Binance's 1,000-row cap.
+                        flow = {"complete": False}
+                audit = audit_specialists(
+                    closed, direction=analysis.direction, plan=plan, order_flow=flow
+                )
                 return {
                     "symbol": symbol,
                     "timeframe": timeframe,
@@ -110,7 +143,7 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
     report = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
-        "source": "Binance USD-M Futures public klines only",
+        "source": "Binance USD-M Futures public klines and aggregate trades",
         "symbols": [item.upper() for item in symbols],
         "timeframes": list(TIMEFRAMES),
         "duration_seconds": round(time.monotonic() - started, 3),
@@ -119,8 +152,10 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
         "limitations": [
             "Shadow diagnostics only; no signal score, eligibility, Telegram, or trading writes.",
             "OHLCV specialists are evaluated on closed candles only.",
-            "Order-flow specialist abstains because this public replay does not "
-            "fetch aggregate trades.",
+            "Order-flow uses aggregate trades from the latest closed candle; a full "
+            "1,000-row page is marked incomplete to avoid truncated-flow votes.",
+            "Risk-plan diagnostics reuse the production analysis and plan builder at "
+            "the existing 75-point threshold; they do not change signal eligibility.",
             "This report is an evidence-coverage smoke test, not a "
             "profitability or win-rate validation.",
         ],
