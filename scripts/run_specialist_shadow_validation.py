@@ -99,10 +99,19 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     if analysis.direction in {"BUY", "SELL"} and analysis.score >= 75
                     else None
                 )
+                # Keep diagnostics explicit: a missing plan or flow input must be
+                # explainable from the report, not inferred from specialist abstentions.
+                flow: dict[str, Any] | None = None
+                flow_diagnostics: dict[str, Any] = {
+                    "status": "NO_CLOSED_CANDLE",
+                    "trade_count": 0,
+                    "complete": False,
+                    "total_volume": 0.0,
+                    "delta_ratio": None,
+                }
                 # Evaluate order flow only across the latest fully closed candle.
-                start_ms = closed[-1]["timestamp"] if closed else 0
-                flow = None
                 if closed:
+                    start_ms = closed[-1]["timestamp"]
                     trades = await client.futures_aggregate_trades(
                         symbol, start_ms, start_ms + duration_ms - 1, limit=1000
                     )
@@ -114,14 +123,29 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                             float(item["q"]) for item in trades if item.get("m") is True
                         )
                         total_volume = buy_aggressive + sell_aggressive
+                        delta = buy_aggressive - sell_aggressive
                         flow = {
                             "complete": True,
-                            "delta": buy_aggressive - sell_aggressive,
+                            "delta": delta,
                             "total_volume": total_volume,
+                        }
+                        flow_diagnostics = {
+                            "status": "COMPLETE" if total_volume > 0 else "EMPTY_WINDOW",
+                            "trade_count": len(trades),
+                            "complete": True,
+                            "total_volume": total_volume,
+                            "delta_ratio": delta / total_volume if total_volume > 0 else None,
                         }
                     else:
                         # A full page may be truncated by Binance's 1,000-row cap.
                         flow = {"complete": False}
+                        flow_diagnostics = {
+                            "status": "POSSIBLY_TRUNCATED",
+                            "trade_count": len(trades),
+                            "complete": False,
+                            "total_volume": None,
+                            "delta_ratio": None,
+                        }
                 audit = audit_specialists(
                     closed, direction=analysis.direction, plan=plan, order_flow=flow
                 )
@@ -130,13 +154,29 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     "timeframe": timeframe,
                     "bars": len(closed),
                     "latest_closed_open_ms": closed[-1]["timestamp"] if closed else None,
+                    "analysis": {
+                        "direction": analysis.direction,
+                        "score": analysis.score,
+                        "quality": analysis.quality,
+                        "status": analysis.status,
+                        "evidence_count": len(analysis.evidence),
+                    },
+                    "plan_status": "BUILT" if plan is not None else (
+                        "NOT_ELIGIBLE" if analysis.direction not in {"BUY", "SELL"}
+                        or analysis.score < 75 else "BUILDER_RETURNED_NONE"
+                    ),
+                    "order_flow": flow_diagnostics,
                     "audit": audit,
                     "data_status": "OK" if len(closed) >= 51 else "INSUFFICIENT_CLOSED_BARS",
                 }
             except Exception as exc:
                 return {
                     "symbol": symbol, "timeframe": timeframe,
-                    "bars": 0, "audit": audit_specialists([]),
+                    "bars": 0,
+                    "analysis": {"direction": "UNKNOWN", "score": None, "status": "ERROR"},
+                    "plan_status": "UNKNOWN",
+                    "order_flow": {"status": "FETCH_ERROR", "trade_count": 0, "complete": False},
+                    "audit": audit_specialists([]),
                     "data_status": "FETCH_ERROR",
                     "error": f"{type(exc).__name__}: {exc}",
                 }
