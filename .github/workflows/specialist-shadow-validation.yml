@@ -3,6 +3,10 @@ name: Holm Specialist Shadow Validation
 on:
   workflow_dispatch:
     inputs:
+      source_sha:
+        description: "Exact PR/source commit SHA to validate"
+        required: true
+        default: "cc1325bd0c440b35c6e175ff8dd9a8f61756a2fd"
       symbols:
         description: "Comma-separated Binance USD-M symbols (1-20)"
         required: false
@@ -17,21 +21,17 @@ concurrency:
 
 jobs:
   shadow-replay:
-    name: Public-data shadow replay (isolated)
+    name: VPS public-data shadow replay (isolated)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: Install Holm without production credentials
-        run: pip install -e .
-      - name: Validate symbols input
+      - name: Validate inputs
         env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
           SYMBOLS: ${{ inputs.symbols }}
         run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           python - <<'PY'
           import os
           symbols = [item.strip().upper() for item in os.environ["SYMBOLS"].split(",") if item.strip()]
@@ -41,13 +41,78 @@ jobs:
               raise SystemExit("only Binance USD-M crypto quote symbols are allowed")
           print(f"Validated {len(symbols)} symbols")
           PY
-      - name: Run isolated specialist diagnostics
+
+      - name: Prepare strict SSH configuration
         env:
-          SYMBOLS: ${{ inputs.symbols }}
+          HOLM_VPS_SSH_KEY: ${{ secrets.HOLM_VPS_SSH_KEY }}
+          HOLM_VPS_KNOWN_HOSTS: ${{ secrets.HOLM_VPS_KNOWN_HOSTS }}
         run: |
-          python scripts/run_specialist_shadow_validation.py \
-            --symbols "$SYMBOLS" \
-            --output specialist-shadow-report.json
+          set -euo pipefail
+          test -n "$HOLM_VPS_SSH_KEY"
+          test -n "$HOLM_VPS_KNOWN_HOSTS"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_shadow"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/holm_shadow" "$HOME/.ssh/known_hosts"
+
+      - name: Run isolated public-data replay on VPS
+        env:
+          HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
+          HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SYMBOLS: ${{ inputs.symbols }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_HOST"
+          test -n "$HOLM_VPS_USER"
+          SSH=(ssh -i "$HOME/.ssh/holm_shadow" -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15)
+          SCP=(scp -i "$HOME/.ssh/holm_shadow" -o IdentitiesOnly=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=15)
+          TARGET="$HOLM_VPS_USER@$HOLM_VPS_HOST"
+          REMOTE_DIR="/tmp/holm-specialist-shadow-$RUN_ID-$RUN_ATTEMPT"
+          LOCAL_REPORT="$GITHUB_WORKSPACE/specialist-shadow-report.json"
+          "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
+          printf '%s' "$SYMBOLS" | "${SSH[@]}" "$TARGET" "cat > '$REMOTE_DIR/symbols'"
+          set +e
+          "${SSH[@]}" "$TARGET" \
+            "SOURCE_SHA='$SOURCE_SHA' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+          set -euo pipefail
+          WORKSPACE="$REMOTE_DIR/source"
+          VENV="$REMOTE_DIR/venv"
+          echo "Checking Binance USD-M public API from VPS..."
+          CODE="$(curl --silent --show-error --connect-timeout 10 --max-time 20 \
+            --output "$REMOTE_DIR/ping.txt" --write-out '%{http_code}' \
+            https://fapi.binance.com/fapi/v1/ping)"
+          if [ "$CODE" != "200" ]; then
+            echo "VPS_BINANCE_PREFLIGHT_FAILED: HTTP $CODE"
+            cat "$REMOTE_DIR/ping.txt" || true
+            exit 31
+          fi
+          echo "VPS_BINANCE_PREFLIGHT_OK: HTTP 200"
+          git clone --quiet https://github.com/mafinom88-glitch/Holm.git "$WORKSPACE"
+          git -C "$WORKSPACE" checkout --quiet --detach "$SOURCE_SHA"
+          test "$(git -C "$WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
+          python3.12 -m venv "$VENV"
+          "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
+          "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE"
+          cd "$WORKSPACE"
+          "$VENV/bin/python" scripts/run_specialist_shadow_validation.py \
+            --symbols "$(cat "$REMOTE_DIR/symbols")" \
+            --output "$REMOTE_DIR/specialist-shadow-report.json"
+          REMOTE
+          REMOTE_RC=$?
+          set -e
+          "${SCP[@]}" "$TARGET:$REMOTE_DIR/specialist-shadow-report.json" "$LOCAL_REPORT" || true
+          "${SSH[@]}" "$TARGET" "rm -rf '$REMOTE_DIR'" || true
+          exit "$REMOTE_RC"
+
       - name: Upload diagnostic report
         if: always()
         uses: actions/upload-artifact@v4
