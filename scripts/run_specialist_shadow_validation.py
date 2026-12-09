@@ -61,9 +61,22 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     for record in records:
         status = str(record.get("data_status", "MISSING_STATUS"))
         data_status_counts[status] = data_status_counts.get(status, 0) + 1
+    analysis_status_counts: dict[str, int] = {}
+    plan_status_counts: dict[str, int] = {}
+    order_flow_status_counts: dict[str, int] = {}
+    for record in records:
+        analysis_status = str(record.get("analysis", {}).get("status", "MISSING"))
+        plan_status = str(record.get("plan_status", "MISSING"))
+        flow_status = str(record.get("order_flow", {}).get("status", "MISSING"))
+        analysis_status_counts[analysis_status] = analysis_status_counts.get(analysis_status, 0) + 1
+        plan_status_counts[plan_status] = plan_status_counts.get(plan_status, 0) + 1
+        order_flow_status_counts[flow_status] = order_flow_status_counts.get(flow_status, 0) + 1
     return {
         "snapshots": len(records),
         "data_status_counts": data_status_counts,
+        "analysis_status_counts": analysis_status_counts,
+        "plan_status_counts": plan_status_counts,
+        "order_flow_status_counts": order_flow_status_counts,
         "specialists": specialists,
         "observed_results": observed_total,
         "abstained_results": abstained_total,
