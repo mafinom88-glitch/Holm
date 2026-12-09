@@ -6,7 +6,7 @@ on:
       source_sha:
         description: "Exact PR/source commit SHA to validate"
         required: true
-        default: "cc1325bd0c440b35c6e175ff8dd9a8f61756a2fd"
+        default: "4abfb0dd7e6cefea2273a25457f5ce4ba3a89f82"
       symbols:
         description: "Comma-separated Binance USD-M symbols (1-20)"
         required: false

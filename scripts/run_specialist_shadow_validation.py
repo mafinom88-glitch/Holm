@@ -44,6 +44,15 @@ def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, float]]:
     return rows
 
 
+def build_shadow_diagnostic_plan(
+    direction: str, candles: list[dict[str, Any]], timeframe: str
+) -> dict[str, Any] | None:
+    """Build a shadow diagnostic plan without applying signal-score eligibility."""
+    if direction not in {"BUY", "SELL"}:
+        return None
+    return build_trade_plan(direction, candles, timeframe)
+
+
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     specialists: dict[str, dict[str, int]] = {}
     observed_total = 0
@@ -66,6 +75,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     analysis_status_counts: dict[str, int] = {}
     plan_status_counts: dict[str, int] = {}
     order_flow_status_counts: dict[str, int] = {}
+    specialist_abstention_reasons: dict[str, dict[str, int]] = {}
     for record in records:
         analysis_status = str(record.get("analysis", {}).get("status", "MISSING"))
         plan_status = str(record.get("plan_status", "MISSING"))
@@ -73,12 +83,19 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         analysis_status_counts[analysis_status] = analysis_status_counts.get(analysis_status, 0) + 1
         plan_status_counts[plan_status] = plan_status_counts.get(plan_status, 0) + 1
         order_flow_status_counts[flow_status] = order_flow_status_counts.get(flow_status, 0) + 1
+        for specialist in record.get("audit", {}).get("specialists", []):
+            if specialist.get("status") == "ABSTAIN":
+                name = str(specialist.get("name", "UNKNOWN"))
+                reason = str(specialist.get("evidence", "unspecified"))
+                reasons = specialist_abstention_reasons.setdefault(name, {})
+                reasons[reason] = reasons.get(reason, 0) + 1
     return {
         "snapshots": len(records),
         "data_status_counts": data_status_counts,
         "analysis_status_counts": analysis_status_counts,
         "plan_status_counts": plan_status_counts,
         "order_flow_status_counts": order_flow_status_counts,
+        "specialist_abstention_reasons": specialist_abstention_reasons,
         "specialists": specialists,
         "observed_results": observed_total,
         "abstained_results": abstained_total,
@@ -109,10 +126,11 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                     if row["timestamp"] + duration_ms <= now_ms
                 ]
                 analysis = analyze_candles(symbol, closed, min_score=75)
-                plan = (
-                    build_trade_plan(analysis.direction, closed, timeframe)
-                    if analysis.direction in {"BUY", "SELL"} and analysis.score >= 75
-                    else None
+                # Build a plan diagnostically whenever direction is directional,
+                # even below the signal threshold. This is shadow-only: it does not
+                # change the production score, eligibility, Telegram, or trading.
+                plan = build_shadow_diagnostic_plan(
+                    analysis.direction, closed, timeframe
                 )
                 # Binance USD-M klines include taker-buy base volume (field 9),
                 # which covers the full candle and avoids aggTrades' 1,000-row cap.
@@ -171,9 +189,10 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
                         "status": analysis.status,
                         "evidence_count": len(analysis.evidence),
                     },
-                    "plan_status": "BUILT" if plan is not None else (
-                        "NOT_ELIGIBLE" if analysis.direction not in {"BUY", "SELL"}
-                        or analysis.score < 75 else "BUILDER_RETURNED_NONE"
+                    "plan_status": (
+                        "BUILT_SHADOW_DIAGNOSTIC" if plan is not None else
+                        "NO_DIRECTION" if analysis.direction not in {"BUY", "SELL"} else
+                        "NO_STRUCTURAL_PLAN"
                     ),
                     "order_flow": flow_diagnostics,
                     "audit": audit,
@@ -210,8 +229,9 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
             "OHLCV specialists are evaluated on closed candles only.",
             "Order-flow uses Binance USD-M kline taker-buy base volume for the latest "
             "closed candle, avoiding aggregate-trade pagination truncation.",
-            "Risk-plan diagnostics reuse the production analysis and plan builder at "
-            "the existing 75-point threshold; they do not change signal eligibility.",
+            "Risk-plan diagnostics call the existing plan builder for directional "
+            "analysis even below 75 points; this shadow-only diagnostic does not "
+            "change the production score or signal eligibility.",
             "This report is an evidence-coverage smoke test, not a "
             "profitability or win-rate validation.",
         ],
