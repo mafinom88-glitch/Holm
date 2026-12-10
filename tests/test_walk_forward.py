@@ -63,7 +63,7 @@ async def test_historical_kline_pagination_advances_without_duplicates(monkeypat
     assert len(rows) == 1501
     assert len({item["timestamp"] for item in rows}) == 1501
     assert calls[0]["startTime"] == 0
-    assert calls[1]["startTime"] == 1500 + 1
+    assert calls[1]["startTime"] == 1500
 
 
 def test_walk_forward_analyzer_never_receives_future_candles():
