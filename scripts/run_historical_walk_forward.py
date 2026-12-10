@@ -203,7 +203,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "minimum_signal_score": 75,
         "chronological_split": "first 70% in-sample; final 30% out-of-sample",
         "execution_assumptions": {
-            "entry": ("closed-candle retest confirmation: zone touched, close inside, "\n                        "directional candle; next-bar open fill only if still inside zone"),
+            "entry": (
+                "closed-candle retest confirmation: zone touched, close inside, "
+                "directional candle; next-bar open fill only if still inside zone"
+            ),
             "max_entry_wait_bars": args.max_wait_bars,
             "max_holding_bars": args.max_hold_bars,
             "fee_bps_per_side": args.fee_bps,
