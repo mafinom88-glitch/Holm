@@ -1,12 +1,23 @@
 name: Holm Specialist Shadow Validation
 
 on:
+  push:
+    branches:
+      - strategy/shadow-harness-inputs-v2
+      - fix/shadow-primary-direction-conflicts
+    paths:
+      - '.github/workflows/specialist-shadow-validation.yml'
+      - 'scripts/run_specialist_shadow_validation.py'
+      - 'src/holm/specialists.py'
+      - 'src/holm/shadow_validation.py'
+      - 'src/holm/analysis.py'
+      - 'src/holm/scanner.py'
   workflow_dispatch:
     inputs:
       source_sha:
         description: "Exact PR/source commit SHA to validate"
         required: true
-        default: "cc1325bd0c440b35c6e175ff8dd9a8f61756a2fd"
+        default: "4abfb0dd7e6cefea2273a25457f5ce4ba3a89f82"
       symbols:
         description: "Comma-separated Binance USD-M symbols (1-20)"
         required: false
@@ -27,8 +38,8 @@ jobs:
     steps:
       - name: Validate inputs
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          SYMBOLS: ${{ inputs.symbols }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SYMBOLS: ${{ inputs.symbols || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -60,8 +71,8 @@ jobs:
         env:
           HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
           HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          SYMBOLS: ${{ inputs.symbols }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SYMBOLS: ${{ inputs.symbols || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT' }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         shell: bash
@@ -69,6 +80,8 @@ jobs:
           set -euo pipefail
           test -n "$HOLM_VPS_HOST"
           test -n "$HOLM_VPS_USER"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$SYMBOLS"
           SSH=(ssh -i "$HOME/.ssh/holm_shadow" -o IdentitiesOnly=yes
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
             -o ConnectTimeout=15)

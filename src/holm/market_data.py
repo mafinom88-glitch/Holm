@@ -265,6 +265,21 @@ class BinancePublicClient:
         self._listing_cache = (time.monotonic(), result)
         return [dict(item) for item in result]
 
+    async def futures_aggregate_trades(
+        self, symbol: str, start_time: int, end_time: int, limit: int = 1000
+    ) -> list[dict]:
+        """Read a bounded public aggregate-trade window; no credentials or writes."""
+        return await self._get(
+            self._futures,
+            "/fapi/v1/aggTrades",
+            {
+                "symbol": symbol.upper(),
+                "startTime": int(start_time),
+                "endTime": int(end_time),
+                "limit": min(max(int(limit), 1), 1000),
+            },
+        )
+
     @staticmethod
     def normalize_klines(rows: list) -> list[dict[str, float | int]]:
         """Validate, sort and deduplicate exchange candles before analysis."""

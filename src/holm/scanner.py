@@ -10,6 +10,7 @@ from holm.analysis import Analysis, analyze_candles
 from holm.config import Settings
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
+from holm.specialists import audit_specialists
 
 log = logging.getLogger(__name__)
 DEFAULT_CRYPTO_WATCHLIST = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT")
@@ -47,6 +48,7 @@ def _combine_timeframes(
                 cautions=["بيانات هذا الفريم غير متاحة؛ بقية الفريمات حُللت بشكل مستقل"],
                 status="NO_DATA",
             )
+            per_timeframe[timeframe].specialist_diagnostics = audit_specialists([])
             continue
 
         plan = None
@@ -82,6 +84,9 @@ def _combine_timeframes(
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
         )
+        per_timeframe[timeframe].specialist_diagnostics = audit_specialists(
+            candles, direction=result.direction, plan=plan
+        )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
     active = [
@@ -114,7 +119,7 @@ def _combine_timeframes(
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
     chart_source = per_timeframe["1h"] if per_timeframe["1h"].chart_data else None
     display_symbol = symbol
-    return Analysis(
+    combined = Analysis(
         f"{display_symbol} {market}", primary.direction, score,
         "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW",
         evidence, cautions, "ALERT_CANDIDATE" if active else "NO_SIGNAL",
@@ -123,6 +128,11 @@ def _combine_timeframes(
         per_timeframe,
         live_price=live_price,
     )
+    combined.specialist_diagnostics = {
+        timeframe: frame.specialist_diagnostics
+        for timeframe, frame in per_timeframe.items()
+    }
+    return combined
 
 
 def _invalid_frame(symbol: str, timeframe: str, quality: str, reason: str) -> Analysis:

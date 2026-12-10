@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import csv
+import json
+import time
+from datetime import UTC, datetime
+from math import isfinite
+from pathlib import Path
+from typing import Any
+
+from holm.analysis import analyze_candles
+from holm.market_data import BinancePublicClient
+from holm.plans import build_trade_plan
+from holm.walk_forward import metrics, walk_forward_symbol
+
+INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")
+
+
+def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
+    """Validate and deduplicate raw Binance USD-M klines by open timestamp."""
+    by_timestamp: dict[int, dict[str, Any]] = {}
+    for item in raw_rows:
+        if not isinstance(item, (list, tuple)) or len(item) < 7:
+            continue
+        try:
+            timestamp = int(item[0])
+            open_price, high, low, close, volume = map(float, item[1:6])
+            close_time = int(item[6])
+            if (
+                timestamp < 0 or close_time < timestamp
+                or not all(isfinite(value) for value in (
+                    open_price, high, low, close, volume
+                ))
+                or high < max(open_price, close)
+                or low > min(open_price, close)
+                or high < low or volume < 0
+            ):
+                continue
+            by_timestamp[timestamp] = {
+                "timestamp": timestamp, "open": open_price, "high": high,
+                "low": low, "close": close, "volume": volume,
+                "close_time": close_time,
+            }
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return [by_timestamp[key] for key in sorted(by_timestamp)]
+
+
+async def fetch_klines(
+    client: BinancePublicClient, symbol: str, interval: str, start_ms: int, end_ms: int
+) -> list[dict[str, Any]]:
+    """Paginate public USD-M klines without gaps, duplicates, or moving cursors backwards."""
+    cursor = start_ms
+    rows: list[list[Any]] = []
+    previous_open = -1
+    while cursor <= end_ms:
+        batch = await client._get(
+            client._futures, "/fapi/v1/klines",
+            {"symbol": symbol, "interval": interval, "startTime": cursor,
+             "endTime": end_ms, "limit": 1500},
+        )
+        if not isinstance(batch, list) or not batch:
+            break
+        valid = [item for item in batch if isinstance(item, (list, tuple)) and len(item) > 6]
+        if not valid:
+            break
+        valid.sort(key=lambda item: int(item[0]))
+        fresh = [
+            item for item in valid
+            if cursor <= int(item[0]) <= end_ms and int(item[0]) > previous_open
+        ]
+        if not fresh:
+            raise RuntimeError(
+                f"Binance kline pagination made no progress for {symbol}:{interval}"
+            )
+        rows.extend(fresh)
+        previous_open = int(fresh[-1][0])
+        next_cursor = previous_open + INTERVAL_MS[interval]
+        if next_cursor <= cursor:
+            raise RuntimeError("Kline pagination cursor did not advance")
+        cursor = next_cursor
+        if len(batch) < 1500:
+            break
+    normalized = normalize_klines(rows)
+    now_ms = int(time.time() * 1000)
+    return [
+        item for item in normalized
+        if int(item.get("close_time", 0)) < now_ms
+        and int(item["timestamp"]) + INTERVAL_MS[interval] <= end_ms + INTERVAL_MS[interval]
+    ]
+
+
+async def fetch_funding_rates(
+    client: BinancePublicClient, symbol: str, start_ms: int, end_ms: int
+) -> list[dict[str, Any]]:
+    """Paginate historical USD-M funding settlements for realistic holding-cost accounting."""
+    cursor = start_ms
+    output: list[dict[str, Any]] = []
+    previous_time = -1
+    while cursor <= end_ms:
+        batch = await client._get(
+            client._futures, "/fapi/v1/fundingRate",
+            {"symbol": symbol, "startTime": cursor, "endTime": end_ms, "limit": 1000},
+        )
+        if not isinstance(batch, list) or not batch:
+            break
+        fresh = sorted(
+            (item for item in batch if int(item.get("fundingTime", -1)) >= cursor
+             and int(item.get("fundingTime", -1)) > previous_time),
+            key=lambda item: int(item["fundingTime"]),
+        )
+        if not fresh:
+            raise RuntimeError(f"Funding pagination made no progress for {symbol}")
+        output.extend(fresh)
+        previous_time = int(fresh[-1]["fundingTime"])
+        cursor = previous_time + 1
+        if len(batch) < 1000:
+            break
+    return output
+
+
+def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
+    fields = [
+        "symbol", "timeframe", "direction", "signal_time", "entry_time", "exit_time",
+        "entry_price", "exit_price", "stop_loss", "take_profit", "score",
+        "exit_reason", "bars_held", "gross_pnl", "fees", "funding_pnl",
+        "net_pnl", "net_r",
+    ]
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for result in results:
+            writer.writerows(result["trades"])
+
+
+async def run(args: argparse.Namespace) -> dict[str, Any]:
+    client = BinancePublicClient(timeout=20.0)
+    start_dt = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_dt = (
+        datetime.now(UTC) if args.end == "now"
+        else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    )
+    end_ms = int(end_dt.timestamp() * 1000)
+    if start_ms >= end_ms:
+        raise SystemExit("--start must be earlier than --end")
+    symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
+    timeframes = [item.strip() for item in args.timeframes.split(",") if item.strip()]
+    if not symbols or len(symbols) > 12 or len(set(symbols)) != len(symbols):
+        raise SystemExit("Provide 1-12 unique USD-M symbols")
+    if not timeframes or any(item not in INTERVAL_MS for item in timeframes):
+        raise SystemExit("Timeframes must be selected from 15m,1h,4h,1d")
+
+    funding = {
+        symbol: await fetch_funding_rates(client, symbol, start_ms, end_ms)
+        for symbol in symbols
+    }
+    async def load(symbol: str, timeframe: str) -> tuple[str, str, list[dict[str, Any]]]:
+        candles = await fetch_klines(client, symbol, timeframe, start_ms, end_ms)
+        if args.max_candles > 0:
+            candles = candles[-args.max_candles:]
+        return symbol, timeframe, candles
+
+    loaded = await asyncio.gather(*(load(s, tf) for s in symbols for tf in timeframes))
+    results = []
+    for symbol, timeframe, candles in loaded:
+        if len(candles) < 120:
+            results.append({
+                "symbol": symbol, "timeframe": timeframe, "candles": len(candles),
+                "all_periods": metrics([]), "out_of_sample": metrics([]),
+                "trades": [], "data_status": "INSUFFICIENT_HISTORY",
+            })
+            continue
+        item = walk_forward_symbol(
+            symbol, timeframe, candles, analyze_candles, build_trade_plan,
+            funding[symbol], min_score=75, fee_bps=args.fee_bps,
+            slippage_bps=args.slippage_bps, max_wait_bars=args.max_wait_bars,
+            max_hold_bars=args.max_hold_bars,
+        )
+        item["data_status"] = "OK"
+        results.append(item)
+
+    all_oos = [trade for result in results for trade in result["trades"]
+               if result.get("split_timestamp") is not None
+               and int(trade["signal_time"]) >= int(result["split_timestamp"])]
+    all_oos.sort(
+        key=lambda item: (
+            int(item["entry_time"]), int(item["exit_time"]),
+            item["symbol"], item["timeframe"],
+        )
+    )
+    total_trades = len(all_oos)
+    report = {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
+        "source": "Binance USD-M Futures public klines and historical fundingRate",
+        "symbols": symbols, "timeframes": timeframes,
+        "requested_start": args.start, "requested_end": args.end,
+        "minimum_signal_score": 75,
+        "chronological_split": "first 70% in-sample; final 30% out-of-sample",
+        "execution_assumptions": {
+            "entry": (
+                "closed-candle retest confirmation: zone touched, close inside, "
+                "directional candle; next-bar open fill only if still inside zone"
+            ),
+            "max_entry_wait_bars": args.max_wait_bars,
+            "max_holding_bars": args.max_hold_bars,
+            "fee_bps_per_side": args.fee_bps,
+            "slippage_bps_per_side": args.slippage_bps,
+            "funding": (
+                "historical Binance USD-M funding settlements charged/credited " 
+                "while position open"
+            ),
+            "same_candle_stop_and_target": "STOP_LOSS_FIRST",
+            "overlapping_positions": "disabled per symbol/timeframe replay",
+        },
+        "out_of_sample": metrics(all_oos),
+        "strategy_validation": (
+            "INSUFFICIENT_OOS_SAMPLE" if total_trades < 100
+            else "REVIEW_REQUIRED_NO_AUTOMATIC_PASS"
+        ),
+        "win_probability_claim": None,
+        "results": results,
+        "limitations": [
+            "OHLCV cannot reveal the true intrabar path; stop-first handling " 
+            "is deliberately conservative.",
+            "Fees and slippage are configurable assumptions, not account-specific realized costs.",
+            "Historical funding is included; liquidation, market impact and " 
+            "partial fills are not modeled.",
+            "No automatic strategy PASS is issued; 100 OOS trades is only a " 
+            "minimum review sample, not proof of edge.",
+            "The analyzer and production score threshold are unchanged; this " 
+            "harness is isolated shadow research only.",
+        ],
+    }
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_csv(output.with_suffix(".csv"), results)
+    print(json.dumps({
+        "strategy_validation": report["strategy_validation"],
+        "out_of_sample": report["out_of_sample"],
+        "result_file": str(output),
+        "csv_file": str(output.with_suffix(".csv")),
+    }, indent=2, sort_keys=True))
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Shadow-only chronological Binance USD-M Futures walk-forward replay"
+    )
+    parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
+    parser.add_argument("--timeframes", default="15m,1h,4h,1d")
+    parser.add_argument("--start", default="2025-01-01")
+    parser.add_argument("--end", default="now")
+    parser.add_argument("--output", default="holm-walk-forward-report.json")
+    parser.add_argument(
+        "--max-candles", type=int, default=0,
+        help="Optional latest-candle cap per symbol/timeframe",
+    )
+    parser.add_argument("--fee-bps", type=float, default=5.0)
+    parser.add_argument("--slippage-bps", type=float, default=2.0)
+    parser.add_argument("--max-wait-bars", type=int, default=16)
+    parser.add_argument("--max-hold-bars", type=int, default=96)
+    args = parser.parse_args()
+    asyncio.run(run(args))
+
+
+if __name__ == "__main__":
+    main()
