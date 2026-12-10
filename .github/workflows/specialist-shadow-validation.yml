@@ -1,6 +1,16 @@
 name: Holm Specialist Shadow Validation
 
 on:
+  push:
+    branches:
+      - strategy/shadow-harness-inputs-v2
+    paths:
+      - '.github/workflows/specialist-shadow-validation.yml'
+      - 'scripts/run_specialist_shadow_validation.py'
+      - 'src/holm/specialists.py'
+      - 'src/holm/shadow_validation.py'
+      - 'src/holm/analysis.py'
+      - 'src/holm/scanner.py'
   workflow_dispatch:
     inputs:
       source_sha:
@@ -27,8 +37,8 @@ jobs:
     steps:
       - name: Validate inputs
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          SYMBOLS: ${{ inputs.symbols }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SYMBOLS: ${{ inputs.symbols || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
