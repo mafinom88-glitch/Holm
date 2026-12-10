@@ -43,6 +43,41 @@ jobs:
       - name: Build container image
         run: docker build -t holm-ci:validation .
 
+  historical-walk-forward:
+    name: Isolated public-data historical replay
+    needs: [test]
+    if: ${{ github.ref == 'refs/heads/research/historical-walk-forward-v1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -e .
+      - name: Run chronological USD-M Futures replay
+        run: |
+          python scripts/run_historical_walk_forward.py \
+            --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT \
+            --timeframes 15m,1h,4h,1d \
+            --start 2025-01-01 \
+            --end now \
+            --output holm-walk-forward-report.json
+      - name: Upload research artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-historical-walk-forward
+          path: |
+            holm-walk-forward-report.json
+            holm-walk-forward-report.csv
+          if-no-files-found: warn
+          retention-days: 30
+
   changes:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
