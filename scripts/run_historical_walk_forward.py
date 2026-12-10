@@ -164,10 +164,11 @@ def build_diagnostic_breakdowns(
                 # is excluded from clean IS metrics to prevent boundary leakage.
                 boundary_crossing += 1
 
-    sort_key = lambda item: (
-        int(item.get("entry_time", 0)), int(item.get("exit_time", 0)),
-        str(item.get("symbol", "")), str(item.get("timeframe", "")),
-    )
+    def sort_key(item):
+        return (
+            int(item.get("entry_time", 0)), int(item.get("exit_time", 0)),
+            str(item.get("symbol", "")), str(item.get("timeframe", "")),
+        )
     in_sample.sort(key=sort_key)
     out_of_sample.sort(key=sort_key)
 
