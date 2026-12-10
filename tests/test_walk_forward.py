@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from holm.walk_forward import simulate_plan, walk_forward_symbol
-from scripts.run_historical_walk_forward import fetch_klines
+from scripts.run_historical_walk_forward import build_diagnostic_breakdowns, fetch_klines
 
 
 def candle(timestamp, *, open_=100.2, high=101.5, low=100.2, close=100.8):
@@ -128,3 +128,28 @@ def test_walk_forward_analyzer_never_receives_future_candles():
     assert result["all_periods"]["trades"] == 2
     assert result["out_of_sample"]["trades"] == 1
     assert all(item["exit_reason"] == "STOP_LOSS" for item in result["trades"])
+
+
+
+def test_diagnostic_breakdowns_exclude_in_sample_trades_crossing_split():
+    results = [{
+        "split_timestamp": 100,
+        "trades": [
+            {"signal_time": 80, "entry_time": 81, "exit_time": 90,
+             "symbol": "BTCUSDT", "timeframe": "1h", "direction": "BUY",
+             "score": 78, "exit_reason": "TAKE_PROFIT", "net_r": 1.5},
+            {"signal_time": 90, "entry_time": 99, "exit_time": 110,
+             "symbol": "BTCUSDT", "timeframe": "1h", "direction": "SELL",
+             "score": 90, "exit_reason": "STOP_LOSS", "net_r": -1.0},
+            {"signal_time": 110, "entry_time": 111, "exit_time": 120,
+             "symbol": "ETHUSDT", "timeframe": "15m", "direction": "SELL",
+             "score": 85, "exit_reason": "TAKE_PROFIT", "net_r": 2.0},
+        ],
+    }]
+    report, out_of_sample = build_diagnostic_breakdowns(results)
+    assert report["clean_in_sample_trades"] == 1
+    assert report["excluded_boundary_crossing_trades"] == 1
+    assert report["out_of_sample_trades"] == 1
+    assert report["in_sample"]["score_band"]["75-79"]["total_net_r"] == 1.5
+    assert report["out_of_sample"]["timeframe"]["15m"]["trades"] == 1
+    assert out_of_sample[0]["symbol"] == "ETHUSDT"
