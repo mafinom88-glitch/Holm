@@ -271,7 +271,10 @@ def main() -> None:
     )
     if errors:
         raise SystemExit("FAIL: " + "; ".join(errors))
-    print("PASS: complete data-qualified shadow matrix; STRATEGY NOT VALIDATED; no production side effects")
+    print(
+        "PASS: complete data-qualified shadow matrix; STRATEGY NOT VALIDATED; "
+        "no production side effects"
+    )
 
 
 if __name__ == "__main__":
