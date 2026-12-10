@@ -331,8 +331,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     }
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "
-", encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
     write_csv(output.with_suffix(".csv"), results)
     print(json.dumps({
         "strategy_validation": report["strategy_validation"],
