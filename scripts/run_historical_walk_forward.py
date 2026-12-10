@@ -38,9 +38,14 @@ async def fetch_klines(
         if not valid:
             break
         valid.sort(key=lambda item: int(item[0]))
-        fresh = [\n            item for item in valid\n            if cursor <= int(item[0]) <= end_ms and int(item[0]) > previous_open\n        ]
+        fresh = [
+            item for item in valid
+            if cursor <= int(item[0]) <= end_ms and int(item[0]) > previous_open
+        ]
         if not fresh:
-            raise RuntimeError(\n                f"Binance kline pagination made no progress for {symbol}:{interval}"\n            )
+            raise RuntimeError(
+                f"Binance kline pagination made no progress for {symbol}:{interval}"
+            )
         rows.extend(fresh)
         previous_open = int(fresh[-1][0])
         next_cursor = previous_open + INTERVAL_MS[interval]
@@ -103,8 +108,12 @@ def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     client = BinancePublicClient(timeout=20.0)
-    start_dt = datetime.fromisoformat(args.start).replace(tzinfo=UTC)\n    start_ms = int(start_dt.timestamp() * 1000)
-    end_dt = (\n        datetime.now(UTC) if args.end == "now"\n        else datetime.fromisoformat(args.end).replace(tzinfo=UTC)\n    )
+    start_dt = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    start_ms = int(start_dt.timestamp() * 1000)
+    end_dt = (
+        datetime.now(UTC) if args.end == "now"
+        else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    )
     end_ms = int(end_dt.timestamp() * 1000)
     if start_ms >= end_ms:
         raise SystemExit("--start must be earlier than --end")
@@ -163,7 +172,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             "max_holding_bars": args.max_hold_bars,
             "fee_bps_per_side": args.fee_bps,
             "slippage_bps_per_side": args.slippage_bps,
-            "funding": (\n                "historical Binance USD-M funding settlements charged/credited " \n                "while position open"\n            ),
+            "funding": (
+                "historical Binance USD-M funding settlements charged/credited " 
+                "while position open"
+            ),
             "same_candle_stop_and_target": "STOP_LOSS_FIRST",
             "overlapping_positions": "disabled per symbol/timeframe replay",
         },
@@ -175,16 +187,20 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "win_probability_claim": None,
         "results": results,
         "limitations": [
-            "OHLCV cannot reveal the true intrabar path; stop-first handling " \n            "is deliberately conservative.",
+            "OHLCV cannot reveal the true intrabar path; stop-first handling " 
+            "is deliberately conservative.",
             "Fees and slippage are configurable assumptions, not account-specific realized costs.",
-            "Historical funding is included; liquidation, market impact and " \n            "partial fills are not modeled.",
-            "No automatic strategy PASS is issued; 100 OOS trades is only a " \n            "minimum review sample, not proof of edge.",
-            "The analyzer and production score threshold are unchanged; this " \n            "harness is isolated shadow research only.",
+            "Historical funding is included; liquidation, market impact and " 
+            "partial fills are not modeled.",
+            "No automatic strategy PASS is issued; 100 OOS trades is only a " 
+            "minimum review sample, not proof of edge.",
+            "The analyzer and production score threshold are unchanged; this " 
+            "harness is isolated shadow research only.",
         ],
     }
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding, encoding="utf-8")
     write_csv(output.with_suffix(".csv"), results)
     print(json.dumps({
         "strategy_validation": report["strategy_validation"],
@@ -196,13 +212,18 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(\n        description="Shadow-only chronological Binance USD-M Futures walk-forward replay"\n    )
+    parser = argparse.ArgumentParser(
+        description="Shadow-only chronological Binance USD-M Futures walk-forward replay"
+    )
     parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
     parser.add_argument("--timeframes", default="15m,1h,4h,1d")
     parser.add_argument("--start", default="2025-01-01")
     parser.add_argument("--end", default="now")
     parser.add_argument("--output", default="holm-walk-forward-report.json")
-    parser.add_argument(\n        "--max-candles", type=int, default=0,\n        help="Optional latest-candle cap per symbol/timeframe",\n    )
+    parser.add_argument(
+        "--max-candles", type=int, default=0,
+        help="Optional latest-candle cap per symbol/timeframe",
+    )
     parser.add_argument("--fee-bps", type=float, default=5.0)
     parser.add_argument("--slippage-bps", type=float, default=2.0)
     parser.add_argument("--max-wait-bars", type=int, default=16)
