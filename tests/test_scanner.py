@@ -76,6 +76,10 @@ def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
         'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
     )
     assert result.timeframe_analyses['1d'].status == 'NO_DATA'
+    missing_audit = result.timeframe_analyses['1d'].specialist_diagnostics
+    assert missing_audit["mode"] == "SHADOW_ONLY"
+    assert missing_audit["observed_count"] == 0
+    assert missing_audit["abstained_count"] == 6
     assert result.status == 'ALERT_CANDIDATE'
 
 
@@ -266,3 +270,33 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
     assert len(results) == 5
     assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
     assert scanned[2:4] == ["VOL1USDT", "VOL2USDT"]
+
+
+def test_scanner_attaches_shadow_specialist_audit_without_changing_signal(monkeypatch):
+    import holm.scanner as scanner
+
+    monkeypatch.setattr(
+        scanner, "build_trade_plan",
+        lambda direction, candles, timeframe: {
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 3.0,
+        },
+    )
+    analyses = {key: _analysis("BUY", 80) for key in ("15m", "1h", "4h", "1d")}
+    candles = {key: _candles() for key in analyses}
+    before = {key: (value.direction, value.score, value.status) for key, value in analyses.items()}
+
+    result = _combine_timeframes("BTCUSDT", "Futures", analyses, candles, 75)
+
+    assert result.status == "ALERT_CANDIDATE"
+    assert result.score >= 75
+    assert result.specialist_diagnostics["15m"]["mode"] == "SHADOW_ONLY"
+    assert result.specialist_diagnostics["15m"]["changes_signal_score"] is False
+    assert result.specialist_diagnostics["15m"]["changes_signal_eligibility"] is False
+    assert all(frame.specialist_diagnostics is not None
+               for frame in result.timeframe_analyses.values())
+    assert before == {
+        key: (value.direction, value.score, value.status)
+        for key, value in analyses.items()
+    }

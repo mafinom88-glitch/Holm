@@ -1,0 +1,45 @@
+from holm.shadow_validation import validation_errors
+
+
+def test_shadow_runner_rejects_insufficient_closed_bars():
+    records = [
+        {"symbol": "BTCUSDT", "timeframe": "15m", "data_status": "OK"},
+        {"symbol": "BTCUSDT", "timeframe": "1h", "data_status": "INSUFFICIENT_CLOSED_BARS"},
+    ]
+
+    errors = validation_errors(records, expected_snapshots=2)
+
+    assert len(errors) == 1
+    assert "INSUFFICIENT_CLOSED_BARS" in errors[0]
+
+
+def test_shadow_runner_rejects_fetch_errors_and_missing_status():
+    records = [
+        {"symbol": "ETHUSDT", "timeframe": "4h", "data_status": "FETCH_ERROR"},
+        {"symbol": "ETHUSDT", "timeframe": "1d"},
+    ]
+
+    errors = validation_errors(records, expected_snapshots=2)
+
+    assert len(errors) == 1
+    assert "FETCH_ERROR" in errors[0]
+    assert "MISSING_STATUS" in errors[0]
+
+
+def test_shadow_runner_rejects_incomplete_snapshot_matrix():
+    errors = validation_errors(
+        [{"symbol": "BTCUSDT", "timeframe": "15m", "data_status": "OK"}],
+        expected_snapshots=2,
+    )
+
+    assert len(errors) == 1
+    assert "expected 2, got 1" in errors[0]
+
+
+def test_shadow_runner_accepts_only_complete_data_qualified_matrix():
+    records = [
+        {"symbol": "BTCUSDT", "timeframe": "15m", "data_status": "OK"},
+        {"symbol": "BTCUSDT", "timeframe": "1h", "data_status": "OK"},
+    ]
+
+    assert validation_errors(records, expected_snapshots=2) == []

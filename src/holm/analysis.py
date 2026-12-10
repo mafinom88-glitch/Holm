@@ -18,6 +18,7 @@ class Analysis:
     plan: dict | None = None
     timeframe_analyses: dict[str, Analysis] = field(default_factory=dict, repr=False)
     live_price: float | None = None
+    specialist_diagnostics: dict | None = field(default=None, repr=False)
 
 
 def _swing_points(
