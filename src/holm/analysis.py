@@ -19,6 +19,7 @@ class Analysis:
     timeframe_analyses: dict[str, Analysis] = field(default_factory=dict, repr=False)
     live_price: float | None = None
     specialist_diagnostics: dict | None = field(default=None, repr=False)
+    score_breakdown: dict[str, int] = field(default_factory=dict)
 
 
 def _swing_points(
@@ -151,21 +152,26 @@ def analyze_candles(
         "SELL" if fast < slow and closes[-1] < fast else "NEUTRAL"
     )
     evidence, cautions, score = [], [], 0
+    score_breakdown: dict[str, int] = {}
     if direction != "NEUTRAL":
         score += 20
+        score_breakdown["mean_alignment"] = 20
         evidence.append(f"Short-term mean alignment supports {direction}")
     recent_high, recent_low = max(highs[-20:-1]), min(lows[-20:-1])
     if direction == "BUY" and closes[-1] > recent_high:
         score += 20
+        score_breakdown["range_breakout"] = 20
         evidence.append("Close broke above prior 19-candle range")
     elif direction == "SELL" and closes[-1] < recent_low:
         score += 20
+        score_breakdown["range_breakout"] = 20
         evidence.append("Close broke below prior 19-candle range")
     else:
         cautions.append("No confirmed close beyond the recent range")
     avg_volume = mean(volumes[-21:-1])
     if avg_volume > 0 and volumes[-1] > avg_volume * 1.5:
         score += 15
+        score_breakdown["volume_expansion"] = 15
         evidence.append("Volume exceeds recent average by 50%")
     else:
         cautions.append("No material volume expansion")
@@ -178,9 +184,11 @@ def analyze_candles(
         ll = window_lows[swing_lows[-1]] < window_lows[swing_lows[-2]]
         if direction == "BUY" and hh and hl:
             score += 20
+            score_breakdown["swing_structure"] = 20
             evidence.append("Swing structure shows higher highs and higher lows")
         elif direction == "SELL" and lh and ll:
             score += 20
+            score_breakdown["swing_structure"] = 20
             evidence.append("Swing structure shows lower highs and lower lows")
         else:
             cautions.append("Swing structure does not fully confirm direction")
@@ -189,23 +197,30 @@ def analyze_candles(
         evidence.append("Possible sell-side liquidity sweep and reclaim")
         if direction == "BUY":
             score += 10
+            score_breakdown["liquidity_sweep"] = 10
     elif highs[-1] > prior_high and closes[-1] < prior_high:
         evidence.append("Possible buy-side liquidity sweep and rejection")
         if direction == "SELL":
             score += 10
+            score_breakdown["liquidity_sweep"] = 10
     evidence.extend(_fvg_evidence(candles))
     directional_fvg = _directional_unfilled_fvg(candles, direction)
     if directional_fvg:
         evidence.append(directional_fvg)
         score += 10
+        score_breakdown["directional_unfilled_fvg"] = 10
     ob = _order_block_candidate(candles, direction)
     if ob:
         evidence.append(ob)
         score += 5
+        score_breakdown["order_block"] = 5
     score = min(score, 100)
     status = "ALERT_CANDIDATE" if direction != "NEUTRAL" and score >= min_score else "NO_SIGNAL"
     quality = "HIGH" if score >= 85 else "MEDIUM" if score >= 75 else "LOW"
     if status == "NO_SIGNAL":
         cautions.append("Quality threshold not met; no trade signal")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
-    return Analysis(symbol, direction, score, quality, evidence, cautions, status, candles.copy())
+    return Analysis(
+        symbol, direction, score, quality, evidence, cautions, status,
+        candles.copy(), score_breakdown=score_breakdown,
+    )
