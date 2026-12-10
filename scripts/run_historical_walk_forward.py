@@ -127,7 +127,7 @@ def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
         "symbol", "timeframe", "direction", "signal_time", "entry_time", "exit_time",
         "entry_price", "exit_price", "stop_loss", "take_profit", "score",
         "exit_reason", "bars_held", "gross_pnl", "fees", "funding_pnl",
-        "net_pnl", "net_r",
+        "net_pnl", "net_r", "score_breakdown", "evidence", "cautions",
     ]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -193,8 +193,32 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         )
     )
     total_trades = len(all_oos)
+    factor_names = sorted({
+        name for trade in all_oos
+        for name, points in (trade.get("score_breakdown") or {}).items()
+        if int(points) > 0
+    })
+    factor_attribution = {}
+    for factor in factor_names:
+        present = [
+            trade for trade in all_oos
+            if int((trade.get("score_breakdown") or {}).get(factor, 0)) > 0
+        ]
+        absent = [
+            trade for trade in all_oos
+            if int((trade.get("score_breakdown") or {}).get(factor, 0)) <= 0
+        ]
+        factor_attribution[factor] = {
+            "points": max(
+                int((trade.get("score_breakdown") or {}).get(factor, 0))
+                for trade in all_oos
+            ),
+            "present": metrics(present),
+            "absent": metrics(absent),
+        }
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "score_factor_attribution": factor_attribution,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
         "source": "Binance USD-M Futures public klines and historical fundingRate",
