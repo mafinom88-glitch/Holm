@@ -6,7 +6,7 @@ from holm.walk_forward import simulate_plan, walk_forward_symbol
 from scripts.run_historical_walk_forward import fetch_klines
 
 
-def candle(timestamp, *, open_=100.0, high=102.0, low=100.5, close=101.0):
+def candle(timestamp, *, open_=100.2, high=101.5, low=100.2, close=100.8):
     return {
         "timestamp": timestamp, "open": open_, "high": high,
         "low": low, "close": close, "volume": 100.0,
@@ -18,28 +18,58 @@ PLAN = {"entry_low": 100.0, "entry_high": 101.0, "stop_loss": 99.0, "take_profit
 
 def test_same_candle_stop_and_target_is_conservatively_a_loss():
     result = simulate_plan(
-        PLAN, [candle(1, open_=100.5, high=104.0, low=98.0, close=102.0)],
+        PLAN,
+        [
+            candle(1),  # Closed bullish retest confirmation inside the zone.
+            candle(2, open_=100.5, high=104.0, low=98.0, close=102.0),
+        ],
         "BUY", fee_bps=0, slippage_bps=0,
     )
     assert result is not None
+    assert result["confirmation_offset"] == 0
+    assert result["entry_price"] == 100.5
     assert result["exit_reason"] == "STOP_LOSS"
     assert result["exit_price"] == 99.0
     assert result["net_r"] == -1.0
 
 
-def test_historical_funding_is_included_in_net_result():
+def test_historical_funding_is_included_from_next_bar_fill():
     result = simulate_plan(
-        PLAN, [
-            candle(10, open_=100.5, high=102.0, low=100.5, close=101.0),
-            candle(20, open_=101.0, high=103.5, low=100.5, close=103.0),
+        PLAN,
+        [
+            candle(10),
+            candle(20, open_=100.5, high=103.5, low=100.2, close=103.0),
         ],
         "BUY", fee_bps=0, slippage_bps=0,
-        funding_rates=[{"fundingTime": 15, "fundingRate": "0.01"}],
+        funding_rates=[{"fundingTime": 25, "fundingRate": "0.01"}],
     )
     assert result is not None
+    assert result["entry_time"] == 20
     assert result["exit_reason"] == "TAKE_PROFIT"
-    assert result["funding_pnl"] == pytest.approx(-1.01)
-    assert result["net_pnl"] == pytest.approx(0.99)
+    assert result["funding_pnl"] == pytest.approx(-1.005)
+    assert result["net_pnl"] == pytest.approx(1.495)
+
+
+@pytest.mark.parametrize(
+    "confirmation",
+    [
+        candle(1, open_=100.2, high=102.0, low=100.2, close=101.5),  # Close outside zone.
+        candle(1, open_=100.8, high=101.0, low=100.2, close=100.5),  # Wrong candle direction.
+    ],
+)
+def test_touch_without_directional_close_inside_zone_is_not_an_entry(confirmation):
+    assert simulate_plan(
+        PLAN, [confirmation, candle(2, open_=100.5)],
+        "BUY", fee_bps=0, slippage_bps=0,
+    ) is None
+
+
+def test_next_bar_open_outside_zone_is_not_chased():
+    assert simulate_plan(
+        PLAN,
+        [candle(1), candle(2, open_=101.2), candle(3, open_=100.5)],
+        "BUY", fee_bps=0, slippage_bps=0,
+    ) is None
 
 
 @pytest.mark.asyncio
@@ -82,10 +112,12 @@ def test_walk_forward_analyzer_never_receives_future_candles():
         assert history[-1]["timestamp"] in {80, 100}
         return PLAN
 
-    # Entry at the next bar; next bar hits both barriers and is counted as SL first.
+    # First future bar confirms; the following execution bar hits both barriers.
     for signal_index in (80, 100):
-        candles[signal_index + 1] = candle(signal_index + 1, high=102, low=100.5)
-        candles[signal_index + 2] = candle(signal_index + 2, high=104, low=98, close=100)
+        candles[signal_index + 1] = candle(signal_index + 1)
+        candles[signal_index + 2] = candle(
+            signal_index + 2, open_=100.5, high=104, low=98, close=100
+        )
 
     result = walk_forward_symbol(
         "BTCUSDT", "1h", candles, analyzer, plan_builder, [],
