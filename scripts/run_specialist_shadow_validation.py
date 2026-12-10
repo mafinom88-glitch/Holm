@@ -112,6 +112,8 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "primary_direction_conflict_count": primary_conflict_total,
         "primary_conflicts_by_specialist": primary_conflicts_by_specialist,
         "mode": "SHADOW_ONLY",
+        "validation_scope": "DATA_COVERAGE_ONLY_NOT_PROFITABILITY_VALIDATION",
+        "strategy_validation": "NOT_PERFORMED",
         "trading_or_signal_changes": False,
     }
 
@@ -229,7 +231,7 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
     report = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
-        "source": "Binance USD-M Futures public klines and aggregate trades",
+        "source": "Binance USD-M Futures public klines",
         "symbols": [item.upper() for item in symbols],
         "timeframes": list(TIMEFRAMES),
         "duration_seconds": round(time.monotonic() - started, 3),
@@ -269,7 +271,7 @@ def main() -> None:
     )
     if errors:
         raise SystemExit("FAIL: " + "; ".join(errors))
-    print("PASS: complete, data-qualified shadow matrix; no production side effects")
+    print("PASS: complete data-qualified shadow matrix; STRATEGY NOT VALIDATED; no production side effects")
 
 
 if __name__ == "__main__":
