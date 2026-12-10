@@ -155,7 +155,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
     all_oos = [trade for result in results for trade in result["trades"]
                if result.get("split_timestamp") is not None
-               and int(trade["entry_time"]) >= int(result["split_timestamp"])]
+               and int(trade["signal_time"]) >= int(result["split_timestamp"])]
     all_oos.sort(
         key=lambda item: (
             int(item["entry_time"]), int(item["exit_time"]),
