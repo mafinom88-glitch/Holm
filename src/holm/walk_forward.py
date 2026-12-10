@@ -150,7 +150,7 @@ def walk_forward_symbol(
     split_time = int(candles[split].get("timestamp", 0)) if split < len(candles) else None
     oos = [
         item for item in trades
-        if split_time is not None and int(item["entry_time"]) >= split_time
+        if split_time is not None and int(item["signal_time"]) >= split_time
     ]
     return {
         "symbol": symbol, "timeframe": timeframe, "candles": len(candles),
