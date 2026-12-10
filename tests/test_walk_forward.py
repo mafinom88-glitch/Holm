@@ -29,7 +29,10 @@ def test_same_candle_stop_and_target_is_conservatively_a_loss():
 
 def test_historical_funding_is_included_in_net_result():
     result = simulate_plan(
-        PLAN, [\n            candle(10, open_=100.5, high=102.0, low=100.5, close=101.0),\n            candle(20, open_=101.0, high=103.5, low=100.5, close=103.0),\n        ],
+        PLAN, [
+            candle(10, open_=100.5, high=102.0, low=100.5, close=101.0),
+            candle(20, open_=101.0, high=103.5, low=100.5, close=103.0),
+        ],
         "BUY", fee_bps=0, slippage_bps=0,
         funding_rates=[{"fundingTime": 15, "fundingRate": "0.01"}],
     )
