@@ -11,10 +11,14 @@ def simulate_plan(
     max_wait_bars: int = 16, max_hold_bars: int = 96,
     funding_rates: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any] | None:
-    """Conservative next-bar execution; if SL and TP share a candle, SL wins."""
-    if direction not in {"BUY", "SELL"} or not future:
+    """Require a closed retest confirmation, then fill next bar only inside the zone.
+
+    If stop and target share an execution candle, stop wins conservatively.
+    """
+    if direction not in {"BUY", "SELL"} or len(future) < 2:
         return None
-    fee, slip = max(0.0, float(fee_bps)) / 10_000, max(0.0, float(slippage_bps)) / 10_000
+    fee = max(0.0, float(fee_bps)) / 10_000
+    slip = max(0.0, float(slippage_bps)) / 10_000
     low, high = float(plan["entry_low"]), float(plan["entry_high"])
     stop, target = float(plan["stop_loss"]), float(plan["take_profit"])
     if not all(isfinite(x) for x in (low, high, stop, target)) or low >= high:
@@ -24,24 +28,45 @@ def simulate_plan(
     if direction == "SELL" and not target < low < high < stop:
         return None
 
+    side = 1.0 if direction == "BUY" else -1.0
+    confirmation_offset = None
     entry_offset = None
+    entry_bar = None
     for offset, candle in enumerate(future[:max_wait_bars]):
-        if float(candle["low"]) <= high and float(candle["high"]) >= low:
-            entry_offset = offset
-            break
-        if direction == "BUY" and float(candle["low"]) <= stop:
+        candle_low = float(candle["low"])
+        candle_high = float(candle["high"])
+        if direction == "BUY" and candle_low <= stop:
             return None
-        if direction == "SELL" and float(candle["high"]) >= stop:
+        if direction == "SELL" and candle_high >= stop:
             return None
-    if entry_offset is None:
+        touched = candle_low <= high and candle_high >= low
+        close = float(candle["close"])
+        opened = float(candle["open"])
+        close_inside = low <= close <= high
+        directional_close = close > opened if direction == "BUY" else close < opened
+        if not (touched and close_inside and directional_close):
+            continue
+
+        next_offset = offset + 1
+        if next_offset >= len(future):
+            return None
+        candidate_entry = future[next_offset]
+        raw_entry = float(candidate_entry["open"])
+        # Do not chase a confirmation if the next bar has already left the zone.
+        if not low <= raw_entry <= high:
+            continue
+        confirmation_offset = offset
+        entry_offset = next_offset
+        entry_bar = candidate_entry
+        break
+
+    if entry_offset is None or entry_bar is None or confirmation_offset is None:
         return None
 
-    entry_bar = future[entry_offset]
-    side = 1.0 if direction == "BUY" else -1.0
-    raw_entry = high if direction == "BUY" else low
+    raw_entry = float(entry_bar["open"])
     entry = raw_entry * (1 + slip * side)
-    risk = abs(raw_entry - stop)
-    if risk <= 0:
+    risk = abs(entry - stop)
+    if risk <= 0 or not isfinite(risk):
         return None
 
     exit_bar = None
@@ -85,6 +110,7 @@ def simulate_plan(
         "direction": direction, "entry_time": entry_time, "exit_time": exit_time,
         "entry_price": entry, "exit_price": exit_price, "stop_loss": stop,
         "take_profit": target, "exit_reason": exit_reason,
+        "confirmation_offset": confirmation_offset,
         "bars_held": exit_offset - entry_offset + 1, "gross_pnl": gross_pnl,
         "fees": fees, "funding_pnl": funding_pnl, "net_pnl": net_pnl,
         "net_r": net_pnl / risk, "exit_offset": exit_offset,
