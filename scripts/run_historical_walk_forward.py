@@ -5,8 +5,8 @@ import asyncio
 import csv
 import json
 import time
-from math import isfinite
 from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
