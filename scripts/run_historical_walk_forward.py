@@ -16,7 +16,7 @@ from holm.plans import build_trade_plan
 from holm.walk_forward import metrics, walk_forward_symbol
 
 INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
-DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT")
+DEFAULT_SYMBOLS = (\n    "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT",\n    "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT",\n)
 
 
 def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
