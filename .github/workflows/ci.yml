@@ -46,7 +46,7 @@ jobs:
   historical-walk-forward:
     name: Isolated public-data historical replay on VPS
     needs: [test]
-    if: ${{ github.ref == 'refs/heads/research/historical-walk-forward-v1' }}
+    if: ${{ startsWith(github.ref, 'refs/heads/research/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
