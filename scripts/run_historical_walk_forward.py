@@ -156,7 +156,14 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     all_oos = [trade for result in results for trade in result["trades"]
                if result.get("split_timestamp") is not None
                and int(trade["entry_time"]) >= int(result["split_timestamp"])]
-    all_oos.sort(\n        key=lambda item: (\n            int(item["entry_time"]), int(item["exit_time"]),\n            item["symbol"], item["timeframe"],\n        )\n    )\n    total_trades = len(all_oos)\n    report = {
+    all_oos.sort(
+        key=lambda item: (
+            int(item["entry_time"]), int(item["exit_time"]),
+            item["symbol"], item["timeframe"],
+        )
+    )
+    total_trades = len(all_oos)
+    report = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
