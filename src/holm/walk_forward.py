@@ -73,7 +73,7 @@ def simulate_plan(
     funding_pnl = 0.0
     for item in funding_rates:
         funding_time = int(item.get("fundingTime", 0))
-        if entry_time <= funding_time <= exit_time:
+        if entry_time < funding_time <= exit_time:
             rate = float(item.get("fundingRate", 0.0))
             if isfinite(rate):
                 funding_pnl -= side * entry * rate
