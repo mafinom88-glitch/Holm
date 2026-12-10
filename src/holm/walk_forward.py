@@ -172,7 +172,10 @@ def walk_forward_symbol(
             continue
         trade.update(symbol=symbol, timeframe=timeframe,
                      signal_time=int(candles[index].get("timestamp", 0)),
-                     score=int(analysis.score))
+                     score=int(analysis.score),
+                     score_breakdown=dict(getattr(analysis, "score_breakdown", {}) or {}),
+                     evidence=list(getattr(analysis, "evidence", []) or []),
+                     cautions=list(getattr(analysis, "cautions", []) or []))
         trades.append(trade)
         # Skip forward past the exit candle; do not overlap positions on one symbol.
         index += 2 + int(trade["exit_offset"])
