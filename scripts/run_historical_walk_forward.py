@@ -5,6 +5,7 @@ import asyncio
 import csv
 import json
 import time
+from math import isfinite
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,39 @@ from holm.analysis import analyze_candles
 from holm.market_data import BinancePublicClient
 from holm.plans import build_trade_plan
 from holm.walk_forward import metrics, walk_forward_symbol
-from scripts.run_specialist_shadow_validation import normalize_klines
 
 INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")
+
+
+def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
+    """Validate and deduplicate raw Binance USD-M klines by open timestamp."""
+    by_timestamp: dict[int, dict[str, Any]] = {}
+    for item in raw_rows:
+        if not isinstance(item, (list, tuple)) or len(item) < 7:
+            continue
+        try:
+            timestamp = int(item[0])
+            open_price, high, low, close, volume = map(float, item[1:6])
+            close_time = int(item[6])
+            if (
+                timestamp < 0 or close_time < timestamp
+                or not all(isfinite(value) for value in (
+                    open_price, high, low, close, volume
+                ))
+                or high < max(open_price, close)
+                or low > min(open_price, close)
+                or high < low or volume < 0
+            ):
+                continue
+            by_timestamp[timestamp] = {
+                "timestamp": timestamp, "open": open_price, "high": high,
+                "low": low, "close": close, "volume": volume,
+                "close_time": close_time,
+            }
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return [by_timestamp[key] for key in sorted(by_timestamp)]
 
 
 async def fetch_klines(
