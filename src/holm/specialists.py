@@ -227,13 +227,27 @@ def audit_specialists(
         item.direction for item in results
         if item.status == "OBSERVED" and item.direction in {"BUY", "SELL"}
     }
+    primary = direction if direction in {"BUY", "SELL"} else "NEUTRAL"
+    primary_conflicts = [
+        {"specialist": item.name, "direction": item.direction}
+        for item in results
+        if (
+            primary in {"BUY", "SELL"}
+            and item.status == "OBSERVED"
+            and item.direction in {"BUY", "SELL"}
+            and item.direction != primary
+        )
+    ]
     return {
         "mode": "SHADOW_ONLY",
+        "primary_direction": primary,
         "specialists": [item.to_dict() for item in results],
         "observed_count": sum(item.status == "OBSERVED" for item in results),
         "abstained_count": sum(item.status == "ABSTAIN" for item in results),
         "directional_votes": sorted(votes),
         "directional_conflict": len(votes) > 1,
+        "primary_direction_conflicts": primary_conflicts,
+        "primary_direction_conflict": bool(primary_conflicts),
         "changes_signal_score": False,
         "changes_signal_eligibility": False,
     }

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - strategy/shadow-harness-inputs-v2
+      - fix/shadow-primary-direction-conflicts
     paths:
       - '.github/workflows/specialist-shadow-validation.yml'
       - 'scripts/run_specialist_shadow_validation.py'

@@ -130,3 +130,31 @@ def test_risk_specialist_rejects_non_finite_declared_rr():
         "risk_reward": float("nan"),
     }
     assert risk_plan_specialist("BUY", plan).status == "ABSTAIN"
+
+def test_shadow_audit_flags_specialist_against_primary_analysis_direction():
+    audit = audit_specialists(
+        _candles(),
+        direction="BUY",
+        order_flow={"complete": True, "delta": -20.0, "total_volume": 100.0},
+    )
+
+    assert audit["primary_direction"] == "BUY"
+    assert audit["primary_direction_conflict"] is True
+    assert audit["primary_direction_conflicts"] == [
+        {"specialist": "order_flow", "direction": "SELL"}
+    ]
+    assert audit["changes_signal_score"] is False
+    assert audit["changes_signal_eligibility"] is False
+
+
+def test_shadow_audit_does_not_compare_specialists_when_primary_is_neutral():
+    audit = audit_specialists(
+        _candles(),
+        direction="NEUTRAL",
+        order_flow={"complete": True, "delta": -20.0, "total_volume": 100.0},
+    )
+
+    assert audit["primary_direction"] == "NEUTRAL"
+    assert audit["primary_direction_conflict"] is False
+    assert audit["primary_direction_conflicts"] == []
+
