@@ -70,8 +70,8 @@ jobs:
         env:
           HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
           HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
-          SOURCE_SHA: ${{ inputs.source_sha }}
-          SYMBOLS: ${{ inputs.symbols }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+          SYMBOLS: ${{ inputs.symbols || 'BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT' }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         shell: bash
@@ -79,6 +79,8 @@ jobs:
           set -euo pipefail
           test -n "$HOLM_VPS_HOST"
           test -n "$HOLM_VPS_USER"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$SYMBOLS"
           SSH=(ssh -i "$HOME/.ssh/holm_shadow" -o IdentitiesOnly=yes
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes
             -o ConnectTimeout=15)
