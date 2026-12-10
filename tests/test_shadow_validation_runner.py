@@ -74,4 +74,6 @@ def test_shadow_summary_counts_primary_direction_conflicts_separately():
     assert summary["primary_direction_conflict_snapshots"] == 1
     assert summary["primary_direction_conflict_count"] == 1
     assert summary["primary_conflicts_by_specialist"] == {"order_flow": 1}
+    assert summary["validation_scope"] == "DATA_COVERAGE_ONLY_NOT_PROFITABILITY_VALIDATION"
+    assert summary["strategy_validation"] == "NOT_PERFORMED"
 
