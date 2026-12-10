@@ -1,5 +1,5 @@
-from scripts.run_specialist_shadow_validation import summarize
 from holm.shadow_validation import validation_errors
+from scripts.run_specialist_shadow_validation import summarize
 
 
 def test_shadow_runner_rejects_insufficient_closed_bars():
