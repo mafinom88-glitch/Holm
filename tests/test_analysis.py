@@ -101,3 +101,14 @@ def test_order_block_evidence_must_match_analysis_direction():
     assert _order_block_candidate(rows, "BUY") is not None
     assert _order_block_candidate(rows, "SELL") is None
     assert _order_block_candidate(rows, "NEUTRAL") is None
+
+
+def test_score_breakdown_accounts_for_every_awarded_point():
+    result = analyze_candles("BTCUSDT", candles())
+    assert result.score_breakdown
+    assert sum(result.score_breakdown.values()) == result.score
+    assert set(result.score_breakdown).issubset({
+        "mean_alignment", "range_breakout", "volume_expansion",
+        "swing_structure", "liquidity_sweep",
+        "directional_unfilled_fvg", "order_block",
+    })
