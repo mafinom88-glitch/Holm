@@ -97,7 +97,10 @@ def simulate_plan(
     gross_pnl = side * (exit_price - entry)
     fees = (abs(entry) + abs(exit_price)) * fee
     entry_time = int(entry_bar.get("timestamp", 0))
-    exit_time = int((exit_bar or entry_bar).get("timestamp", entry_time))
+    exit_candle = exit_bar or entry_bar
+    # Binance kline timestamps mark candle opens; funding settles during the
+    # candle, so use its close timestamp when available.
+    exit_time = int(exit_candle.get("close_time", exit_candle.get("timestamp", entry_time)))
     funding_pnl = 0.0
     for item in funding_rates:
         funding_time = int(item.get("fundingTime", 0))
