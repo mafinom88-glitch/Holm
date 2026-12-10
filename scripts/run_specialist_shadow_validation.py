@@ -58,11 +58,19 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     observed_total = 0
     abstained_total = 0
     conflicts = 0
+    primary_conflict_snapshots = 0
+    primary_conflict_total = 0
+    primary_conflicts_by_specialist: dict[str, int] = {}
     for record in records:
         audit = record["audit"]
         observed_total += int(audit["observed_count"])
         abstained_total += int(audit["abstained_count"])
         conflicts += int(audit["directional_conflict"])
+        primary_conflict_snapshots += int(audit.get("primary_direction_conflict", False))
+        for conflict in audit.get("primary_direction_conflicts", []):
+            primary_conflict_total += 1
+            name = str(conflict.get("specialist", "UNKNOWN"))
+            primary_conflicts_by_specialist[name] = primary_conflicts_by_specialist.get(name, 0) + 1
         for result in audit["specialists"]:
             item = specialists.setdefault(
                 result["name"], {"observed": 0, "abstained": 0}
@@ -100,6 +108,9 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "observed_results": observed_total,
         "abstained_results": abstained_total,
         "directional_conflict_snapshots": conflicts,
+        "primary_direction_conflict_snapshots": primary_conflict_snapshots,
+        "primary_direction_conflict_count": primary_conflict_total,
+        "primary_conflicts_by_specialist": primary_conflicts_by_specialist,
         "mode": "SHADOW_ONLY",
         "trading_or_signal_changes": False,
     }
@@ -232,6 +243,8 @@ async def run(symbols: list[str], output: Path) -> dict[str, Any]:
             "Risk-plan diagnostics call the existing plan builder for directional "
             "analysis even below 75 points; this shadow-only diagnostic does not "
             "change the production score or signal eligibility.",
+            "Primary-analysis versus specialist directional disagreements are "
+            "reported separately from specialist-to-specialist conflicts.",
             "This report is an evidence-coverage smoke test, not a "
             "profitability or win-rate validation.",
         ],
