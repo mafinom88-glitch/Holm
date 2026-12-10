@@ -55,7 +55,7 @@ def simulate_plan(
         stop_hit = candle_low <= stop if direction == "BUY" else candle_high >= stop
         target_hit = candle_high >= target if direction == "BUY" else candle_low <= target
         if stop_hit:
-            raw_exit = min(float(candle["open"]), stop) if direction == "BUY" else max(float(candle["open"]), stop)
+            raw_exit = (\n                min(float(candle["open"]), stop) if direction == "BUY"\n                else max(float(candle["open"]), stop)\n            )
             exit_reason, exit_offset, exit_bar = "STOP_LOSS", offset, candle
             break
         if target_hit:
@@ -145,7 +145,7 @@ def walk_forward_symbol(
         # Skip forward past the exit candle; do not overlap positions on one symbol.
         index += 2 + int(trade["exit_offset"])
     split_time = int(candles[split].get("timestamp", 0)) if split < len(candles) else None
-    oos = [item for item in trades if split_time is not None and int(item["entry_time"]) >= split_time]
+    oos = [\n        item for item in trades\n        if split_time is not None and int(item["entry_time"]) >= split_time\n    ]
     return {
         "symbol": symbol, "timeframe": timeframe, "candles": len(candles),
         "split_index": split, "split_timestamp": split_time,
