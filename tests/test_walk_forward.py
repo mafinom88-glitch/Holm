@@ -8,7 +8,8 @@ from scripts.run_historical_walk_forward import fetch_klines
 
 def candle(timestamp, *, open_=100.2, high=101.5, low=100.2, close=100.8):
     return {
-        "timestamp": timestamp, "open": open_, "high": high,
+        "timestamp": timestamp, "close_time": timestamp + 9,
+        "open": open_, "high": high,
         "low": low, "close": close, "volume": 100.0,
     }
 
