@@ -16,7 +16,7 @@ from holm.plans import build_trade_plan
 from holm.walk_forward import metrics, walk_forward_symbol
 
 INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
-DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT")
+DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT")
 
 
 def normalize_klines(raw_rows: list[list[Any]]) -> list[dict[str, Any]]:
@@ -136,6 +136,78 @@ def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
             writer.writerows(result["trades"])
 
 
+
+def build_diagnostic_breakdowns(
+    results: list[dict[str, Any]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Separate clean IS/OOS trades and summarize performance by key dimensions."""
+    in_sample: list[dict[str, Any]] = []
+    out_of_sample: list[dict[str, Any]] = []
+    boundary_crossing = 0
+    for result in results:
+        split_time = result.get("split_timestamp")
+        if split_time is None:
+            continue
+        split_time = int(split_time)
+        for trade in result.get("trades", []):
+            signal_time = int(trade.get("signal_time", 0))
+            exit_time = int(trade.get("exit_time", 0))
+            if signal_time >= split_time:
+                out_of_sample.append(trade)
+            elif exit_time < split_time:
+                in_sample.append(trade)
+            else:
+                # An IS signal whose simulated position exits at/after the split
+                # is excluded from clean IS metrics to prevent boundary leakage.
+                boundary_crossing += 1
+
+    sort_key = lambda item: (
+        int(item.get("entry_time", 0)), int(item.get("exit_time", 0)),
+        str(item.get("symbol", "")), str(item.get("timeframe", "")),
+    )
+    in_sample.sort(key=sort_key)
+    out_of_sample.sort(key=sort_key)
+
+    def score_band(score: int) -> str:
+        if score < 80:
+            return "75-79"
+        if score < 85:
+            return "80-84"
+        if score < 90:
+            return "85-89"
+        if score < 95:
+            return "90-94"
+        return "95+"
+
+    dimensions = ("symbol", "timeframe", "direction", "score_band", "exit_reason")
+
+    def summarize(trades: list[dict[str, Any]]) -> dict[str, Any]:
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for trade in trades:
+            for dimension in dimensions:
+                value = (
+                    score_band(int(trade.get("score", 0)))
+                    if dimension == "score_band"
+                    else str(trade.get(dimension, "UNKNOWN"))
+                )
+                grouped.setdefault(dimension, {}).setdefault(value, []).append(trade)
+        return {
+            dimension: {
+                value: metrics(sorted(items, key=sort_key))
+                for value, items in sorted(groups.items())
+            }
+            for dimension, groups in sorted(grouped.items())
+        }
+
+    return {
+        "in_sample": summarize(in_sample),
+        "out_of_sample": summarize(out_of_sample),
+        "clean_in_sample_trades": len(in_sample),
+        "out_of_sample_trades": len(out_of_sample),
+        "excluded_boundary_crossing_trades": boundary_crossing,
+    }, out_of_sample
+
+
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     client = BinancePublicClient(timeout=20.0)
     start_dt = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
@@ -183,15 +255,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         item["data_status"] = "OK"
         results.append(item)
 
-    all_oos = [trade for result in results for trade in result["trades"]
-               if result.get("split_timestamp") is not None
-               and int(trade["signal_time"]) >= int(result["split_timestamp"])]
-    all_oos.sort(
-        key=lambda item: (
-            int(item["entry_time"]), int(item["exit_time"]),
-            item["symbol"], item["timeframe"],
-        )
-    )
+    diagnostic_breakdowns, all_oos = build_diagnostic_breakdowns(results)
     total_trades = len(all_oos)
     factor_names = sorted({
         name for trade in all_oos
@@ -217,8 +281,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             "absent": metrics(absent),
         }
     report = {
-        "schema_version": 2,
-        "score_factor_attribution": factor_attribution,
+        "schema_version": 3,
+        "score_factor_attribution": factor_attribution,\n        "diagnostic_breakdowns": diagnostic_breakdowns,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
         "source": "Binance USD-M Futures public klines and historical fundingRate",
