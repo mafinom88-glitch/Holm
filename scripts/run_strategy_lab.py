@@ -321,6 +321,26 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                         "A positive backtest is a candidate, not proof of live profitability."],
         "results": results,
     }
+    # Re-run the IS-selected family under deliberately harsher execution costs.
+    report["cost_sensitivity"] = {}
+    for label, fee_bps, slippage_bps in (
+        ("moderate_stress", args.fee_bps + 3.0, args.slippage_bps + 2.0),
+        ("severe_stress", args.fee_bps + 5.0, args.slippage_bps + 4.0),
+    ):
+        stressed = [
+            replay(s, tf, candles, selected, funding[s], fee_bps=fee_bps,
+                   slippage_bps=slippage_bps)
+            for s, tf, candles in loaded
+        ]
+        stress_trades = [
+            t for r in stressed for t in r["trades"]
+            if t["signal_time"] >= r.get("split_timestamp", 0)
+        ]
+        report["cost_sensitivity"][label] = {
+            "fee_bps_per_side": fee_bps,
+            "slippage_bps_per_side": slippage_bps,
+            "out_of_sample": metrics(stress_trades),
+        }
     Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: report[k] for k in (
         "in_sample_selected_strategy", "strategies", "selected_timeframe_oos", "validation"
