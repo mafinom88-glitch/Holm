@@ -18,7 +18,7 @@ from scripts.run_historical_walk_forward import (
     fetch_klines,
 )
 
-STRATEGIES = ("ema_pullback", "donchian_breakout", "rsi_trend_reversion")
+STRATEGIES = ("ema_pullback", "donchian_breakout", "rsi_trend_reversion", "rsi_trend_reversion_adx20")
 
 
 def ema(values: list[float], period: int) -> list[float]:
@@ -71,6 +71,39 @@ def atr(candles: list[dict[str, Any]], period: int = 14) -> list[float]:
     return values
 
 
+def adx(candles: list[dict[str, Any]], period: int = 14) -> list[float]:
+    """Causal ADX approximation using only the current and prior closed candles."""
+    n = len(candles)
+    plus_dm = [0.0] * n
+    minus_dm = [0.0] * n
+    tr = [0.0] * n
+    for i in range(1, n):
+        up = float(candles[i]["high"]) - float(candles[i - 1]["high"])
+        down = float(candles[i - 1]["low"]) - float(candles[i]["low"])
+        plus_dm[i] = max(up, 0.0) if up > down else 0.0
+        minus_dm[i] = max(down, 0.0) if down > up else 0.0
+        prev_close = float(candles[i - 1]["close"])
+        tr[i] = max(
+            float(candles[i]["high"]) - float(candles[i]["low"]),
+            abs(float(candles[i]["high"]) - prev_close),
+            abs(float(candles[i]["low"]) - prev_close),
+        )
+    out = [0.0] * n
+    dx = [0.0] * n
+    for i in range(period, n):
+        start = max(1, i - period + 1)
+        tr_sum = sum(tr[start:i + 1])
+        if tr_sum <= 0:
+            continue
+        pdi = 100.0 * sum(plus_dm[start:i + 1]) / tr_sum
+        mdi = 100.0 * sum(minus_dm[start:i + 1]) / tr_sum
+        denom = pdi + mdi
+        dx[i] = 100.0 * abs(pdi - mdi) / denom if denom > 0 else 0.0
+        left = max(period, i - period + 1)
+        out[i] = mean(dx[left:i + 1])
+    return out
+
+
 def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
     """Return -1/0/+1 signals using only data available at each candle close."""
     closes = [float(c["close"]) for c in candles]
@@ -80,6 +113,7 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
     e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
     r2 = rsi(closes, 2)
     out = [0] * len(candles)
+    adx_values = adx(candles) if strategy == "rsi_trend_reversion_adx20" else [0.0] * len(candles)
     for i in range(200, len(candles) - 1):
         if strategy == "ema_pullback":
             if e20[i] > e50[i] and closes[i] > e50[i] and closes[i - 1] <= e20[i - 1] < closes[i]:
@@ -93,7 +127,9 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
                 out[i] = 1
             elif closes[i] < bottom and volumes[i] > avg_volume * 1.1:
                 out[i] = -1
-        elif strategy == "rsi_trend_reversion":
+        elif strategy in ("rsi_trend_reversion", "rsi_trend_reversion_adx20"):
+            if strategy.endswith("_adx20") and adx_values[i] < 20:
+                continue
             if closes[i] > e200[i] and r2[i] < 5 and closes[i] < e20[i]:
                 out[i] = 1
             elif closes[i] < e200[i] and r2[i] > 95 and closes[i] > e20[i]:
