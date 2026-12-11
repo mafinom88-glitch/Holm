@@ -71,6 +71,43 @@ def atr(candles: list[dict[str, Any]], period: int = 14) -> list[float]:
     return values
 
 
+def adx_series(candles: list[dict[str, Any]], period: int = 14) -> list[float]:
+    """Causal rolling ADX estimate using only the current and prior OHLC bars."""
+    tr = [0.0] * len(candles)
+    plus_dm = [0.0] * len(candles)
+    minus_dm = [0.0] * len(candles)
+    for i in range(1, len(candles)):
+        high_now, high_prev = float(candles[i]["high"]), float(candles[i - 1]["high"])
+        low_now, low_prev = float(candles[i]["low"]), float(candles[i - 1]["low"])
+        previous_close = float(candles[i - 1]["close"])
+        tr[i] = max(
+            high_now - low_now,
+            abs(high_now - previous_close),
+            abs(low_now - previous_close),
+        )
+        up_move, down_move = high_now - high_prev, low_prev - low_now
+        if up_move > down_move and up_move > 0:
+            plus_dm[i] = up_move
+        elif down_move > up_move and down_move > 0:
+            minus_dm[i] = down_move
+    dx = [0.0] * len(candles)
+    for i in range(period, len(candles)):
+        start = max(1, i - period + 1)
+        tr_sum = sum(tr[start:i + 1])
+        if tr_sum <= 0:
+            continue
+        plus_di = 100 * sum(plus_dm[start:i + 1]) / tr_sum
+        minus_di = 100 * sum(minus_dm[start:i + 1]) / tr_sum
+        denominator = plus_di + minus_di
+        if denominator > 0:
+            dx[i] = 100 * abs(plus_di - minus_di) / denominator
+    out = [0.0] * len(candles)
+    for i in range(period * 2, len(candles)):
+        window = dx[max(period, i - period + 1):i + 1]
+        out[i] = mean(window) if window else 0.0
+    return out
+
+
 def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
     """Return -1/0/+1 signals using only data available at each candle close."""
     closes = [float(c["close"]) for c in candles]
@@ -114,6 +151,9 @@ def replay(
                 "trades": [], "data_status": "INSUFFICIENT_HISTORY"}
     signals = signal_series(candles, strategy)
     atr_values = atr(candles)
+    closes = [float(candle["close"]) for candle in candles]
+    ema200_values = ema(closes, 200)
+    adx_values = adx_series(candles)
     split = int(len(candles) * 0.7)
     split_time = int(candles[split]["timestamp"])
     trades: list[dict[str, Any]] = []
@@ -169,6 +209,13 @@ def replay(
             "exit_time": exit_time, "exit_reason": exit_reason,
             "net_r": net / risk, "net_pnl": net, "fees": fees,
             "funding_pnl": funding_pnl, "bars_held": exit_index - i,
+            "adx14": adx_values[i],
+            "ema200_slope_pct": (
+                (ema200_values[i] - ema200_values[i - 10])
+                / ema200_values[i - 10] * 100
+                if i >= 210 and ema200_values[i - 10] else 0.0
+            ),
+            "atr_pct": atr_values[i] / closes[i] * 100 if closes[i] else 0.0,
         })
         i = exit_index + 1
     ins = [t for t in trades if t["signal_time"] < split_time and t["exit_time"] < split_time]
