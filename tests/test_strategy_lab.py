@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.run_strategy_lab import atr, ema, replay, rsi, signal_series
+from scripts.run_strategy_lab import adx, atr, ema, replay, rsi, signal_series
 
 
 def candles_from_closes(closes: list[float]) -> list[dict]:
@@ -65,3 +65,15 @@ def test_replay_is_shadow_only_and_returns_net_trade_metrics() -> None:
         result["in_sample"]["trades"] + result["out_of_sample"]["trades"]
         <= len(result["trades"])
     )
+
+
+
+def test_adx_filter_is_finite_and_does_not_increase_signal_count() -> None:
+    closes = [100.0 + i * 0.05 for i in range(260)]
+    bars = candles_from_closes(closes)
+    strength = adx(bars)
+    assert len(strength) == len(bars)
+    assert all(value >= 0 for value in strength)
+    base = signal_series(bars, "rsi_trend_reversion")
+    filtered = signal_series(bars, "rsi_trend_reversion_adx20")
+    assert sum(bool(value) for value in filtered) <= sum(bool(value) for value in base)
