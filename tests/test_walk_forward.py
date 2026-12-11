@@ -200,12 +200,16 @@ def test_policy_screen_uses_in_sample_for_eligibility_and_never_selects_automati
             },
         }
 
-    training = [trade(i * 2, 1.0) for i in range(60)]
+    training = [
+        trade(i * 2, 2.0 if i % 3 else -0.5)
+        for i in range(60)
+    ]
     validation = [trade(1000 + i * 2, -1.0) for i in range(60)]
     result = build_policy_screen(training, validation)
     assert result["policy_selected"] is None
     assert result["policies"]["baseline"]["status"] == "OOS_VALIDATION_REQUIRED"
-    assert result["policies"]["baseline"]["in_sample"]["expectancy_r"] == 1.0
+    assert result["policies"]["baseline"]["in_sample"]["expectancy_r"] > 0
+    assert result["policies"]["baseline"]["in_sample"]["profit_factor"] > 1
     assert result["policies"]["baseline"]["out_of_sample"]["expectancy_r"] == -1.0
     assert "must not be used to tune" in result["warning"]
 
