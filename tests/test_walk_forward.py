@@ -32,6 +32,9 @@ def test_same_candle_stop_and_target_is_conservatively_a_loss():
     )
     assert result is not None
     assert result["confirmation_offset"] == 0
+    assert result["confirmation_bars_after_signal"] == 1
+    assert result["entry_bars_after_signal"] == 2
+    assert result["same_candle_stop_target"] is True
     assert result["entry_price"] == 100.5
     assert result["exit_reason"] == "STOP_LOSS"
     assert result["exit_price"] == 99.0
@@ -245,3 +248,24 @@ def test_specialist_attribution_separates_agreement_opposition_and_abstention():
     assert result["structure"]["OPPOSES"]["trades"] == 1
     assert result["flow"]["ABSTAIN"]["trades"] == 2
     assert result["regime"]["CONTEXT_ONLY"]["trades"] == 2
+
+
+def test_execution_diagnostics_separate_retest_delay_and_same_candle_ambiguity():
+    from scripts.run_historical_walk_forward import build_execution_diagnostics
+
+    trades = [
+        {"net_r": -1.0, "confirmation_bars_after_signal": 1,
+         "same_candle_stop_target": True},
+        {"net_r": 2.0, "confirmation_bars_after_signal": 3,
+         "same_candle_stop_target": False},
+        {"net_r": -0.5, "confirmation_bars_after_signal": 7,
+         "same_candle_stop_target": False},
+    ]
+    report = build_execution_diagnostics(trades[:2], trades[1:])
+    train = report["in_sample"]
+    validation = report["out_of_sample"]
+    assert train["confirmation_delay"]["1_bar"]["trades"] == 1
+    assert train["confirmation_delay"]["2_to_4_bars"]["trades"] == 1
+    assert train["same_candle_barrier_ambiguity"]["both_barriers_hit"]["trades"] == 1
+    assert validation["confirmation_delay"]["5_to_8_bars"]["trades"] == 1
+    assert validation["same_candle_barrier_ambiguity"]["not_both"]["trades"] == 2
