@@ -2,7 +2,7 @@ name: Holm CI
 
 on:
   push:
-    branches: ["main", "deployment/**", "strategy/**", "fix/**"]
+    branches: ["main", "deployment/**", "strategy/**", "fix/**", "research/**"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -17,6 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -42,6 +43,79 @@ jobs:
           rm -f .env
       - name: Build container image
         run: docker build -t holm-ci:validation .
+
+  historical-walk-forward:
+    name: Isolated public-data historical replay on VPS
+    needs: [test]
+    if: ${{ startsWith(github.ref, 'refs/heads/research/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Prepare strict SSH configuration
+        env:
+          HOLM_VPS_SSH_KEY: ${{ secrets.HOLM_VPS_SSH_KEY }}
+          HOLM_VPS_KNOWN_HOSTS: ${{ secrets.HOLM_VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_SSH_KEY"
+          test -n "$HOLM_VPS_KNOWN_HOSTS"
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$HOLM_VPS_SSH_KEY" > "$HOME/.ssh/holm_research"
+          printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/holm_research" "$HOME/.ssh/known_hosts"
+
+      - name: Run isolated historical replay on VPS
+        env:
+          HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
+          HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$HOLM_VPS_HOST"
+          test -n "$HOLM_VPS_USER"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          SSH=(ssh -i "$HOME/.ssh/holm_research" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          SCP=(scp -i "$HOME/.ssh/holm_research" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          TARGET="$HOLM_VPS_USER@$HOLM_VPS_HOST"
+          REMOTE_DIR="/tmp/holm-walk-forward-$RUN_ID-$RUN_ATTEMPT"
+          "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
+          set +e
+          "${SSH[@]}" "$TARGET" "SOURCE_SHA='$SOURCE_SHA' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+          set -euo pipefail
+          WORKSPACE="$REMOTE_DIR/source"
+          VENV="$REMOTE_DIR/venv"
+          git clone --quiet https://github.com/mafinom88-glitch/Holm.git "$WORKSPACE"
+          git -C "$WORKSPACE" checkout --quiet --detach "$SOURCE_SHA"
+          test "$(git -C "$WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
+          python3.12 -m venv "$VENV"
+          "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
+          "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE"
+          cd "$WORKSPACE"
+          "$VENV/bin/python" scripts/run_historical_walk_forward.py --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT --timeframes 15m,1h,4h,1d --start 2025-01-01 --end now --output "$REMOTE_DIR/holm-walk-forward-report.json"
+          REMOTE
+          REMOTE_RC=$?
+          set -e
+          if [ "$REMOTE_RC" -eq 0 ]; then
+            "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.json" .
+            "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.csv" .
+          fi
+          "${SSH[@]}" "$TARGET" "rm -rf '$REMOTE_DIR'" || true
+          exit "$REMOTE_RC"
+
+      - name: Upload research artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-historical-walk-forward
+          path: |
+            holm-walk-forward-report.json
+            holm-walk-forward-report.csv
+          if-no-files-found: warn
+          retention-days: 30
 
   changes:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
