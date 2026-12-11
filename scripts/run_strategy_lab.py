@@ -37,11 +37,20 @@ def rsi(values: list[float], period: int = 2) -> list[float]:
     out = [50.0] * len(values)
     avg_gain = mean(gains[1:period + 1]) if len(values) > period else 0.0
     avg_loss = mean(losses[1:period + 1]) if len(values) > period else 0.0
-    for i in range(period, len(values)):
-        if i > period:
-            avg_gain = (avg_gain * (period - 1) + gains[i]) / period
-            avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-        out[i] = 100.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
+    if len(values) > period:
+        out[period] = (
+            50.0 if avg_gain == 0 and avg_loss == 0
+            else 100.0 if avg_loss == 0
+            else 100 - 100 / (1 + avg_gain / avg_loss)
+        )
+    for i in range(period + 1, len(values)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+        out[i] = (
+            50.0 if avg_gain == 0 and avg_loss == 0
+            else 100.0 if avg_loss == 0
+            else 100 - 100 / (1 + avg_gain / avg_loss)
+        )
     return out
 
 
@@ -187,13 +196,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     ]
     summary: dict[str, Any] = {}
     for strategy in STRATEGIES:
-        train = [t for r in results for t in r["trades"]
-                 if t["signal_time"] < r.get("split_timestamp", 0)
-                 and t["exit_time"] < r.get("split_timestamp", 0)
-                 and r["strategy"] == strategy]
-        test = [t for r in results for t in r["trades"]
-                if t["signal_time"] >= r.get("split_timestamp", 0)
-                and r["strategy"] == strategy]
+        train = sorted(
+            (t for r in results for t in r["trades"]
+             if t["signal_time"] < r.get("split_timestamp", 0)
+             and t["exit_time"] < r.get("split_timestamp", 0)
+             and r["strategy"] == strategy),
+            key=lambda trade: trade["entry_time"],
+        )
+        test = sorted(
+            (t for r in results for t in r["trades"]
+             if t["signal_time"] >= r.get("split_timestamp", 0)
+             and r["strategy"] == strategy),
+            key=lambda trade: trade["entry_time"],
+        )
         summary[strategy] = {"in_sample": metrics(train), "out_of_sample": metrics(test)}
     ranked = sorted(
         STRATEGIES,
@@ -211,8 +226,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     selected_oos = summary[selected]["out_of_sample"]
     timeframe_oos = {}
     for tf in tfs:
-        trades = [t for r in results if r["strategy"] == selected and r["timeframe"] == tf
-                  for t in r["trades"] if t["signal_time"] >= r.get("split_timestamp", 0)]
+        trades = sorted(
+            (t for r in results if r["strategy"] == selected and r["timeframe"] == tf
+             for t in r["trades"] if t["signal_time"] >= r.get("split_timestamp", 0)),
+            key=lambda trade: trade["entry_time"],
+        )
         timeframe_oos[tf] = metrics(trades)
     valid = (
         selected_is["trades"] >= 100 and selected_oos["trades"] >= 100
