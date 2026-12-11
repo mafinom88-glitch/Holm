@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from math import isfinite
 from typing import Any
 
+from holm.specialists import audit_specialists
+
 
 def simulate_plan(
     plan: dict[str, Any], future: list[dict[str, Any]], direction: str, *,
@@ -175,7 +177,10 @@ def walk_forward_symbol(
                      score=int(analysis.score),
                      score_breakdown=dict(getattr(analysis, "score_breakdown", {}) or {}),
                      evidence=list(getattr(analysis, "evidence", []) or []),
-                     cautions=list(getattr(analysis, "cautions", []) or []))
+                     cautions=list(getattr(analysis, "cautions", []) or []),
+                     specialist_diagnostics=audit_specialists(
+                         history, direction=analysis.direction, plan=plan
+                     ))
         trades.append(trade)
         # Skip forward past the exit candle; do not overlap positions on one symbol.
         index += 2 + int(trade["exit_offset"])
