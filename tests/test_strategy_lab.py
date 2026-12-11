@@ -30,6 +30,10 @@ def test_indicators_return_aligned_finite_series() -> None:
     assert all(value >= 0 for value in ranges)
 
 
+def test_flat_market_rsi_is_neutral() -> None:
+    assert rsi([100.0] * 20, 2)[-1] == 50.0
+
+
 def test_donchian_breakout_uses_only_prior_completed_range() -> None:
     closes = [100.0] * 210 + [102.0] + [102.0] * 40
     bars = candles_from_closes(closes)
@@ -59,7 +63,7 @@ def test_replay_is_shadow_only_and_returns_net_trade_metrics() -> None:
     result = replay("BTCUSDT", "1h", bars, "donchian_breakout", [])
     assert result["data_status"] == "OK"
     assert result["symbol"] == "BTCUSDT"
-    assert isinstance(result["trades"], list)
+    assert result["trades"]
     assert all("net_r" in trade and "fees" in trade for trade in result["trades"])
     assert (
         result["in_sample"]["trades"] + result["out_of_sample"]["trades"]
