@@ -12,7 +12,10 @@ from typing import Any
 from holm.market_data import BinancePublicClient
 from holm.walk_forward import metrics
 from scripts.run_historical_walk_forward import (
-    DEFAULT_SYMBOLS, INTERVAL_MS, fetch_funding_rates, fetch_klines,
+    DEFAULT_SYMBOLS,
+    INTERVAL_MS,
+    fetch_funding_rates,
+    fetch_klines,
 )
 
 STRATEGIES = ("ema_pullback", "donchian_breakout", "rsi_trend_reversion")
@@ -135,7 +138,11 @@ def replay(
             stop_hit = lo <= stop if direction == 1 else hi >= stop
             target_hit = hi >= target if direction == 1 else lo <= target
             if stop_hit:
-                raw_exit = min(float(bar["open"]), stop) if direction == 1 else max(float(bar["open"]), stop)
+                raw_exit = (
+                    min(float(bar["open"]), stop)
+                    if direction == 1
+                    else max(float(bar["open"]), stop)
+                )
                 exit_price, exit_reason, exit_index = raw_exit * (1 - slip * direction), "STOP", j
                 break
             if target_hit:
@@ -177,7 +184,11 @@ def replay(
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     client = BinancePublicClient(timeout=20.0)
     start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
-    end = datetime.now(UTC) if args.end == "now" else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    end = (
+        datetime.now(UTC)
+        if args.end == "now"
+        else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    )
     start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     tfs = [t.strip() for t in args.timeframes.split(",") if t.strip()]
@@ -238,8 +249,12 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         and selected_oos["expectancy_r"] is not None and selected_oos["expectancy_r"] > 0
         and selected_is["profit_factor"] is not None and selected_is["profit_factor"] > 1
         and selected_oos["profit_factor"] is not None and selected_oos["profit_factor"] > 1
-        and sum(1 for m in timeframe_oos.values()
-                if m["trades"] >= 30 and m["expectancy_r"] is not None and m["expectancy_r"] > 0) >= 2
+        and sum(
+            1 for item in timeframe_oos.values()
+            if item["trades"] >= 30
+            and item["expectancy_r"] is not None
+            and item["expectancy_r"] > 0
+        ) >= 2
     )
     report = {
         "schema_version": 1, "generated_at": datetime.now(UTC).isoformat(),
@@ -247,7 +262,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "source": "Binance USD-M public klines and historical funding",
         "symbols": symbols, "timeframes": tfs, "requested_start": args.start,
         "requested_end": args.end, "strategies": summary,
-        "selection_rule": "choose family by in-sample expectancy only; evaluate once on untouched final 30%",
+        "selection_rule": (
+            "choose family by in-sample expectancy only; "
+            "evaluate once on untouched final 30%"
+        ),
         "in_sample_selected_strategy": selected, "selected_timeframe_oos": timeframe_oos,
         "validation": "CANDIDATE_OOS_POSITIVE" if valid else "NO_VALIDATED_EDGE",
         "execution": {"entry": "next candle open", "stop": "1.5 ATR at signal close",
