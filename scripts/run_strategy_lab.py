@@ -20,7 +20,7 @@ from scripts.run_historical_walk_forward import (
 
 STRATEGIES = (
     "ema_pullback", "donchian_breakout",
-    "rsi_trend_reversion", "rsi_trend_reversion_adx20",
+    "rsi_trend_reversion", "rsi_trend_reversion_adx15", "rsi_trend_reversion_adx20", "rsi_trend_reversion_adx25", "rsi_trend_reversion_adx30",
 )
 
 
