@@ -150,9 +150,13 @@ def build_specialist_attribution(trades: list[dict[str, Any]]) -> dict[str, Any]
             status = str(specialist.get("status", "ABSTAIN"))
             vote = str(specialist.get("direction", "NEUTRAL"))
             primary = str(diagnostics.get("primary_direction", trade.get("direction", "NEUTRAL")))
-            relation = "ABSTAIN" if status != "OBSERVED" or vote not in {"BUY", "SELL"} else (
-                "AGREES" if vote == primary else "OPPOSES"
-            )
+            if status != "OBSERVED":
+                relation = "ABSTAIN"
+            elif vote not in {"BUY", "SELL"}:
+                # Context specialists classify conditions but do not cast trade votes.
+                relation = "CONTEXT_ONLY"
+            else:
+                relation = "AGREES" if vote == primary else "OPPOSES"
             grouped.setdefault(name, {}).setdefault(relation, []).append(trade)
     return {
         name: {
