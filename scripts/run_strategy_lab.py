@@ -26,6 +26,10 @@ STRATEGIES = (
     "rsi_trend_reversion_adx20",
     "rsi_trend_reversion_adx25",
     "rsi_trend_reversion_adx30",
+    "donchian_breakout_adx20",
+    "donchian_breakout_adx25",
+    "donchian_breakout_trend",
+    "donchian_breakout_regime",
 )
 
 
@@ -124,20 +128,44 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
     adx_threshold = None
     if strategy.startswith("rsi_trend_reversion_adx"):
         adx_threshold = float(strategy.removeprefix("rsi_trend_reversion_adx"))
-    adx_values = adx(candles) if adx_threshold is not None else [0.0] * len(candles)
+    needs_adx = adx_threshold is not None or strategy in {
+        "donchian_breakout_adx20", "donchian_breakout_adx25", "donchian_breakout_regime"
+    }
+    adx_values = adx(candles) if needs_adx else [0.0] * len(candles)
     for i in range(200, len(candles) - 1):
         if strategy == "ema_pullback":
             if e20[i] > e50[i] and closes[i] > e50[i] and closes[i - 1] <= e20[i - 1] < closes[i]:
                 out[i] = 1
             elif e20[i] < e50[i] and closes[i] < e50[i] and closes[i - 1] >= e20[i - 1] > closes[i]:
                 out[i] = -1
-        elif strategy == "donchian_breakout":
+        elif strategy.startswith("donchian_breakout"):
             top, bottom = max(highs[i - 20:i]), min(lows[i - 20:i])
             avg_volume = mean(volumes[i - 20:i])
+            direction = 0
             if closes[i] > top and volumes[i] > avg_volume * 1.1:
-                out[i] = 1
+                direction = 1
             elif closes[i] < bottom and volumes[i] > avg_volume * 1.1:
-                out[i] = -1
+                direction = -1
+            if not direction:
+                continue
+            # Predeclared causal regime gates; all use the signal candle close only.
+            if strategy.endswith("_adx20") and adx_values[i] < 20:
+                continue
+            if strategy.endswith("_adx25") and adx_values[i] < 25:
+                continue
+            trend_up = closes[i] > e200[i] and e200[i] > e200[i - 20]
+            trend_down = closes[i] < e200[i] and e200[i] < e200[i - 20]
+            if strategy.endswith("_trend") and not (
+                (direction == 1 and trend_up) or (direction == -1 and trend_down)
+            ):
+                continue
+            if strategy.endswith("_regime") and (
+                adx_values[i] < 20 or not (
+                    (direction == 1 and trend_up) or (direction == -1 and trend_down)
+                )
+            ):
+                continue
+            out[i] = direction
         elif strategy == "rsi_trend_reversion" or adx_threshold is not None:
             if adx_threshold is not None and adx_values[i] < adx_threshold:
                 continue
