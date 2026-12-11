@@ -4,7 +4,9 @@ import pytest
 
 from holm.walk_forward import simulate_plan, walk_forward_symbol
 from scripts.run_historical_walk_forward import (
-    build_diagnostic_breakdowns, build_specialist_attribution, fetch_klines,
+    build_diagnostic_breakdowns,
+    build_specialist_attribution,
+    fetch_klines,
 )
 
 
