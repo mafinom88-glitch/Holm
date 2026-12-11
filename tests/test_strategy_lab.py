@@ -61,4 +61,7 @@ def test_replay_is_shadow_only_and_returns_net_trade_metrics() -> None:
     assert result["symbol"] == "BTCUSDT"
     assert isinstance(result["trades"], list)
     assert all("net_r" in trade and "fees" in trade for trade in result["trades"])
-    assert result["in_sample"]["trades"] + result["out_of_sample"]["trades"] <= len(result["trades"])
+    assert (
+        result["in_sample"]["trades"] + result["out_of_sample"]["trades"]
+        <= len(result["trades"])
+    )
