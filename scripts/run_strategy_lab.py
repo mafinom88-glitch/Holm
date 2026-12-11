@@ -138,7 +138,7 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
                 out[i] = 1
             elif closes[i] < bottom and volumes[i] > avg_volume * 1.1:
                 out[i] = -1
-        elif strategy in ("rsi_trend_reversion", "rsi_trend_reversion_adx20"):
+        elif strategy == "rsi_trend_reversion" or adx_threshold is not None:
             if adx_threshold is not None and adx_values[i] < adx_threshold:
                 continue
             if closes[i] > e200[i] and r2[i] < 5 and closes[i] < e20[i]:
