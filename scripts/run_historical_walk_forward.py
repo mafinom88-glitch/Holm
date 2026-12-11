@@ -140,6 +140,31 @@ def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
 
 
 
+def build_specialist_attribution(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    """Measure shadow specialist agreement without changing trade eligibility."""
+    grouped: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for trade in trades:
+        diagnostics = trade.get("specialist_diagnostics") or {}
+        for specialist in diagnostics.get("specialists", []):
+            name = str(specialist.get("name", "UNKNOWN"))
+            status = str(specialist.get("status", "ABSTAIN"))
+            vote = str(specialist.get("direction", "NEUTRAL"))
+            primary = str(diagnostics.get("primary_direction", trade.get("direction", "NEUTRAL")))
+            relation = "ABSTAIN" if status != "OBSERVED" or vote not in {"BUY", "SELL"} else (
+                "AGREES" if vote == primary else "OPPOSES"
+            )
+            grouped.setdefault(name, {}).setdefault(relation, []).append(trade)
+    return {
+        name: {
+            relation: metrics(sorted(items, key=lambda item: (
+                int(item.get("entry_time", 0)), int(item.get("exit_time", 0))
+            )))
+            for relation, items in sorted(relations.items())
+        }
+        for name, relations in sorted(grouped.items())
+    }
+
+
 def build_diagnostic_breakdowns(
     results: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -287,6 +312,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     report = {
         "schema_version": 3,
         "score_factor_attribution": factor_attribution,
+        "specialist_attribution": build_specialist_attribution(all_oos),
         "diagnostic_breakdowns": diagnostic_breakdowns,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
