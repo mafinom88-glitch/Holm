@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 
 from holm.walk_forward import simulate_plan, walk_forward_symbol
-from scripts.run_historical_walk_forward import build_diagnostic_breakdowns, fetch_klines
+from scripts.run_historical_walk_forward import (
+    build_diagnostic_breakdowns, build_specialist_attribution, fetch_klines,
+)
 
 
 def candle(timestamp, *, open_=100.2, high=101.5, low=100.2, close=100.8):
@@ -153,3 +155,47 @@ def test_diagnostic_breakdowns_exclude_in_sample_trades_crossing_split():
     assert report["in_sample"]["score_band"]["75-79"]["total_net_r"] == 1.5
     assert report["out_of_sample"]["timeframe"]["15m"]["trades"] == 1
     assert out_of_sample[0]["symbol"] == "ETHUSDT"
+
+
+def test_walk_forward_records_shadow_specialist_diagnostics_without_vetoing():
+    candles = [candle(i) for i in range(130)]
+
+    def analyzer(symbol, history, min_score):
+        if history[-1]["timestamp"] == 80:
+            return SimpleNamespace(
+                status="ALERT_CANDIDATE", score=80, direction="BUY",
+                evidence=[], cautions=[],
+            )
+        return SimpleNamespace(status="NO_SIGNAL", score=0, direction="NEUTRAL")
+
+    result = walk_forward_symbol(
+        "BTCUSDT", "1h", candles, analyzer, lambda *_: PLAN, [],
+        min_score=75, fee_bps=0, slippage_bps=0,
+    )
+    assert result["all_periods"]["trades"] == 1
+    diagnostics = result["trades"][0]["specialist_diagnostics"]
+    assert diagnostics["mode"] == "SHADOW_ONLY"
+    assert diagnostics["changes_signal_eligibility"] is False
+    assert {item["name"] for item in diagnostics["specialists"]} == {
+        "market_structure", "ict_liquidity", "auction_volume",
+        "order_flow", "volatility_regime", "risk_plan",
+    }
+
+
+def test_specialist_attribution_separates_agreement_opposition_and_abstention():
+    trades = [
+        {"direction": "BUY", "net_r": 2.0, "entry_time": 1, "exit_time": 2,
+         "specialist_diagnostics": {"primary_direction": "BUY", "specialists": [
+             {"name": "structure", "status": "OBSERVED", "direction": "BUY"},
+             {"name": "flow", "status": "ABSTAIN", "direction": "NEUTRAL"},
+         ]}},
+        {"direction": "BUY", "net_r": -1.0, "entry_time": 3, "exit_time": 4,
+         "specialist_diagnostics": {"primary_direction": "BUY", "specialists": [
+             {"name": "structure", "status": "OBSERVED", "direction": "SELL"},
+             {"name": "flow", "status": "ABSTAIN", "direction": "NEUTRAL"},
+         ]}},
+    ]
+    result = build_specialist_attribution(trades)
+    assert result["structure"]["AGREES"]["trades"] == 1
+    assert result["structure"]["OPPOSES"]["trades"] == 1
+    assert result["flow"]["ABSTAIN"]["trades"] == 2
