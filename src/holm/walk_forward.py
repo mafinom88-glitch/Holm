@@ -75,12 +75,16 @@ def simulate_plan(
     exit_offset = entry_offset
     exit_reason = "TIME_EXIT"
     raw_exit = float(entry_bar["close"])
+    same_candle_stop_target = False
     last_offset = min(len(future) - 1, entry_offset + max_hold_bars - 1)
     for offset in range(entry_offset, last_offset + 1):
         candle = future[offset]
         candle_low, candle_high = float(candle["low"]), float(candle["high"])
         stop_hit = candle_low <= stop if direction == "BUY" else candle_high >= stop
         target_hit = candle_high >= target if direction == "BUY" else candle_low <= target
+        if stop_hit and target_hit:
+            # OHLCV cannot reveal intrabar ordering; retain the conservative stop-first rule.
+            same_candle_stop_target = True
         if stop_hit:
             raw_exit = (
                 min(float(candle["open"]), stop) if direction == "BUY"
@@ -116,6 +120,9 @@ def simulate_plan(
         "entry_price": entry, "exit_price": exit_price, "stop_loss": stop,
         "take_profit": target, "exit_reason": exit_reason,
         "confirmation_offset": confirmation_offset,
+        "confirmation_bars_after_signal": confirmation_offset + 1,
+        "entry_bars_after_signal": entry_offset + 1,
+        "same_candle_stop_target": same_candle_stop_target,
         "bars_held": exit_offset - entry_offset + 1, "gross_pnl": gross_pnl,
         "fees": fees, "funding_pnl": funding_pnl, "net_pnl": net_pnl,
         "net_r": net_pnl / risk, "exit_offset": exit_offset,
