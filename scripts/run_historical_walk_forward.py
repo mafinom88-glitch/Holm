@@ -130,7 +130,9 @@ def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
         "symbol", "timeframe", "direction", "signal_time", "entry_time", "exit_time",
         "entry_price", "exit_price", "stop_loss", "take_profit", "score",
         "exit_reason", "bars_held", "gross_pnl", "fees", "funding_pnl",
-        "net_pnl", "net_r", "score_breakdown", "evidence", "cautions",
+        "net_pnl", "net_r", "confirmation_bars_after_signal",
+        "entry_bars_after_signal", "same_candle_stop_target",
+        "score_breakdown", "evidence", "cautions",
     ]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -235,6 +237,53 @@ def build_policy_screen(
             "No policy is selected automatically. OOS metrics are validation only; "
             "they must not be used to tune or choose filters."
         ),
+    }
+
+
+def build_execution_diagnostics(
+    in_sample: list[dict[str, Any]], out_of_sample: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Expose retest delay and OHLCV barrier ambiguity without changing outcomes."""
+    def summarize(trades: list[dict[str, Any]]) -> dict[str, Any]:
+        wait_buckets = {
+            "1_bar": [], "2_to_4_bars": [], "5_to_8_bars": [],
+            "9_to_16_bars": [], "unknown": [],
+        }
+        same_candle = {"both_barriers_hit": [], "not_both": []}
+        for trade in trades:
+            delay = trade.get("confirmation_bars_after_signal")
+            if delay is None:
+                wait_buckets["unknown"].append(trade)
+            elif int(delay) == 1:
+                wait_buckets["1_bar"].append(trade)
+            elif int(delay) <= 4:
+                wait_buckets["2_to_4_bars"].append(trade)
+            elif int(delay) <= 8:
+                wait_buckets["5_to_8_bars"].append(trade)
+            else:
+                wait_buckets["9_to_16_bars"].append(trade)
+            key = (
+                "both_barriers_hit"
+                if trade.get("same_candle_stop_target") else "not_both"
+            )
+            same_candle[key].append(trade)
+        return {
+            "confirmation_delay": {
+                key: metrics(items) for key, items in wait_buckets.items()
+            },
+            "same_candle_barrier_ambiguity": {
+                key: metrics(items) for key, items in same_candle.items()
+            },
+        }
+
+    return {
+        "method": (
+            "Descriptive only; no strategy selection. Delay counts candles from "
+            "the signal candle to the closed retest-confirmation candle. Same-candle "
+            "stop/target cases retain conservative stop-first accounting."
+        ),
+        "in_sample": summarize(in_sample),
+        "out_of_sample": summarize(out_of_sample),
     }
 
 
@@ -403,6 +452,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "policy_screen": build_policy_screen(clean_in_sample, all_oos),
         "in_sample_metrics": in_sample_metrics,
         "diagnostic_breakdowns": diagnostic_breakdowns,
+        "execution_diagnostics": build_execution_diagnostics(clean_in_sample, all_oos),
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
         "source": "Binance USD-M Futures public klines and historical fundingRate",
