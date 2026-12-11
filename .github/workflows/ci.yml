@@ -65,7 +65,7 @@ jobs:
           printf '%s\n' "$HOLM_VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/holm_research" "$HOME/.ssh/known_hosts"
 
-      - name: Run isolated historical replay on VPS
+      - name: Run isolated historical replay on VPS (detached, reconnect-safe)
         env:
           HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
           HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
@@ -78,33 +78,59 @@ jobs:
           test -n "$HOLM_VPS_HOST"
           test -n "$HOLM_VPS_USER"
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          SSH=(ssh -i "$HOME/.ssh/holm_research" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          SSH=(ssh -i "$HOME/.ssh/holm_research" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           SCP=(scp -i "$HOME/.ssh/holm_research" -o IdentitiesOnly=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           TARGET="$HOLM_VPS_USER@$HOLM_VPS_HOST"
           REMOTE_DIR="/tmp/holm-walk-forward-$RUN_ID-$RUN_ATTEMPT"
           "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
-          set +e
-          "${SSH[@]}" "$TARGET" "SOURCE_SHA='$SOURCE_SHA' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
-          set -euo pipefail
+          "${SSH[@]}" "$TARGET" "cat > '$REMOTE_DIR/worker.sh'" <<'WORKER'
+          #!/usr/bin/env bash
+          set -uo pipefail
+          REMOTE_DIR="__REMOTE_DIR__"
+          SOURCE_SHA="__SOURCE_SHA__"
           WORKSPACE="$REMOTE_DIR/source"
           VENV="$REMOTE_DIR/venv"
-          git clone --quiet https://github.com/mafinom88-glitch/Holm.git "$WORKSPACE"
-          git -C "$WORKSPACE" checkout --quiet --detach "$SOURCE_SHA"
-          test "$(git -C "$WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
-          python3.12 -m venv "$VENV"
-          "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
-          "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE"
-          cd "$WORKSPACE"
-          "$VENV/bin/python" scripts/run_historical_walk_forward.py --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT --timeframes 15m,1h,4h,1d --start 2023-01-01 --end now --output "$REMOTE_DIR/holm-walk-forward-report.json"
-          REMOTE
-          REMOTE_RC=$?
-          set -e
-          if [ "$REMOTE_RC" -eq 0 ]; then
-            "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.json" .
-            "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.csv" .
+          rc=1
+          {
+            git clone --quiet https://github.com/mafinom88-glitch/Holm.git "$WORKSPACE"
+            git -C "$WORKSPACE" checkout --quiet --detach "$SOURCE_SHA"
+            test "$(git -C "$WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
+            python3.12 -m venv "$VENV"
+            "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
+            "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE"
+            cd "$WORKSPACE"
+            "$VENV/bin/python" scripts/run_historical_walk_forward.py --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT --timeframes 15m,1h,4h,1d --start 2023-01-01 --end now --output "$REMOTE_DIR/holm-walk-forward-report.json"
+            rc=0
+          } >> "$REMOTE_DIR/worker.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" > "$REMOTE_DIR/exit-code.tmp"
+          mv "$REMOTE_DIR/exit-code.tmp" "$REMOTE_DIR/exit-code"
+          exit "$rc"
+          WORKER
+          "${SSH[@]}" "$TARGET" "sed -i 's|__REMOTE_DIR__|$REMOTE_DIR|g; s|__SOURCE_SHA__|$SOURCE_SHA|g' '$REMOTE_DIR/worker.sh'; chmod 700 '$REMOTE_DIR/worker.sh'; nohup bash '$REMOTE_DIR/worker.sh' >/dev/null 2>&1 </dev/null & echo \$! > '$REMOTE_DIR/pid'; echo DETACHED"
+          echo "Historical replay started detached on VPS; polling for at most 110 minutes."
+          started=$SECONDS
+          status=""
+          while (( SECONDS - started < 6600 )); do
+            if status="$("${SSH[@]}" "$TARGET" "if test -s '$REMOTE_DIR/exit-code'; then cat '$REMOTE_DIR/exit-code'; else printf RUNNING; fi" 2>/dev/null)"; then
+              if [[ "$status" != "RUNNING" ]]; then break; fi
+            fi
+            sleep 30
+          done
+          if [[ "$status" == "RUNNING" || -z "$status" ]]; then
+            echo "HISTORICAL_REPLAY_TIMEOUT: exceeded 110-minute polling deadline."
+            "${SSH[@]}" "$TARGET" "if test -s '$REMOTE_DIR/pid'; then kill $(cat '$REMOTE_DIR/pid') 2>/dev/null || true; fi; tail -80 '$REMOTE_DIR/worker.log' 2>/dev/null || true" || true
+            exit 124
           fi
-          "${SSH[@]}" "$TARGET" "rm -rf '$REMOTE_DIR'" || true
-          exit "$REMOTE_RC"
+          if [[ "$status" != "0" ]]; then
+            echo "HISTORICAL_REPLAY_FAILED: remote exit code $status"
+            "${SSH[@]}" "$TARGET" "tail -120 '$REMOTE_DIR/worker.log' 2>/dev/null || true" || true
+            "${SSH[@]}" "$TARGET" "rm -rf '$REMOTE_DIR'" || true
+            exit "$status"
+          fi
+          "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.json" .
+          "${SCP[@]}" "$TARGET:$REMOTE_DIR/holm-walk-forward-report.csv" .
+          "${SSH[@]}" "$TARGET" "rm -rf '$REMOTE_DIR'"
+          echo "HISTORICAL_REPLAY_COMPLETED_AND_REPORTS_DOWNLOADED"
 
       - name: Upload research artifacts
         if: always()
