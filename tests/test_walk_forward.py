@@ -184,6 +184,43 @@ def test_walk_forward_records_shadow_specialist_diagnostics_without_vetoing():
     }
 
 
+def test_policy_screen_uses_in_sample_for_eligibility_and_never_selects_automatically():
+    from scripts.run_historical_walk_forward import build_policy_screen
+
+    def trade(index, net_r, *, score=80, conflict=False):
+        return {
+            "net_r": net_r, "direction": "BUY", "score": score,
+            "entry_time": index, "exit_time": index + 1,
+            "specialist_diagnostics": {
+                "primary_direction_conflict": conflict,
+                "specialists": [{
+                    "name": "market_structure", "status": "OBSERVED",
+                    "direction": "BUY",
+                }],
+            },
+        }
+
+    training = [trade(i * 2, 1.0) for i in range(60)]
+    validation = [trade(1000 + i * 2, -1.0) for i in range(60)]
+    result = build_policy_screen(training, validation)
+    assert result["policy_selected"] is None
+    assert result["policies"]["baseline"]["status"] == "OOS_VALIDATION_REQUIRED"
+    assert result["policies"]["baseline"]["in_sample"]["expectancy_r"] == 1.0
+    assert result["policies"]["baseline"]["out_of_sample"]["expectancy_r"] == -1.0
+    assert "must not be used to tune" in result["warning"]
+
+
+def test_policy_screen_does_not_qualify_negative_or_small_in_sample_filters():
+    from scripts.run_historical_walk_forward import build_policy_screen
+
+    trades = [{
+        "net_r": -0.2, "direction": "BUY", "score": 80,
+        "specialist_diagnostics": {"specialists": []},
+    } for _ in range(49)]
+    result = build_policy_screen(trades, trades)
+    assert result["policies"]["baseline"]["status"] == "NOT_ELIGIBLE_IN_SAMPLE"
+
+
 def test_specialist_attribution_separates_agreement_opposition_and_abstention():
     trades = [
         {"direction": "BUY", "net_r": 2.0, "entry_time": 1, "exit_time": 2,
