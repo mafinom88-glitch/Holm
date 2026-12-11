@@ -9,11 +9,11 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+from holm.market_data import BinancePublicClient
 from holm.walk_forward import metrics
-from scripts.run_historical_walk_forward import (
+from run_historical_walk_forward import (
     DEFAULT_SYMBOLS, INTERVAL_MS, fetch_funding_rates, fetch_klines,
 )
-from holm.market_data import BinancePublicClient
 
 STRATEGIES = ("ema_pullback", "donchian_breakout", "rsi_trend_reversion")
 
