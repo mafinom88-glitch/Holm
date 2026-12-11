@@ -76,4 +76,6 @@ def test_adx_filter_is_finite_and_does_not_increase_signal_count() -> None:
     assert all(value >= 0 for value in strength)
     base = signal_series(bars, "rsi_trend_reversion")
     filtered = signal_series(bars, "rsi_trend_reversion_adx20")
+    stricter = signal_series(bars, "rsi_trend_reversion_adx30")
     assert sum(bool(value) for value in filtered) <= sum(bool(value) for value in base)
+    assert sum(bool(value) for value in stricter) <= sum(bool(value) for value in filtered)
