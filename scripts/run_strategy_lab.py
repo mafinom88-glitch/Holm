@@ -192,37 +192,59 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     tfs = [t.strip() for t in args.timeframes.split(",") if t.strip()]
+    strategy_names = [args.strategy] if args.strategy else list(STRATEGIES)
     if not symbols or len(symbols) > 12 or len(set(symbols)) != len(symbols):
         raise SystemExit("Provide 1-12 unique USD-M symbols")
     if not tfs or any(t not in INTERVAL_MS for t in tfs):
         raise SystemExit("Timeframes must be selected from 15m,1h,4h,1d")
-    funding = {s: await fetch_funding_rates(client, s, start_ms, end_ms) for s in symbols}
-    async def load(s: str, tf: str):
-        return s, tf, await fetch_klines(client, s, tf, start_ms, end_ms)
-    loaded = await asyncio.gather(*(load(s, tf) for s in symbols for tf in tfs))
+    if any(strategy not in STRATEGIES for strategy in strategy_names):
+        raise SystemExit("Unknown strategy family")
+    funding = {
+        symbol: await fetch_funding_rates(client, symbol, start_ms, end_ms)
+        for symbol in symbols
+    }
+
+    async def load(symbol: str, timeframe: str):
+        return symbol, timeframe, await fetch_klines(
+            client, symbol, timeframe, start_ms, end_ms
+        )
+
+    loaded = await asyncio.gather(
+        *(load(symbol, timeframe) for symbol in symbols for timeframe in tfs)
+    )
     results = [
-        replay(s, tf, candles, strategy, funding[s], fee_bps=args.fee_bps,
-               slippage_bps=args.slippage_bps)
-        for s, tf, candles in loaded for strategy in STRATEGIES
+        replay(
+            symbol, timeframe, candles, strategy, funding[symbol],
+            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+        )
+        for symbol, timeframe, candles in loaded
+        for strategy in strategy_names
     ]
     summary: dict[str, Any] = {}
-    for strategy in STRATEGIES:
+    for strategy in strategy_names:
         train = sorted(
-            (t for r in results for t in r["trades"]
-             if t["signal_time"] < r.get("split_timestamp", 0)
-             and t["exit_time"] < r.get("split_timestamp", 0)
-             and r["strategy"] == strategy),
+            (
+                trade for result in results for trade in result["trades"]
+                if trade["signal_time"] < result.get("split_timestamp", 0)
+                and trade["exit_time"] < result.get("split_timestamp", 0)
+                and result["strategy"] == strategy
+            ),
             key=lambda trade: trade["entry_time"],
         )
         test = sorted(
-            (t for r in results for t in r["trades"]
-             if t["signal_time"] >= r.get("split_timestamp", 0)
-             and r["strategy"] == strategy),
+            (
+                trade for result in results for trade in result["trades"]
+                if trade["signal_time"] >= result.get("split_timestamp", 0)
+                and result["strategy"] == strategy
+            ),
             key=lambda trade: trade["entry_time"],
         )
-        summary[strategy] = {"in_sample": metrics(train), "out_of_sample": metrics(test)}
+        summary[strategy] = {
+            "in_sample": metrics(train),
+            "out_of_sample": metrics(test),
+        }
     ranked = sorted(
-        STRATEGIES,
+        strategy_names,
         key=lambda name: (
             summary[name]["in_sample"]["expectancy_r"] is not None
             and summary[name]["in_sample"]["expectancy_r"] > 0
@@ -235,56 +257,113 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     selected = ranked[0]
     selected_is = summary[selected]["in_sample"]
     selected_oos = summary[selected]["out_of_sample"]
-    timeframe_oos = {}
-    for tf in tfs:
+    timeframe_oos: dict[str, Any] = {}
+    for timeframe in tfs:
         trades = sorted(
-            (t for r in results if r["strategy"] == selected and r["timeframe"] == tf
-             for t in r["trades"] if t["signal_time"] >= r.get("split_timestamp", 0)),
+            (
+                trade for result in results
+                if result["strategy"] == selected
+                and result["timeframe"] == timeframe
+                for trade in result["trades"]
+                if trade["signal_time"] >= result.get("split_timestamp", 0)
+            ),
             key=lambda trade: trade["entry_time"],
         )
-        timeframe_oos[tf] = metrics(trades)
+        timeframe_oos[timeframe] = metrics(trades)
+    symbol_oos: dict[str, Any] = {}
+    for symbol in symbols:
+        trades = sorted(
+            (
+                trade for result in results
+                if result["strategy"] == selected and result["symbol"] == symbol
+                for trade in result["trades"]
+                if trade["signal_time"] >= result.get("split_timestamp", 0)
+            ),
+            key=lambda trade: trade["entry_time"],
+        )
+        symbol_oos[symbol] = metrics(trades)
+    positive_timeframes = sum(
+        1 for item in timeframe_oos.values()
+        if item["trades"] >= 30
+        and item["expectancy_r"] is not None
+        and item["expectancy_r"] > 0
+    )
+    positive_symbols = sum(
+        1 for item in symbol_oos.values()
+        if item["trades"] >= 20
+        and item["expectancy_r"] is not None
+        and item["expectancy_r"] > 0
+    )
+    breadth_ok = (
+        positive_timeframes >= 2 if len(tfs) >= 2
+        else positive_symbols >= max(4, (len(symbols) + 1) // 2)
+    )
     valid = (
         selected_is["trades"] >= 100 and selected_oos["trades"] >= 100
         and selected_is["expectancy_r"] is not None and selected_is["expectancy_r"] > 0
         and selected_oos["expectancy_r"] is not None and selected_oos["expectancy_r"] > 0
         and selected_is["profit_factor"] is not None and selected_is["profit_factor"] > 1
         and selected_oos["profit_factor"] is not None and selected_oos["profit_factor"] > 1
-        and sum(
-            1 for item in timeframe_oos.values()
-            if item["trades"] >= 30
-            and item["expectancy_r"] is not None
-            and item["expectancy_r"] > 0
-        ) >= 2
+        and breadth_ok
     )
     report = {
-        "schema_version": 1, "generated_at": datetime.now(UTC).isoformat(),
+        "schema_version": 2,
+        "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
         "source": "Binance USD-M public klines and historical funding",
-        "symbols": symbols, "timeframes": tfs, "requested_start": args.start,
-        "requested_end": args.end, "strategies": summary,
+        "symbols": symbols,
+        "timeframes": tfs,
+        "requested_start": args.start,
+        "requested_end": args.end,
+        "strategies": summary,
         "selection_rule": (
-            "choose family by in-sample expectancy only; "
-            "evaluate once on untouched final 30%"
+            "strategy family selected by in-sample metrics only; "
+            "final chronological 30% is validation, never tuning"
         ),
-        "in_sample_selected_strategy": selected, "selected_timeframe_oos": timeframe_oos,
+        "in_sample_selected_strategy": selected,
+        "selected_timeframe_oos": timeframe_oos,
+        "selected_symbol_oos": symbol_oos,
+        "breadth": {
+            "positive_timeframes": positive_timeframes,
+            "positive_symbols": positive_symbols,
+            "rule": (
+                "at least 2 timeframes with 30+ OOS trades and positive expectancy"
+                if len(tfs) >= 2
+                else "at least half the symbols (minimum 4) with 20+ OOS trades "
+                "and positive expectancy"
+            ),
+        },
         "validation": "CANDIDATE_OOS_POSITIVE" if valid else "NO_VALIDATED_EDGE",
-        "execution": {"entry": "next candle open", "stop": "1.5 ATR at signal close",
-                      "target": "2R", "max_hold_bars": 24, "fee_bps_per_side": args.fee_bps,
-                      "slippage_bps_per_side": args.slippage_bps,
-                      "funding": "historical settlements applied while position open",
-                      "same_candle_stop_target": "STOP_FIRST"},
-        "limitations": ["OHLCV intrabar path is unknown; stop is prioritized.",
-                        "No market impact, liquidation, partial-fill, or latency model.",
-                        "IS selects one predeclared strategy family; OOS is not used for tuning.",
-                        "A positive backtest is a candidate, not proof of live profitability."],
+        "execution": {
+            "entry": "next candle open",
+            "stop": "1.5 ATR at signal close",
+            "target": "2R",
+            "max_hold_bars": 24,
+            "fee_bps_per_side": args.fee_bps,
+            "slippage_bps_per_side": args.slippage_bps,
+            "funding": "historical settlements applied while position open",
+            "same_candle_stop_target": "STOP_FIRST",
+        },
+        "limitations": [
+            "OHLCV intrabar path is unknown; stop is prioritized.",
+            "No market impact, liquidation, partial-fill, or latency model.",
+            "No OOS tuning; the final chronological 30% is validation only.",
+            "Aggregate drawdown is trade-sequence R, not a margin/capital simulation.",
+            "A positive backtest is a candidate, not proof of live profitability.",
+        ],
         "results": results,
     }
-    Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({k: report[k] for k in (
-        "in_sample_selected_strategy", "strategies", "selected_timeframe_oos", "validation"
-    )}, indent=2))
+    Path(args.output).write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    print(json.dumps({
+        key: report[key] for key in (
+            "in_sample_selected_strategy", "strategies",
+            "selected_timeframe_oos", "selected_symbol_oos",
+            "breadth", "validation",
+        )
+    }, indent=2))
     return report
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Independent shadow strategy-family research")
@@ -293,6 +372,7 @@ def main() -> None:
     parser.add_argument("--start", default="2023-01-01")
     parser.add_argument("--end", default="now")
     parser.add_argument("--output", default="holm-strategy-lab-report.json")
+    parser.add_argument("--strategy", choices=STRATEGIES, default=None)
     parser.add_argument("--fee-bps", type=float, default=5.0)
     parser.add_argument("--slippage-bps", type=float, default=2.0)
     args = parser.parse_args()
