@@ -95,7 +95,7 @@ jobs:
           "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
           "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE"
           cd "$WORKSPACE"
-          "$VENV/bin/python" scripts/run_historical_walk_forward.py --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT --timeframes 15m,1h,4h,1d --start 2025-01-01 --end now --output "$REMOTE_DIR/holm-walk-forward-report.json"
+          "$VENV/bin/python" scripts/run_historical_walk_forward.py --symbols BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT --timeframes 15m,1h,4h,1d --start 2023-01-01 --end now --output "$REMOTE_DIR/holm-walk-forward-report.json"
           REMOTE
           REMOTE_RC=$?
           set -e
