@@ -116,7 +116,10 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
     e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
     r2 = rsi(closes, 2)
     out = [0] * len(candles)
-    adx_values = adx(candles) if strategy == "rsi_trend_reversion_adx20" else [0.0] * len(candles)
+    adx_threshold = None
+    if strategy.startswith("rsi_trend_reversion_adx"):
+        adx_threshold = float(strategy.removeprefix("rsi_trend_reversion_adx"))
+    adx_values = adx(candles) if adx_threshold is not None else [0.0] * len(candles)
     for i in range(200, len(candles) - 1):
         if strategy == "ema_pullback":
             if e20[i] > e50[i] and closes[i] > e50[i] and closes[i - 1] <= e20[i - 1] < closes[i]:
@@ -131,7 +134,7 @@ def signal_series(candles: list[dict[str, Any]], strategy: str) -> list[int]:
             elif closes[i] < bottom and volumes[i] > avg_volume * 1.1:
                 out[i] = -1
         elif strategy in ("rsi_trend_reversion", "rsi_trend_reversion_adx20"):
-            if strategy.endswith("_adx20") and adx_values[i] < 20:
+            if adx_threshold is not None and adx_values[i] < adx_threshold:
                 continue
             if closes[i] > e200[i] and r2[i] < 5 and closes[i] < e20[i]:
                 out[i] = 1
