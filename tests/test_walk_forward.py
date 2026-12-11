@@ -190,14 +190,17 @@ def test_specialist_attribution_separates_agreement_opposition_and_abstention():
          "specialist_diagnostics": {"primary_direction": "BUY", "specialists": [
              {"name": "structure", "status": "OBSERVED", "direction": "BUY"},
              {"name": "flow", "status": "ABSTAIN", "direction": "NEUTRAL"},
+             {"name": "regime", "status": "OBSERVED", "direction": "NEUTRAL"},
          ]}},
         {"direction": "BUY", "net_r": -1.0, "entry_time": 3, "exit_time": 4,
          "specialist_diagnostics": {"primary_direction": "BUY", "specialists": [
              {"name": "structure", "status": "OBSERVED", "direction": "SELL"},
              {"name": "flow", "status": "ABSTAIN", "direction": "NEUTRAL"},
+             {"name": "regime", "status": "OBSERVED", "direction": "NEUTRAL"},
          ]}},
     ]
     result = build_specialist_attribution(trades)
     assert result["structure"]["AGREES"]["trades"] == 1
     assert result["structure"]["OPPOSES"]["trades"] == 1
     assert result["flow"]["ABSTAIN"]["trades"] == 2
+    assert result["regime"]["CONTEXT_ONLY"]["trades"] == 2
