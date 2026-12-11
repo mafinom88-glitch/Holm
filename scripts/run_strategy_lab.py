@@ -155,13 +155,15 @@ def replay(
     funding: list[dict[str, Any]], *, fee_bps: float = 5.0,
     slippage_bps: float = 2.0, stop_atr: float = 1.5,
     target_r: float = 2.0, max_hold: int = 24,
+    split_index: int | None = None,
 ) -> dict[str, Any]:
     if len(candles) < 300:
         return {"symbol": symbol, "timeframe": timeframe, "strategy": strategy,
                 "trades": [], "data_status": "INSUFFICIENT_HISTORY"}
     signals = signal_series(candles, strategy)
     atr_values = atr(candles)
-    split = int(len(candles) * 0.7)
+    split = int(len(candles) * 0.7) if split_index is None else split_index
+    split = max(201, min(split, len(candles) - 2))
     split_time = int(candles[split]["timestamp"])
     trades: list[dict[str, Any]] = []
     i = 200
@@ -252,6 +254,86 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                slippage_bps=args.slippage_bps)
         for s, tf, candles in loaded for strategy in STRATEGIES
     ]
+    # Expanding-window walk-forward: choose a family on prior data only,
+    # then evaluate it on the immediately following, non-overlapping time slice.
+    rolling_folds = []
+    for fold_number, (train_fraction, test_fraction) in enumerate(
+        ((0.50, 0.60), (0.60, 0.70), (0.70, 0.80), (0.80, 0.90), (0.90, 1.00)),
+        start=1,
+    ):
+        fold_results: dict[str, list[dict[str, Any]]] = {
+            strategy: [] for strategy in STRATEGIES
+        }
+        for symbol, timeframe, candles in loaded:
+            if len(candles) < 500:
+                continue
+            train_end = int(len(candles) * train_fraction)
+            test_end = min(len(candles), int(len(candles) * test_fraction))
+            if test_end - train_end < 50 or train_end < 300:
+                continue
+            fold_candles = candles[:test_end]
+            for strategy in STRATEGIES:
+                fold_results[strategy].append(
+                    replay(
+                        symbol, timeframe, fold_candles, strategy, funding[symbol],
+                        fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+                        split_index=train_end,
+                    )
+                )
+        fold_train_metrics = {}
+        fold_test_metrics = {}
+        for strategy, items in fold_results.items():
+            train_trades = [
+                trade for item in items for trade in item["trades"]
+                if trade["signal_time"] < item["split_timestamp"]
+                and trade["exit_time"] < item["split_timestamp"]
+            ]
+            test_trades = [
+                trade for item in items for trade in item["trades"]
+                if trade["signal_time"] >= item["split_timestamp"]
+            ]
+            fold_train_metrics[strategy] = metrics(train_trades)
+            fold_test_metrics[strategy] = metrics(test_trades)
+        fold_ranked = sorted(
+            STRATEGIES,
+            key=lambda name: (
+                fold_train_metrics[name]["expectancy_r"] is not None
+                and fold_train_metrics[name]["expectancy_r"] > 0
+                and fold_train_metrics[name]["profit_factor"] is not None
+                and fold_train_metrics[name]["profit_factor"] > 1,
+                fold_train_metrics[name]["expectancy_r"] or -999,
+            ),
+            reverse=True,
+        )
+        chosen = fold_ranked[0]
+        rolling_folds.append({
+            "fold": fold_number,
+            "training_fraction_end": train_fraction,
+            "test_fraction_end": test_fraction,
+            "selected_on_training_only": chosen,
+            "selected_training_metrics": fold_train_metrics[chosen],
+            "selected_test_metrics": fold_test_metrics[chosen],
+            "all_test_metrics": fold_test_metrics,
+        })
+    rolling_positive = sum(
+        1 for fold in rolling_folds
+        if fold["selected_test_metrics"]["trades"] >= 30
+        and fold["selected_test_metrics"]["expectancy_r"] is not None
+        and fold["selected_test_metrics"]["expectancy_r"] > 0
+        and fold["selected_test_metrics"]["profit_factor"] is not None
+        and fold["selected_test_metrics"]["profit_factor"] > 1
+    )
+    rolling_walk_forward = {
+        "method": "five expanding-window folds; select family on each prior window only",
+        "folds": rolling_folds,
+        "positive_folds": rolling_positive,
+        "fold_count": len(rolling_folds),
+        "validation": (
+            "ROLLING_EDGE_CANDIDATE"
+            if len(rolling_folds) >= 4 and rolling_positive >= 4
+            else "NO_ROBUST_ROLLING_EDGE"
+        ),
+    }
     summary: dict[str, Any] = {}
     for strategy in STRATEGIES:
         train = sorted(
@@ -325,6 +407,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                         "IS selects one predeclared strategy family; OOS is not used for tuning.",
                         "A positive backtest is a candidate, not proof of live profitability."],
         "results": results,
+        "rolling_walk_forward": rolling_walk_forward,
     }
     # Re-run the IS-selected family under deliberately harsher execution costs.
     report["cost_sensitivity"] = {}
