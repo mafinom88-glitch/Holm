@@ -169,6 +169,75 @@ def build_specialist_attribution(trades: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def build_policy_screen(
+    in_sample: list[dict[str, Any]], out_of_sample: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Screen fixed research filters on IS only; OOS is validation, never selection."""
+    def specialist_vote(trade: dict[str, Any], name: str) -> bool:
+        diagnostics = trade.get("specialist_diagnostics") or {}
+        return any(
+            item.get("name") == name
+            and item.get("status") == "OBSERVED"
+            and item.get("direction") == trade.get("direction")
+            for item in diagnostics.get("specialists", [])
+        )
+
+    policies = {
+        "baseline": lambda trade: True,
+        "no_primary_conflict": lambda trade: not (
+            (trade.get("specialist_diagnostics") or {}).get(
+                "primary_direction_conflict", False
+            )
+        ),
+        "market_structure_agrees": lambda trade: specialist_vote(
+            trade, "market_structure"
+        ),
+        "ict_liquidity_agrees": lambda trade: specialist_vote(
+            trade, "ict_liquidity"
+        ),
+        "auction_volume_agrees": lambda trade: specialist_vote(
+            trade, "auction_volume"
+        ),
+        "market_structure_and_ict_agree": lambda trade: (
+            specialist_vote(trade, "market_structure")
+            and specialist_vote(trade, "ict_liquidity")
+        ),
+        "no_auction_volume_vote": lambda trade: not specialist_vote(
+            trade, "auction_volume"
+        ),
+        "score_75_84": lambda trade: 75 <= int(trade.get("score", 0)) < 85,
+        "score_below_85": lambda trade: int(trade.get("score", 0)) < 85,
+        "exclude_score_90_plus": lambda trade: int(trade.get("score", 0)) < 90,
+    }
+    output = {}
+    for name, predicate in policies.items():
+        train = [trade for trade in in_sample if predicate(trade)]
+        validation = [trade for trade in out_of_sample if predicate(trade)]
+        train_metrics = metrics(train)
+        eligible = (
+            train_metrics["trades"] >= 50
+            and train_metrics["expectancy_r"] is not None
+            and train_metrics["expectancy_r"] > 0
+            and train_metrics["profit_factor"] is not None
+            and train_metrics["profit_factor"] > 1
+        )
+        output[name] = {
+            "in_sample": train_metrics,
+            "out_of_sample": metrics(validation),
+            "status": "OOS_VALIDATION_REQUIRED" if eligible else "NOT_ELIGIBLE_IN_SAMPLE",
+        }
+    return {
+        "selection_basis": "fixed_predeclared_filters; in-sample only",
+        "minimum_in_sample_trades": 50,
+        "policy_selected": None,
+        "policies": output,
+        "warning": (
+            "No policy is selected automatically. OOS metrics are validation only; "
+            "they must not be used to tune or choose filters."
+        ),
+    }
+
+
 def build_diagnostic_breakdowns(
     results: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -289,6 +358,19 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         results.append(item)
 
     diagnostic_breakdowns, all_oos = build_diagnostic_breakdowns(results)
+    clean_in_sample = [
+        trade
+        for result in results
+        for trade in result.get("trades", [])
+        if result.get("split_timestamp") is not None
+        and int(trade.get("signal_time", 0)) < int(result["split_timestamp"])
+        and int(trade.get("exit_time", 0)) < int(result["split_timestamp"])
+    ]
+    in_sample_metrics = metrics(sorted(
+        clean_in_sample,
+        key=lambda item: (int(item.get("entry_time", 0)), int(item.get("exit_time", 0))),
+    ))
+    out_of_sample_metrics = metrics(all_oos)
     total_trades = len(all_oos)
     factor_names = sorted({
         name for trade in all_oos
@@ -317,6 +399,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "schema_version": 3,
         "score_factor_attribution": factor_attribution,
         "specialist_attribution": build_specialist_attribution(all_oos),
+        "in_sample_specialist_attribution": build_specialist_attribution(clean_in_sample),
+        "policy_screen": build_policy_screen(clean_in_sample, all_oos),
+        "in_sample_metrics": in_sample_metrics,
         "diagnostic_breakdowns": diagnostic_breakdowns,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "SHADOW_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
@@ -341,9 +426,20 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             "same_candle_stop_and_target": "STOP_LOSS_FIRST",
             "overlapping_positions": "disabled per symbol/timeframe replay",
         },
-        "out_of_sample": metrics(all_oos),
+        "out_of_sample": out_of_sample_metrics,
         "strategy_validation": (
             "INSUFFICIENT_OOS_SAMPLE" if total_trades < 100
+            else "REJECTED_NEGATIVE_EXPECTANCY"
+            if (
+                in_sample_metrics["expectancy_r"] is None
+                or out_of_sample_metrics["expectancy_r"] is None
+                or in_sample_metrics["expectancy_r"] <= 0
+                or out_of_sample_metrics["expectancy_r"] <= 0
+                or in_sample_metrics["profit_factor"] is None
+                or out_of_sample_metrics["profit_factor"] is None
+                or in_sample_metrics["profit_factor"] <= 1
+                or out_of_sample_metrics["profit_factor"] <= 1
+            )
             else "REVIEW_REQUIRED_NO_AUTOMATIC_PASS"
         ),
         "win_probability_claim": None,
