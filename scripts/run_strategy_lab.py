@@ -18,7 +18,10 @@ from scripts.run_historical_walk_forward import (
     fetch_klines,
 )
 
-STRATEGIES = ("ema_pullback", "donchian_breakout", "rsi_trend_reversion", "rsi_trend_reversion_adx20")
+STRATEGIES = (
+    "ema_pullback", "donchian_breakout",
+    "rsi_trend_reversion", "rsi_trend_reversion_adx20",
+)
 
 
 def ema(values: list[float], period: int) -> list[float]:
