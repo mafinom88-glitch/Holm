@@ -11,7 +11,9 @@ from typing import Any
 from holm.market_data import BinancePublicClient
 from holm.sweep_reclaim import metrics, replay_symbol
 from scripts.run_historical_walk_forward import (
-    DEFAULT_SYMBOLS, fetch_funding_rates, fetch_klines,
+    DEFAULT_SYMBOLS,
+    fetch_funding_rates,
+    fetch_klines,
 )
 
 
@@ -41,7 +43,10 @@ def write_csv(path: Path, trades: list[dict[str, Any]]) -> None:
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     client = BinancePublicClient(timeout=20.0)
     start_ms = int(datetime.fromisoformat(args.start).replace(tzinfo=UTC).timestamp() * 1000)
-    end_dt = datetime.now(UTC) if args.end == "now" else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    end_dt = (
+        datetime.now(UTC) if args.end == "now"
+        else datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    )
     end_ms = int(end_dt.timestamp() * 1000)
     symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
     timeframes = [item.strip() for item in args.timeframes.split(",") if item.strip()]
@@ -58,7 +63,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         candles = await fetch_klines(client, symbol, timeframe, start_ms, end_ms)
         return symbol, timeframe, candles
 
-    loaded = await asyncio.gather(*(load(symbol, timeframe) for symbol in symbols for timeframe in timeframes))
+    loaded = await asyncio.gather(*(
+        load(symbol, timeframe)
+        for symbol in symbols
+        for timeframe in timeframes
+    ))
     scenarios = {
         "base_5bps_fee_2bps_slippage": (5.0, 2.0),
         "moderate_8bps_fee_4bps_slippage": (8.0, 4.0),
@@ -123,22 +132,33 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "ISOLATED_RESEARCH_ONLY_NO_PRODUCTION_SIDE_EFFECTS",
-        "strategy": "closed-candle liquidity sweep and reclaim; enter next candle open; stop beyond sweep extreme plus 0.15 ATR; fixed 2R target",
+        "strategy": (
+            "Closed-candle liquidity sweep and reclaim; enter next candle open; "
+            "stop beyond sweep extreme plus 0.15 ATR; fixed 2R target"
+        ),
         "symbols": symbols,
         "timeframes": timeframes,
         "requested_start": args.start,
         "requested_end": args.end,
-        "chronological_split": "first 70% in-sample; final 30% out-of-sample per symbol/timeframe",
+        "chronological_split": (
+            "First 70% in-sample; final 30% out-of-sample per symbol/timeframe"
+        ),
         "entry_policy": "immediate next-bar open; no post-alert retest and no chase filter",
-        "selection_policy": "no parameter optimization; fixed lookback 20; fixed 0.15 ATR stop buffer; fixed 2R target",
+        "selection_policy": (
+            "No parameter optimization; fixed lookback 20; "
+            "fixed 0.15 ATR stop buffer; fixed 2R target"
+        ),
         "scenarios": scenario_reports,
         "validation": "REVIEW_REQUIRED_NO_AUTOMATIC_PASS" if robust else "NO_VALIDATED_EDGE",
         "win_probability_claim": None,
         "limitations": [
-            "Historical OHLCV cannot reveal intrabar ordering; stop is prioritized when both barriers are hit in one candle.",
+            "Historical OHLCV cannot reveal intrabar ordering; stop is "
+            "prioritized when both barriers are hit in one candle.",
             "Market impact, liquidation, partial fills and latency are not modeled.",
-            "The candidate is a research-only challenger and does not alter Holm production signals.",
-            "A positive backtest is not proof of future profitability; independent shadow observation remains required.",
+            "The candidate is a research-only challenger and does not alter "
+            "Holm production signals.",
+            "A positive backtest is not proof of future profitability; "
+            "independent shadow observation remains required.",
         ],
     }
     output = Path(args.output)
@@ -162,7 +182,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Shadow-only immediate-entry liquidity sweep/reclaim research")
+    parser = argparse.ArgumentParser(
+        description="Shadow-only immediate-entry liquidity sweep/reclaim research"
+    )
     parser.add_argument("--symbols", default=",".join(DEFAULT_SYMBOLS))
     parser.add_argument("--timeframes", default="1h,4h")
     parser.add_argument("--start", default="2023-01-01")
