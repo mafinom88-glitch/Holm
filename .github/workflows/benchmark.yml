@@ -1,0 +1,43 @@
+name: Hybrid CPU worker benchmark
+
+on:
+  push:
+    branches:
+      - strategy/hybrid-scanner-validation
+    paths:
+      - .github/workflows/benchmark.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: holm-hybrid-cpu-benchmark
+  cancel-in-progress: false
+
+jobs:
+  bounded-process-pool:
+    name: Compare bounded CPU worker counts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project
+        run: pip install -e .
+
+      - name: Benchmark 1 to 8 process workers
+        run: python scripts/benchmark_hybrid_workers.py --symbols 120 --output hybrid-worker-benchmark.json
+
+      - name: Upload CPU benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: holm-hybrid-worker-benchmark
+          path: hybrid-worker-benchmark.json
+          retention-days: 30
