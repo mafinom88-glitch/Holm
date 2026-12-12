@@ -87,15 +87,19 @@ jobs:
           if started.tzinfo is None:
               raise SystemExit("window-start timestamp must be timezone-aware")
           age = datetime.now(UTC) - started.astimezone(UTC)
-          active = timedelta(0) <= age < timedelta(days=14)
+          if age < timedelta(0):
+              raise SystemExit("window-start timestamp is in the future")
+          active = age < timedelta(days=14)
+          expired = not active
+          source_sha = manifest.get("source_sha", "")
+          if not source_sha:
+              raise SystemExit("window manifest is missing source_sha")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"initialized={'true' if active else 'false'}\n")
-              if active:
-                  source_sha = manifest.get("source_sha", "")
-                  if not source_sha:
-                      raise SystemExit("active manifest is missing source_sha")
-                  output.write(f"source_sha={source_sha}\n")
-          print(f"Forward validation window age: {age}; active={active}; source_sha={manifest.get('source_sha', 'missing')}")
+              output.write(f"initialized={'true' if active else 'false'}\\n")
+              output.write(f"expired={'true' if expired else 'false'}\\n")
+              output.write("completed=false\\n")
+              output.write(f"source_sha={source_sha}\\n")
+          print(f"Forward validation window age: {age}; active={active}; expired={expired}; source_sha={source_sha}")
           PY
 
   forward-validation:
@@ -164,7 +168,7 @@ jobs:
           "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
           printf '%s' "$GH_TOKEN" | "${SSH[@]}" "$TARGET" "umask 077; cat > '$REMOTE_DIR/token'"
           "${SSH[@]}" "$TARGET" \
-            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' DATA_BRANCH='$DATA_BRANCH' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' HOLM_CODE_SHA='$HOLM_CODE_SHA' OUTCOME_ONLY='$OUTCOME_ONLY' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' DATA_BRANCH='$DATA_BRANCH' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
           set -euo pipefail
           WORKSPACE="$REMOTE_DIR/source"
           VENV="$REMOTE_DIR/venv"
