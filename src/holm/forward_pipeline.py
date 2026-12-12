@@ -190,6 +190,100 @@ def mature_pending_candidate_events(
     }
 
 
+
+def run_outcome_only_and_persist(
+    *,
+    observed_at: datetime,
+    run_id: str,
+    source_sha: str,
+    repository: Path,
+    ledger_path: Path,
+    manifest_directory: Path,
+    data_branch: str,
+    client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Mature only existing READY candidates; never run scanners or create candidates."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", run_id):
+        raise ValueError("run_id must be a safe filename component")
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("observed_at must be timezone-aware")
+
+    restored = restore_ledger_from_git_branch(
+        repository=repository,
+        ledger_path=ledger_path,
+        branch=data_branch,
+    )
+    if not restored.get("restored") and restored.get("reason") == "storage branch does not exist":
+        raise ValueError("outcome-only mode requires an existing forward ledger")
+
+    window_manifest = read_json_from_git_branch(
+        repository=repository,
+        branch=data_branch,
+        destination="manifests/window-start.json",
+    )
+    if not isinstance(window_manifest, dict):
+        raise ValueError("outcome-only mode requires an initialized window manifest")
+    if window_manifest.get("source_sha") != source_sha:
+        raise ValueError("frozen source SHA differs from the initialized forward window")
+    metadata = window_manifest.get("metadata")
+    if not isinstance(metadata, dict):
+        raise ValueError("window-start manifest metadata is missing")
+    if metadata.get("frozen_config_sha256") != _config_sha256():
+        raise ValueError("frozen B/D configuration changed after window initialization")
+
+    prior_events = read_ledger_events(ledger_path)
+    maturity = mature_pending_candidate_events(
+        prior_events,
+        observed_at=observed_at,
+        client=client,
+        max_bars=FROZEN_CONFIG["outcome_horizon_bars"],
+    )
+    state = append_events(ledger_path, maturity["outcomes"])
+    manifest = create_ledger_manifest(
+        ledger_path,
+        run_id=run_id,
+        source_sha=source_sha,
+        observed_at=observed_at,
+        metadata={
+            "mode": "OUTCOME_ONLY",
+            "market": "BINANCE_USDM_FUTURES",
+            "window_start_manifest_sha256": hashlib.sha256(
+                json.dumps(
+                    window_manifest, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest(),
+            "matured_outcome_count": len(maturity["outcomes"]),
+            "evaluated_pending_candidates": maturity["evaluated_candidates"],
+            "still_pending_candidates": maturity["pending_candidates"],
+            "candidate_generation_enabled": False,
+            "scanner_execution_enabled": False,
+        },
+    )
+    manifest_path = manifest_directory / f"{run_id}.json"
+    _write_immutable_manifest(manifest_path, manifest)
+    persistence = persist_ledger_to_git_branch(
+        repository=repository,
+        ledger_path=ledger_path,
+        manifest_path=manifest_path,
+        branch=data_branch,
+        manifest_destination=f"manifests/{run_id}.json",
+    )
+    return {
+        "run_id": run_id,
+        "mode": "OUTCOME_ONLY",
+        "candidate_event_count": 0,
+        "scanner_execution": False,
+        "matured_outcome_count": len(maturity["outcomes"]),
+        "evaluated_pending_candidates": maturity["evaluated_candidates"],
+        "still_pending_candidates": maturity["pending_candidates"],
+        "ledger_event_count": state["events"],
+        "ledger_head_hash": state["head_hash"],
+        "restored": restored,
+        "persistence": persistence,
+    }
+
+
 def run_cycle_and_persist(
     assignments: dict[str, dict[str, str]],
     *,
