@@ -1,4 +1,4 @@
-from holm.sweep_reclaim import detect_sweep_reclaim, replay_symbol, simulate_immediate_entry
+from holm.sweep_reclaim import detect_sweep_reclaim, simulate_immediate_entry
 
 
 def base_candles(count=40):
