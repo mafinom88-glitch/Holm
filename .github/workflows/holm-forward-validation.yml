@@ -12,7 +12,12 @@ on:
         type: boolean
         default: false
       source_ref:
-        description: Exact research source branch or commit to test on the VPS
+        description: Exact runner code ref to execute on the VPS
+        required: true
+        type: string
+        default: 879c7b5dfd1c4bb7eff2adbed8218e6f5649f92d
+      frozen_source_sha:
+        description: Frozen source SHA recorded in the existing forward window
         required: true
         type: string
         default: 64f29a2f2eca6d48215cacd20dd896a20aa4677e
@@ -39,6 +44,8 @@ jobs:
     outputs:
       initialized: ${{ steps.check.outputs.initialized }}
       source_sha: ${{ steps.check.outputs.source_sha }}
+      expired: ${{ steps.check.outputs.expired }}
+      completed: ${{ steps.check.outputs.completed }}
     steps:
       - name: Check out default branch
         uses: actions/checkout@v5
@@ -52,12 +59,21 @@ jobs:
           DATA_BRANCH="forward-ledger-hybrid-diagnostics-v4"
           if ! git ls-remote --exit-code --heads origin "refs/heads/$DATA_BRANCH" >/dev/null 2>&1; then
             echo "initialized=false" >> "$GITHUB_OUTPUT"
+            echo "expired=false" >> "$GITHUB_OUTPUT"
+            echo "completed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git fetch --no-tags origin "refs/heads/$DATA_BRANCH:refs/remotes/origin/$DATA_BRANCH"
           MANIFEST_REF="refs/remotes/origin/$DATA_BRANCH"
           if ! git cat-file -e "$MANIFEST_REF:manifests/window-start.json" 2>/dev/null; then
             echo "initialized=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git cat-file -e "$MANIFEST_REF:manifests/outcome-only-complete.json" 2>/dev/null; then
+            echo "initialized=false" >> "$GITHUB_OUTPUT"
+            echo "expired=false" >> "$GITHUB_OUTPUT"
+            echo "completed=true" >> "$GITHUB_OUTPUT"
+            echo "Forward outcome validation already complete."
             exit 0
           fi
           git show "$MANIFEST_REF:manifests/window-start.json" > /tmp/holm-window-start.json
@@ -71,32 +87,36 @@ jobs:
           if started.tzinfo is None:
               raise SystemExit("window-start timestamp must be timezone-aware")
           age = datetime.now(UTC) - started.astimezone(UTC)
-          active = timedelta(0) <= age < timedelta(days=14)
+          if age < timedelta(0):
+              raise SystemExit("window-start timestamp is in the future")
+          active = age < timedelta(days=14)
+          expired = not active
+          source_sha = manifest.get("source_sha", "")
+          if not source_sha:
+              raise SystemExit("window manifest is missing source_sha")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"initialized={'true' if active else 'false'}\n")
-              if active:
-                  source_sha = manifest.get("source_sha", "")
-                  if not source_sha:
-                      raise SystemExit("active manifest is missing source_sha")
-                  output.write(f"source_sha={source_sha}\n")
-          print(f"Forward validation window age: {age}; active={active}; source_sha={manifest.get('source_sha', 'missing')}")
+              output.write(f"initialized={'true' if active else 'false'}\\n")
+              output.write(f"expired={'true' if expired else 'false'}\\n")
+              output.write("completed=false\\n")
+              output.write(f"source_sha={source_sha}\\n")
+          print(f"Forward validation window age: {age}; active={active}; expired={expired}; source_sha={source_sha}")
           PY
 
   forward-validation:
     needs: inspect-window
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.confirm_public_data_only == true)
-      || (github.event_name == 'schedule' && needs.inspect-window.outputs.initialized == 'true')
+      || (github.event_name == 'schedule' && (needs.inspect-window.outputs.initialized == 'true' || (needs.inspect-window.outputs.expired == 'true' && needs.inspect-window.outputs.completed != 'true')))
       || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: write
     steps:
-      - name: Check out the CI-verified frozen research source
+      - name: Check out the isolated forward-validation runner
         uses: actions/checkout@v5
         with:
-          ref: ${{ (github.event_name == 'schedule' && needs.inspect-window.outputs.source_sha) || (github.event_name == 'workflow_dispatch' && inputs.source_ref) || '64f29a2f2eca6d48215cacd20dd896a20aa4677e' }}
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.source_ref) || '879c7b5dfd1c4bb7eff2adbed8218e6f5649f92d' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -123,7 +143,9 @@ jobs:
           HOLM_VPS_HOST: ${{ secrets.HOLM_VPS_HOST }}
           HOLM_VPS_USER: ${{ secrets.HOLM_VPS_USER }}
           GH_TOKEN: ${{ github.token }}
-          HOLM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          HOLM_CODE_SHA: ${{ steps.source.outputs.sha }}
+          HOLM_SOURCE_SHA: ${{ (github.event_name == 'schedule' && needs.inspect-window.outputs.source_sha) || (github.event_name == 'workflow_dispatch' && inputs.frozen_source_sha) || '64f29a2f2eca6d48215cacd20dd896a20aa4677e' }}
+          OUTCOME_ONLY: ${{ github.event_name == 'schedule' && needs.inspect-window.outputs.expired == 'true' }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EVENT_NAME: ${{ github.event_name }}
@@ -146,7 +168,7 @@ jobs:
           "${SSH[@]}" "$TARGET" "umask 077; mkdir -p '$REMOTE_DIR'"
           printf '%s' "$GH_TOKEN" | "${SSH[@]}" "$TARGET" "umask 077; cat > '$REMOTE_DIR/token'"
           "${SSH[@]}" "$TARGET" \
-            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' DATA_BRANCH='$DATA_BRANCH' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
+            "HOLM_SOURCE_SHA='$HOLM_SOURCE_SHA' HOLM_CODE_SHA='$HOLM_CODE_SHA' OUTCOME_ONLY='$OUTCOME_ONLY' RUN_ID='$RUN_ID' RUN_ATTEMPT='$RUN_ATTEMPT' EVENT_NAME='$EVENT_NAME' DATA_BRANCH='$DATA_BRANCH' REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE'
           set -euo pipefail
           WORKSPACE="$REMOTE_DIR/source"
           VENV="$REMOTE_DIR/venv"
@@ -173,28 +195,31 @@ jobs:
           test -n "$TOKEN"
           git clone --quiet "https://x-access-token:${TOKEN}@github.com/mafinom88-glitch/Holm.git" "$WORKSPACE"
           unset TOKEN
-          git -C "$WORKSPACE" checkout --quiet --detach "$HOLM_SOURCE_SHA"
+          git -C "$WORKSPACE" checkout --quiet --detach "$HOLM_CODE_SHA"
           ACTUAL_SHA="$(git -C "$WORKSPACE" rev-parse HEAD)"
-          test "$ACTUAL_SHA" = "$HOLM_SOURCE_SHA"
+          test "$ACTUAL_SHA" = "$HOLM_CODE_SHA"
 
           python3.12 -m venv "$VENV"
           "$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
           "$VENV/bin/pip" install --disable-pip-version-check -q -e "$WORKSPACE[dev]"
 
-          REQUIRE_WINDOW=""
+          RUN_MODE_ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
-            REQUIRE_WINDOW="--require-existing-window"
+            RUN_MODE_ARGS+=(--require-existing-window)
+          fi
+          if [ "$OUTCOME_ONLY" = "true" ]; then
+            RUN_MODE_ARGS+=(--outcome-only)
           fi
           cd "$WORKSPACE"
           GITHUB_ACTIONS=true \
           GITHUB_WORKSPACE="$WORKSPACE" \
-          HOLM_SOURCE_SHA="$ACTUAL_SHA" \
+          HOLM_SOURCE_SHA="$HOLM_SOURCE_SHA" \
           GITHUB_RUN_ID="$RUN_ID" \
           GITHUB_RUN_ATTEMPT="$RUN_ATTEMPT" \
             "$VENV/bin/python" scripts/run_forward_validation_cycle.py \
               --confirm-public-data-only true \
               --data-branch "$DATA_BRANCH" \
-              $REQUIRE_WINDOW
+              "${RUN_MODE_ARGS[@]}"
 
           echo "VPS_FORWARD_VALIDATION_CYCLE_COMPLETED"
           REMOTE
