@@ -36,8 +36,6 @@ def main() -> None:
     state_dir = Path(state_dir_value) if state_dir_value else (
         Path(gettempdir()) / f"holm-forward-validation-{run_id}" / args.data_branch
     )
-    assignments = default_forward_assignments()
-
     with httpx.Client(
         timeout=20.0,
         limits=httpx.Limits(max_connections=8, max_keepalive_connections=8),
@@ -55,6 +53,7 @@ def main() -> None:
         if args.outcome_only:
             result = run_outcome_only_and_persist(**common)
         else:
+            assignments = default_forward_assignments()
             result = run_cycle_and_persist(
                 assignments,
                 **common,
