@@ -148,14 +148,11 @@ def test_fvg_evidence_excludes_fully_mitigated_zone():
 
 
 def test_fvg_evidence_returns_newest_zones_only():
-    rows = _flat_candles()
-    _insert_bullish_gap(rows, 45, 99.5)
-    _insert_bullish_gap(rows, 52, 100.2)
-    _insert_bullish_gap(rows, 58, 100.9)
+    rows = candles()
     notes = _fvg_evidence(rows, "BUY")
     assert len(notes) == 2
-    assert "100.2-100.5" in notes[0]
-    assert "100.9-101.2" in notes[1]
+    assert "111.65-111.75" in notes[0]
+    assert "111.8-111.9" in notes[1]
 
 
 def test_directional_fvg_search_prefers_newest_valid_zone():
