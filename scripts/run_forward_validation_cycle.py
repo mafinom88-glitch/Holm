@@ -10,7 +10,7 @@ from tempfile import gettempdir
 import httpx
 
 from holm.forward_cycle import default_forward_assignments
-from holm.forward_pipeline import run_cycle_and_persist
+from holm.forward_pipeline import run_cycle_and_persist, run_outcome_only_and_persist
 
 
 def main() -> None:
@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument("--confirm-public-data-only", required=True)
     parser.add_argument("--data-branch", default="forward-ledger-data")
     parser.add_argument("--require-existing-window", action="store_true")
+    parser.add_argument("--outcome-only", action="store_true")
     args = parser.parse_args()
 
     if args.confirm_public_data_only.lower() != "true":
@@ -41,20 +42,26 @@ def main() -> None:
         timeout=20.0,
         limits=httpx.Limits(max_connections=8, max_keepalive_connections=8),
     ) as client:
-        result = run_cycle_and_persist(
-            assignments,
-            observed_at=observed_at,
-            run_id=run_id,
-            source_sha=source_sha,
-            repository=workspace,
-            ledger_path=state_dir / "events.jsonl",
-            manifest_directory=state_dir / "manifests",
-            data_branch=args.data_branch,
-            client=client,
-            candle_limit=500,
-            max_workers=8,
-            require_existing_window=args.require_existing_window,
-        )
+        common = {
+            "observed_at": observed_at,
+            "run_id": run_id,
+            "source_sha": source_sha,
+            "repository": workspace,
+            "ledger_path": state_dir / "events.jsonl",
+            "manifest_directory": state_dir / "manifests",
+            "data_branch": args.data_branch,
+            "client": client,
+        }
+        if args.outcome_only:
+            result = run_outcome_only_and_persist(**common)
+        else:
+            result = run_cycle_and_persist(
+                assignments,
+                **common,
+                candle_limit=500,
+                max_workers=8,
+                require_existing_window=args.require_existing_window,
+            )
     print(json.dumps(result, sort_keys=True, indent=2, ensure_ascii=False))
 
 
