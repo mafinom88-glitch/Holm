@@ -454,8 +454,9 @@ def test_outcome_only_pipeline_matures_existing_ready_candidates_without_scannin
     assert result["scanner_execution"] is False
     assert result["matured_outcome_count"] == 1
     assert [event["event_type"] for event in events] == ["candidate", "outcome"]
-    assert persisted["manifest_destination"] == "manifests/outcome-only-1.json"
-    manifest = json.loads((manifest_dir / "outcome-only-1.json").read_text())
+    assert result["completed"] is True
+    assert persisted["manifest_destination"] == "manifests/outcome-only-complete.json"
+    manifest = json.loads((manifest_dir / "outcome-only-complete.json").read_text())
     assert manifest["metadata"]["candidate_generation_enabled"] is False
     assert manifest["metadata"]["scanner_execution_enabled"] is False
 
