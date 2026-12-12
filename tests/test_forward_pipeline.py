@@ -407,7 +407,11 @@ def test_outcome_only_pipeline_matures_existing_ready_candidates_without_scannin
     monkeypatch.setattr(
         forward_pipeline,
         "read_json_from_git_branch",
-        lambda **kwargs: window_manifest,
+        lambda **kwargs: (
+            window_manifest
+            if kwargs["destination"] == "manifests/window-start.json"
+            else None
+        ),
     )
     outcome = {
         "event_id": "outcome-ready-candidate",
