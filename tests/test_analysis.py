@@ -1,7 +1,7 @@
 from holm.analysis import (
+    _directional_unfilled_fvg,
     _fvg_evidence,
     _order_block_candidate,
-    _directional_unfilled_fvg,
     analyze_candles,
 )
 
@@ -150,18 +150,18 @@ def test_fvg_evidence_excludes_fully_mitigated_zone():
 def test_fvg_evidence_returns_newest_zones_only():
     rows = _flat_candles()
     _insert_bullish_gap(rows, 45, 99.5)
-    _insert_bullish_gap(rows, 52, 99.7)
-    _insert_bullish_gap(rows, 58, 99.8)
+    _insert_bullish_gap(rows, 52, 100.2)
+    _insert_bullish_gap(rows, 58, 100.9)
     notes = _fvg_evidence(rows, "BUY")
     assert len(notes) == 2
-    assert "99.7-100" in notes[0]
-    assert "99.8-100.1" in notes[1]
+    assert "100.2-100.5" in notes[0]
+    assert "100.9-101.2" in notes[1]
 
 
 def test_directional_fvg_search_prefers_newest_valid_zone():
     rows = candles()
     # Two separated bullish displacement gaps; the later one must be selected.
-    for index, base in ((50, 110.0), (65, 115.0)):
+    for index, base in ((50, 105.0), (65, 108.0)):
         rows[index] = {
             "open": base - 0.1, "high": base, "low": base - 0.2,
             "close": base - 0.05, "volume": 100.0,
@@ -176,4 +176,4 @@ def test_directional_fvg_search_prefers_newest_valid_zone():
         }
     note = _directional_unfilled_fvg(rows, "BUY")
     assert note is not None
-    assert "115-117" in note
+    assert "108-110" in note
