@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     telegram_chat_ids: str = ""
     scan_interval_seconds: int = Field(default=60, ge=15, le=3600)
     crypto_symbols_per_cycle: int = Field(default=15, ge=1, le=100)
-    scan_worker_count: int = Field(default=15, ge=1, le=15)
+    scan_worker_count: int = Field(default=3, ge=1, le=15)
     analysis_timeout_seconds: int = Field(default=12, ge=3, le=30)
     engine_health_interval_seconds: int = Field(default=30, ge=10, le=300)
     min_futures_quote_volume_usdt: float = Field(default=50_000_000, ge=0)
