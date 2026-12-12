@@ -231,6 +231,14 @@ def run_outcome_only_and_persist(
     if metadata.get("frozen_config_sha256") != _config_sha256():
         raise ValueError("frozen B/D configuration changed after window initialization")
 
+    completed_manifest = read_json_from_git_branch(
+        repository=repository,
+        branch=data_branch,
+        destination="manifests/outcome-only-complete.json",
+    )
+    if completed_manifest is not None:
+        raise ValueError("outcome-only validation is already complete")
+
     prior_events = read_ledger_events(ledger_path)
     maturity = mature_pending_candidate_events(
         prior_events,
@@ -239,6 +247,7 @@ def run_outcome_only_and_persist(
         max_bars=FROZEN_CONFIG["outcome_horizon_bars"],
     )
     state = append_events(ledger_path, maturity["outcomes"])
+    completed = maturity["pending_candidates"] == 0
     manifest = create_ledger_manifest(
         ledger_path,
         run_id=run_id,
@@ -260,18 +269,22 @@ def run_outcome_only_and_persist(
             "scanner_execution_enabled": False,
         },
     )
-    manifest_path = manifest_directory / f"{run_id}.json"
+    manifest_name = (
+        "outcome-only-complete.json" if completed else f"{run_id}.json"
+    )
+    manifest_path = manifest_directory / manifest_name
     _write_immutable_manifest(manifest_path, manifest)
     persistence = persist_ledger_to_git_branch(
         repository=repository,
         ledger_path=ledger_path,
         manifest_path=manifest_path,
         branch=data_branch,
-        manifest_destination=f"manifests/{run_id}.json",
+        manifest_destination=f"manifests/{manifest_name}",
     )
     return {
         "run_id": run_id,
         "mode": "OUTCOME_ONLY",
+        "completed": completed,
         "candidate_event_count": 0,
         "scanner_execution": False,
         "matured_outcome_count": len(maturity["outcomes"]),
