@@ -380,3 +380,104 @@ def test_scheduled_pipeline_requires_existing_window_and_never_initializes(
         forward_pipeline.run_cycle_and_persist(**arguments)
 
     assert not arguments["ledger_path"].exists()
+
+
+def test_outcome_only_pipeline_matures_existing_ready_candidates_without_scanning(
+    monkeypatch, tmp_path: Path
+):
+    ledger_path = tmp_path / "state" / "events.jsonl"
+    manifest_dir = tmp_path / "state" / "manifests"
+    candidate = _ready_candidate()
+    from holm.forward_ledger import append_events, read_ledger_events
+
+    append_events(ledger_path, [candidate])
+    source_sha = "a" * 40
+    window_manifest = {
+        "source_sha": source_sha,
+        "metadata": {
+            "frozen_config_sha256": forward_pipeline._config_sha256(),
+        },
+    }
+    monkeypatch.setattr(
+        forward_pipeline,
+        "restore_ledger_from_git_branch",
+        lambda **kwargs: {"restored": True, "events": 1},
+    )
+    monkeypatch.setattr(
+        forward_pipeline,
+        "read_json_from_git_branch",
+        lambda **kwargs: window_manifest,
+    )
+    outcome = {
+        "event_id": "outcome-ready-candidate",
+        "event_type": "outcome",
+        "candidate_event_id": candidate["event_id"],
+        "outcome": "WIN",
+        "bars_held": 2,
+    }
+    monkeypatch.setattr(
+        forward_pipeline,
+        "mature_pending_candidate_events",
+        lambda events, **kwargs: {
+            "outcomes": [outcome],
+            "evaluated_candidates": 1,
+            "pending_candidates": 0,
+        },
+    )
+    monkeypatch.setattr(
+        forward_pipeline,
+        "run_forward_cycle",
+        lambda *args, **kwargs: pytest.fail("outcome-only must never run scanners"),
+    )
+    persisted = {}
+    monkeypatch.setattr(
+        forward_pipeline,
+        "persist_ledger_to_git_branch",
+        lambda **kwargs: persisted.update(kwargs) or {
+            "persisted": True, "branch": kwargs["branch"]
+        },
+    )
+
+    result = forward_pipeline.run_outcome_only_and_persist(
+        observed_at=datetime(2026, 12, 20, tzinfo=UTC),
+        run_id="outcome-only-1",
+        source_sha=source_sha,
+        repository=tmp_path,
+        ledger_path=ledger_path,
+        manifest_directory=manifest_dir,
+        data_branch="forward-ledger-data",
+    )
+
+    events = read_ledger_events(ledger_path)
+    assert result["mode"] == "OUTCOME_ONLY"
+    assert result["candidate_event_count"] == 0
+    assert result["scanner_execution"] is False
+    assert result["matured_outcome_count"] == 1
+    assert [event["event_type"] for event in events] == ["candidate", "outcome"]
+    assert persisted["manifest_destination"] == "manifests/outcome-only-1.json"
+    manifest = json.loads((manifest_dir / "outcome-only-1.json").read_text())
+    assert manifest["metadata"]["candidate_generation_enabled"] is False
+    assert manifest["metadata"]["scanner_execution_enabled"] is False
+
+
+def test_outcome_only_refuses_missing_or_mismatched_window(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(
+        forward_pipeline,
+        "restore_ledger_from_git_branch",
+        lambda **kwargs: {"restored": True, "events": 0},
+    )
+    monkeypatch.setattr(
+        forward_pipeline,
+        "read_json_from_git_branch",
+        lambda **kwargs: {"source_sha": "b" * 40, "metadata": {}},
+    )
+    with pytest.raises(ValueError, match="frozen source SHA"):
+        forward_pipeline.run_outcome_only_and_persist(
+            observed_at=datetime(2026, 12, 20, tzinfo=UTC),
+            run_id="outcome-only-2",
+            source_sha="a" * 40,
+            repository=tmp_path,
+            ledger_path=tmp_path / "events.jsonl",
+            manifest_directory=tmp_path / "manifests",
+            data_branch="forward-ledger-data",
+        )
