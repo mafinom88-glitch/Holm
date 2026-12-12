@@ -266,3 +266,10 @@ async def test_specialized_major_and_volatility_engines_receive_dedicated_symbol
     assert len(results) == 5
     assert scanned[:2] == ["BTCUSDT", "ETHUSDT"]
     assert scanned[2:4] == ["VOL1USDT", "VOL2USDT"]
+
+
+
+def test_default_scan_worker_count_matches_market_data_capacity():
+    settings = Settings()
+    assert settings.scan_worker_count == 3
+    assert settings.analysis_timeout_seconds == 12
