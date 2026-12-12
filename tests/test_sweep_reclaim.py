@@ -11,7 +11,7 @@ def base_candles(count=40):
 
 def test_detects_bullish_sweep_reclaim_on_closed_candle_only():
     rows = base_candles()
-    rows[-1].update(open=100.0, high=101.2, low=98.5, close=100.8, volume=130.0)
+    rows[-1].update(open=100.0, high=101.2, low=98.5, close=101.0, volume=130.0)
     result = detect_sweep_reclaim(rows)
     assert result is not None
     assert result["direction"] == "BUY"
