@@ -75,7 +75,7 @@ def test_funding_is_charged_for_holding_period():
     )
     assert result is not None
     assert result["funding_pnl"] == -1.0
-    assert result["net_pnl"] == 3.6
+    assert abs(result["net_pnl"] - 3.6) < 1e-9
 
 
 def test_replay_never_uses_candles_after_signal_to_detect_setup():
