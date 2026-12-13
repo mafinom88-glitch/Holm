@@ -43,6 +43,24 @@ def test_plan_requires_directional_bias_and_sufficient_history():
     assert build_trade_plan("BUY", trending_candles(20)) is None
 
 
+def test_plan_rejection_diagnostics_distinguish_missing_fvg():
+    rows = [{
+        "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0, "volume": 10.0
+    } for _ in range(60)]
+    diagnostics = {}
+    assert build_trade_plan("BUY", rows, diagnostics=diagnostics) is None
+    assert diagnostics["reason"] == "no_unfilled_directional_fvg"
+
+
+def test_plan_rejection_diagnostics_distinguish_direction_and_history():
+    diagnostics = {}
+    assert build_trade_plan("NEUTRAL", trending_candles(), diagnostics=diagnostics) is None
+    assert diagnostics["reason"] == "invalid_direction"
+    diagnostics.clear()
+    assert build_trade_plan("BUY", trending_candles(20), diagnostics=diagnostics) is None
+    assert diagnostics["reason"] == "insufficient_candles"
+
+
 def test_flat_market_does_not_create_fvg_plan():
     rows = [{
         "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0, "volume": 10.0
