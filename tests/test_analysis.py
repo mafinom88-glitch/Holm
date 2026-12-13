@@ -174,3 +174,30 @@ def test_directional_fvg_search_prefers_newest_valid_zone():
     note = _directional_unfilled_fvg(rows, "BUY")
     assert note is not None
     assert "108-110" in note
+
+
+def test_neutral_direction_reports_exact_mean_condition():
+    rows = candles()
+    fast = sum(row["close"] for row in rows[-9:]) / 9
+    rows[-1]["close"] = fast - 0.01
+    rows[-1]["open"] = rows[-1]["close"] - 0.02
+    rows[-1]["high"] = rows[-1]["close"] + 0.05
+    rows[-1]["low"] = rows[-1]["open"] - 0.05
+    result = analyze_candles("TEST", rows)
+    assert result.direction == "NEUTRAL"
+    assert result.direction_reason == "direction_close_not_above_fast_mean"
+
+
+def test_score_components_sum_to_reported_score():
+    result = analyze_candles("BTCUSDT", candles())
+    assert sum(result.score_components.values()) == result.score
+    assert len(result.score_components) == 7
+
+
+def test_flat_market_exposes_neutral_reason_without_creating_signal():
+    rows = _flat_candles()
+    result = analyze_candles("TEST", rows)
+    assert result.direction == "NEUTRAL"
+    assert result.direction_reason == "direction_neutral_fast_slow_equal"
+    assert result.status == "NO_SIGNAL"
+    assert result.score == 0
