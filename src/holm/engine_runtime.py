@@ -209,7 +209,16 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            reason = (getattr(frame, "direction_reason", None) if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL" else None) or getattr(frame, "plan_rejection_reason", None) or "plan_reason_unavailable"
+            reason = (
+                getattr(frame, "direction_reason", None)
+                if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL"
+                else None
+            )
+            reason = (
+                reason
+                or getattr(frame, "plan_rejection_reason", None)
+                or "plan_reason_unavailable"
+            )
             registry.reject("ict_validator", reason)
             continue
         try:
