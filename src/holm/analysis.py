@@ -37,21 +37,34 @@ def _swing_points(
     return highs, lows
 
 
-def _fvg_evidence(candles: list[dict]) -> list[str]:
+def _fvg_evidence(candles: list[dict], direction: str) -> list[str]:
+    """Report only recent, unfilled FVGs aligned with the analyzed direction."""
+    if direction not in {"BUY", "SELL"}:
+        return []
     notes = []
-    start = max(0, len(candles) - 12)
-    for i in range(start, len(candles) - 2):
-        first, third = candles[i], candles[i + 2]
-        if first["high"] < third["low"]:
-            lower, upper = first["high"], third["low"]
-            inside = lower <= candles[-1]["close"] <= upper
-            location = "price is inside zone" if inside else "zone not tested"
-            notes.append(f"Candidate bullish FVG {lower:g}-{upper:g}; {location}")
-        elif first["low"] > third["high"]:
-            lower, upper = third["high"], first["low"]
-            inside = lower <= candles[-1]["close"] <= upper
-            location = "price is inside zone" if inside else "zone not tested"
-            notes.append(f"Candidate bearish FVG {lower:g}-{upper:g}; {location}")
+    start = max(0, len(candles) - 40)
+    for index in range(start, len(candles) - 2):
+        first, third = candles[index], candles[index + 2]
+        if direction == "BUY" and float(first["high"]) < float(third["low"]):
+            lower, upper = float(first["high"]), float(third["low"])
+            mitigated = any(
+                float(item["low"]) <= lower for item in candles[index + 3:]
+            )
+            label = "bullish"
+        elif direction == "SELL" and float(first["low"]) > float(third["high"]):
+            lower, upper = float(third["high"]), float(first["low"])
+            mitigated = any(
+                float(item["high"]) >= upper for item in candles[index + 3:]
+            )
+            label = "bearish"
+        else:
+            continue
+        if mitigated:
+            continue
+        inside = lower <= float(candles[-1]["close"]) <= upper
+        location = "price is inside zone" if inside else "zone not tested"
+        notes.append(f"Candidate {label} FVG {lower:g}-{upper:g}; {location}")
+    # Keep the newest valid zones, not the oldest zones in the scan window.
     return notes[-2:]
 
 
@@ -59,7 +72,7 @@ def _directional_unfilled_fvg(candles: list[dict], direction: str) -> str | None
     """Return a directional, unfilled FVG only when its middle candle displaced price."""
     bodies = [abs(float(c["close"]) - float(c["open"])) for c in candles]
     start = max(1, len(candles) - 40)
-    for index in range(start, len(candles) - 2):
+    for index in range(len(candles) - 3, start - 1, -1):
         first, impulse, third = candles[index:index + 3]
         baseline = mean(bodies[max(0, index - 20):index])
         impulse_body = bodies[index + 1]
@@ -192,7 +205,7 @@ def analyze_candles(
         evidence.append("Possible buy-side liquidity sweep and rejection")
         if direction == "SELL":
             score += 10
-    evidence.extend(_fvg_evidence(candles))
+    evidence.extend(_fvg_evidence(candles, direction))
     directional_fvg = _directional_unfilled_fvg(candles, direction)
     if directional_fvg:
         evidence.append(directional_fvg)

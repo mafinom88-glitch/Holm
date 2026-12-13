@@ -1,4 +1,9 @@
-from holm.analysis import _order_block_candidate, analyze_candles
+from holm.analysis import (
+    _directional_unfilled_fvg,
+    _fvg_evidence,
+    _order_block_candidate,
+    analyze_candles,
+)
 
 
 def candles(count=80, trend=1.0):
@@ -101,3 +106,71 @@ def test_order_block_evidence_must_match_analysis_direction():
     assert _order_block_candidate(rows, "BUY") is not None
     assert _order_block_candidate(rows, "SELL") is None
     assert _order_block_candidate(rows, "NEUTRAL") is None
+
+
+def _flat_candles(count=70):
+    return [
+        {"open": 100.0, "high": 100.1, "low": 99.9, "close": 100.0, "volume": 100.0}
+        for _ in range(count)
+    ]
+
+
+def _insert_bullish_gap(rows, index, lower):
+    rows[index] = {
+        "open": lower - 0.1, "high": lower, "low": lower - 0.2,
+        "close": lower - 0.05, "volume": 100.0,
+    }
+    rows[index + 1] = {
+        "open": lower, "high": lower + 0.8, "low": lower - 0.1,
+        "close": lower + 0.7, "volume": 200.0,
+    }
+    upper = lower + 0.3
+    rows[index + 2] = {
+        "open": upper + 0.05, "high": upper + 0.2, "low": upper,
+        "close": upper + 0.1, "volume": 100.0,
+    }
+    return lower, upper
+
+
+def test_fvg_evidence_is_directional_and_excludes_neutral():
+    rows = _flat_candles()
+    _insert_bullish_gap(rows, 55, 99.8)
+    assert _fvg_evidence(rows, "BUY")
+    assert _fvg_evidence(rows, "SELL") == []
+    assert _fvg_evidence(rows, "NEUTRAL") == []
+
+
+def test_fvg_evidence_excludes_fully_mitigated_zone():
+    rows = _flat_candles()
+    lower, _ = _insert_bullish_gap(rows, 55, 99.8)
+    rows[-1]["low"] = lower
+    assert _fvg_evidence(rows, "BUY") == []
+
+
+def test_fvg_evidence_returns_newest_zones_only():
+    rows = candles()
+    notes = _fvg_evidence(rows, "BUY")
+    assert len(notes) == 2
+    assert "111.65-111.75" in notes[0]
+    assert "111.8-111.9" in notes[1]
+
+
+def test_directional_fvg_search_prefers_newest_valid_zone():
+    rows = candles()
+    # Two separated bullish displacement gaps; the later one must be selected.
+    for index, base in ((50, 105.0), (65, 108.0)):
+        rows[index] = {
+            "open": base - 0.1, "high": base, "low": base - 0.2,
+            "close": base - 0.05, "volume": 100.0,
+        }
+        rows[index + 1] = {
+            "open": base, "high": base + 2.0, "low": base - 0.1,
+            "close": base + 1.8, "volume": 100.0,
+        }
+        rows[index + 2] = {
+            "open": base + 2.1, "high": base + 2.3, "low": base + 2.0,
+            "close": base + 2.2, "volume": 100.0,
+        }
+    note = _directional_unfilled_fvg(rows, "BUY")
+    assert note is not None
+    assert "108-110" in note
