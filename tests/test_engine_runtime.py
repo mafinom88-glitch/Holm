@@ -298,3 +298,38 @@ def test_validator_metrics_separate_direction_threshold_and_plan_stages():
     assert ict["items_qualified"] == 1
     assert risk["items_with_plan"] == 1
     assert risk["items_qualified"] == 1
+
+
+def test_validator_metrics_separate_direction_threshold_and_plan_stages():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    frames = [
+        SimpleNamespace(direction="BUY", score=82, plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0, "risk_reward": 3.0,
+        }),
+        SimpleNamespace(direction="SELL", score=70, plan=None,
+                        plan_rejection_reason="below_signal_threshold"),
+        SimpleNamespace(direction="NEUTRAL", score=0, plan=None,
+                        direction_reason="direction_close_not_above_fast_mean"),
+    ]
+    record_analysis_validators(
+        registry,
+        [SimpleNamespace(timeframe_analyses={
+            str(index): frame for index, frame in enumerate(frames)
+        })],
+    )
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    trend = metrics["trend_validator"]
+    ict = metrics["ict_validator"]
+    risk = metrics["risk_validator"]
+    assert trend["items_directional"] == 2
+    assert trend["items_score_qualified"] == 1
+    assert ict["items_with_plan"] == 1
+    assert ict["items_qualified"] == 1
+    assert risk["items_with_plan"] == 1
+    assert risk["items_qualified"] == 1
