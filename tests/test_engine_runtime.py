@@ -192,11 +192,14 @@ def test_validator_reports_missing_plan_and_risk_rejection_reasons():
         [SimpleNamespace(timeframe_analyses={"15m": no_plan, "1h": bad_risk})],
     )
     metrics = {item["name"]: item for item in registry.snapshot()}
-    assert metrics["ict_validator"]["rejection_reasons"] == {"non_directional": 1}
+    assert metrics["ict_validator"]["rejection_reasons"] == {}
+    assert metrics["ict_validator"]["items_processed"] == 2
+    assert metrics["ict_validator"]["items_checked"] == 1
     assert metrics["risk_validator"]["rejection_reasons"] == {
-        "non_directional": 1,
         "invalid_stop_target_geometry": 1,
     }
+    assert metrics["risk_validator"]["items_processed"] == 2
+    assert metrics["risk_validator"]["items_checked"] == 1
 
 
 def test_ict_validator_does_not_use_exact_float_equality():
