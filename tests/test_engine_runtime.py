@@ -167,3 +167,53 @@ def test_registry_separates_checked_items_from_qualified_items():
     assert item["items_processed"] == 8
     assert item["items_checked"] == 8
     assert item["items_qualified"] == 3
+
+
+def test_validator_reports_missing_plan_and_risk_rejection_reasons():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    no_plan = SimpleNamespace(direction="NEUTRAL", plan=None)
+    bad_risk = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0, "entry_high": 101.0,
+            "stop_loss": 100.5, "take_profit": 104.0,
+            "risk_reward": 2.0,
+        },
+    )
+    record_analysis_validators(
+        registry,
+        [SimpleNamespace(timeframe_analyses={"15m": no_plan, "1h": bad_risk})],
+    )
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    assert metrics["ict_validator"]["rejection_reasons"] == {"no_trade_plan": 1}
+    assert metrics["risk_validator"]["rejection_reasons"] == {
+        "no_trade_plan": 1,
+        "invalid_stop_target_geometry": 1,
+    }
+
+
+def test_ict_validator_does_not_use_exact_float_equality():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    frame = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": 100.0, "fvg_high": 101.0,
+            "entry_low": 100.0 + 1e-10, "entry_high": 101.0,
+            "stop_loss": 99.0, "take_profit": 104.0,
+            "risk_reward": 3.0,
+        },
+    )
+    record_analysis_validators(
+        registry, [SimpleNamespace(timeframe_analyses={"1h": frame})]
+    )
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    assert metrics["ict_validator"]["items_qualified"] == 1
