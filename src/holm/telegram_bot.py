@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from telegram import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, ContextTypes, TypeHandler
 
 from holm.chart import render_chart
 from holm.config import Settings
@@ -225,6 +225,17 @@ def _historical_rate_text(timeframe: str | None = None) -> str:
         f"({stats['wins']} نجاح من {sample} نتيجة محسومة؛ الخسائر {stats['losses']}). "
         "هذه إحصائية تاريخية وليست احتمالاً مضموناً للصفقة الحالية. "
         "قوة التحليل ليست احتمال ربح."
+    )
+
+
+async def _log_incoming_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Record receipt without logging message text, chat IDs, or bot-token URLs."""
+    message = update.effective_message
+    message_type = type(message).__name__ if message is not None else "no_message"
+    log.info(
+        "Received Telegram update: update_id=%s message_type=%s",
+        update.update_id,
+        message_type,
     )
 
 
@@ -1408,6 +1419,7 @@ def build_application(settings: Settings) -> Application:
     # Remove obsolete Forex scanner cursors and alert caches from the Futures-only DB.
     for legacy_key in ("fx_scan_cursor", "known_fx_symbols", "active_fx_alerts"):
         delete_state(legacy_key)
+    app.add_handler(TypeHandler(Update, _log_incoming_update), group=-1)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("waiting", waiting))
