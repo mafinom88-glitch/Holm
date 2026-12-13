@@ -230,7 +230,17 @@ def _historical_rate_text(timeframe: str | None = None) -> str:
 
 def _authorized(update: Update, settings: Settings) -> bool:
     chat = update.effective_chat
-    return bool(settings.allowed_chat_ids and chat and chat.id in settings.allowed_chat_ids)
+    allowed = settings.allowed_chat_ids
+    if allowed and chat and chat.id in allowed:
+        return True
+    # Command handlers otherwise return silently, making a chat-ID mismatch
+    # indistinguishable from a bot that never received the Telegram update.
+    log.warning(
+        "Rejected Telegram command: chat_id=%s allowlist_size=%d",
+        getattr(chat, "id", None),
+        len(allowed),
+    )
+    return False
 
 
 def _translate_line(line: str) -> str:
