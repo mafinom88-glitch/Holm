@@ -178,11 +178,13 @@ def test_directional_fvg_search_prefers_newest_valid_zone():
 
 def test_neutral_direction_reports_exact_mean_condition():
     rows = candles()
-    fast = sum(row["close"] for row in rows[-9:]) / 9
-    rows[-1]["close"] = fast - 0.01
-    rows[-1]["open"] = rows[-1]["close"] - 0.02
-    rows[-1]["high"] = rows[-1]["close"] + 0.05
-    rows[-1]["low"] = rows[-1]["open"] - 0.05
+    # Set the final close equal to the mean of the preceding eight closes.
+    # This makes close == fast mean after the final candle is included.
+    fast = sum(row["close"] for row in rows[-9:-1]) / 8
+    rows[-1]["close"] = fast
+    rows[-1]["open"] = fast - 0.02
+    rows[-1]["high"] = fast + 0.05
+    rows[-1]["low"] = fast - 0.05
     result = analyze_candles("TEST", rows)
     assert result.direction == "NEUTRAL"
     assert result.direction_reason == "direction_close_not_above_fast_mean"
