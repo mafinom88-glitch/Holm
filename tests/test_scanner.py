@@ -19,6 +19,39 @@ def _candles():
     ]
 
 
+def test_timeframe_wrapper_preserves_direction_and_score_diagnostics():
+    frames = ("15m", "1h", "4h", "1d")
+    analyses = {
+        key: Analysis(
+            "BTCUSDT",
+            "NEUTRAL",
+            55,
+            "LOW",
+            direction_reason="direction_close_not_above_fast_mean",
+            score_components={
+                "mean_alignment": 0,
+                "range_break": 20,
+                "volume_expansion": 15,
+                "swing_structure": 20,
+                "liquidity_sweep": 0,
+                "directional_fvg_displacement": 0,
+                "order_block": 0,
+            },
+        )
+        for key in frames
+    }
+
+    result = _combine_timeframes(
+        "BTCUSDT", "Futures", analyses,
+        {key: _candles() for key in frames}, 75,
+    )
+
+    frame = result.timeframe_analyses["15m"]
+    assert frame.direction_reason == "direction_close_not_above_fast_mean"
+    assert frame.score_components == analyses["15m"].score_components
+    assert sum(frame.score_components.values()) == frame.score
+
+
 def test_opposing_timeframes_keep_independent_opportunities(monkeypatch):
     import holm.scanner as scanner
 
