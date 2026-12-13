@@ -733,6 +733,24 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"أخطاء {item['failures']} | عولج {item['items_processed']} | "
             f"فُحص {item['items_checked']} | اجتاز {item['items_qualified']}"
         )
+        if item["rejection_reasons"]:
+            reason_ar = {
+                "no_trade_plan": "لا_خطة",
+                "missing_fvg_or_entry_fields": "بيانات_FVG_ناقصة",
+                "invalid_fvg_or_entry_geometry": "هندسة_FVG_غير_صالحة",
+                "entry_zone_differs_from_fvg": "اختلاف_الدخول_FVG",
+                "non_finite_fvg_or_entry_values": "قيم_FVG_غير_محدودة",
+                "missing_risk_fields": "بيانات_مخاطر_ناقصة",
+                "non_finite_risk_values": "قيم_مخاطر_غير_محدودة",
+                "invalid_stop_target_geometry": "هندسة_SL_TP_غير_صالحة",
+                "non_positive_risk_or_reward": "مخاطرة_أو_عائد_غير_صالح",
+                "risk_reward_below_1_5": "RR_أقل_من_1.5",
+            }
+            reasons = "، ".join(
+                f"{reason_ar.get(key, key)}:{value}"
+                for key, value in sorted(item["rejection_reasons"].items())
+            )
+            lines.append(f"  أسباب عدم الاجتياز: {reasons}")
     message = "\n".join(lines)
     while len(message) > 3900:
         split_at = message.rfind("\n", 0, 3900)
