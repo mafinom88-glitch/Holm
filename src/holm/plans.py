@@ -37,18 +37,26 @@ def _recent_fvgs(candles: list[dict], direction: str) -> list[tuple[int, float, 
 
 
 def build_trade_plan(
-    direction: str, candles: list[dict], timeframe: str = "1h"
+    direction: str, candles: list[dict], timeframe: str = "1h",
+    diagnostics: dict[str, str] | None = None,
 ) -> dict | None:
-    """Build a conditional FVG retest plan only when structural levels and RR are defensible."""
-    if direction not in {"BUY", "SELL"} or len(candles) < 40:
+    """Build a conditional FVG retest plan; optionally record a non-invasive rejection reason."""
+    def reject(reason: str) -> None:
+        if diagnostics is not None:
+            diagnostics["reason"] = reason
         return None
+
+    if direction not in {"BUY", "SELL"}:
+        return reject("invalid_direction")
+    if len(candles) < 40:
+        return reject("insufficient_candles")
     atr = _atr(candles)
     if atr <= 0:
-        return None
+        return reject("non_positive_atr")
     current = float(candles[-1]["close"])
     fvgs = _recent_fvgs(candles, direction)
     if not fvgs:
-        return None
+        return reject("no_unfilled_directional_fvg")
 
     selected = None
     for _, lower, upper in reversed(fvgs):
@@ -60,7 +68,7 @@ def build_trade_plan(
             selected = (lower, upper, midpoint)
             break
     if selected is None:
-        return None
+        return reject("no_fvg_within_2atr")
 
     entry_low, entry_high, _ = selected
     window = candles[-80:]
@@ -74,7 +82,7 @@ def build_trade_plan(
         # Calculate risk/reward from the least favorable edge of the entry zone.
         entry_reference = entry_high
         if entry_reference <= stop:
-            return None
+            return reject("invalid_stop_geometry")
         risk = entry_reference - stop
         targets = sorted(level for level in high_levels if level > current)
         target = next((level for level in targets if (level - entry_reference) / risk >= 1.5), None)
@@ -90,7 +98,7 @@ def build_trade_plan(
         # Calculate risk/reward from the least favorable edge of the entry zone.
         entry_reference = entry_low
         if stop <= entry_reference:
-            return None
+            return reject("invalid_stop_geometry")
         risk = stop - entry_reference
         targets = sorted(
             (level for level in low_levels if level < current), reverse=True
@@ -106,7 +114,7 @@ def build_trade_plan(
     reward = target - entry_reference if direction == "BUY" else entry_reference - target
     risk_reward = reward / risk if risk else 0.0
     if risk_reward < 1.5:
-        return None
+        return reject("risk_reward_below_1_5")
     return {
         "direction": direction,
         "entry_low": entry_low,
