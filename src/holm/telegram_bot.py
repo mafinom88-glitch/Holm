@@ -730,7 +730,8 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"{item['name']}: {status_ar.get(item['status'], item['status'])} | "
             f"نشط {item['active']} | متوسط {average_text} | "
             f"عمليات {item['runs']} | نجاح {item['successes']} | "
-            f"أخطاء {item['failures']} | عناصر {item['items_processed']}"
+            f"أخطاء {item['failures']} | عولج {item['items_processed']} | "
+            f"فُحص {item['items_checked']} | اجتاز {item['items_qualified']}"
         )
     message = "\n".join(lines)
     while len(message) > 3900:
@@ -1005,6 +1006,8 @@ async def scheduled_scan(context: ContextTypes.DEFAULT_TYPE) -> None:
                 client, settings, app.bot_data["crypto_scan_cursor"],
                 settings.crypto_symbols_per_cycle, engine_registry=registry,
             )
+            if not universe:
+                raise RuntimeError("EmptyTradableUniverse")
             waiting_started = registry.start("waiting_rechecker")
             try:
                 # Re-analyze queued symbols every cycle, independent of the rotating cursor.
