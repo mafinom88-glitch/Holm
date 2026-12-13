@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -217,6 +218,9 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
         except (KeyError, TypeError, ValueError, OverflowError):
             registry.reject("ict_validator", "missing_fvg_or_entry_fields")
             continue
+        if not all(math.isfinite(value) for value in (low, high, entry_low, entry_high)):
+            registry.reject("ict_validator", "non_finite_fvg_or_entry_values")
+            continue
         if not (0 < low < high and 0 < entry_low < entry_high):
             registry.reject("ict_validator", "invalid_fvg_or_entry_geometry")
             continue
@@ -248,6 +252,12 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             declared_rr = float(plan["risk_reward"])
         except (KeyError, TypeError, ValueError, OverflowError):
             registry.reject("risk_validator", "missing_risk_fields")
+            continue
+        if not all(
+            math.isfinite(value)
+            for value in (entry_low, entry_high, stop, target, declared_rr)
+        ):
+            registry.reject("risk_validator", "non_finite_risk_values")
             continue
         direction = getattr(frame, "direction", "")
         if direction == "BUY":
