@@ -79,10 +79,7 @@ def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
     assert result.status == 'ALERT_CANDIDATE'
 
 
-def test_no_plan_means_no_alert_even_when_score_is_high(monkeypatch):
-    import holm.scanner as scanner
-
-    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args, **kwargs: None)
+def test_no_plan_means_no_alert_even_when_score_is_high():
     analyses = {key: _analysis() for key in ('15m', '1h', '4h', '1d')}
     result = _combine_timeframes(
         'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
