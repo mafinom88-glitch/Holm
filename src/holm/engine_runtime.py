@@ -47,6 +47,8 @@ class EngineRegistry:
                 "successes": 0,
                 "failures": 0,
                 "items_processed": 0,
+                "items_checked": 0,
+                "items_qualified": 0,
                 "last_started_at": None,
                 "last_finished_at": None,
                 "last_success_at": None,
@@ -66,12 +68,19 @@ class EngineRegistry:
         state["last_started_at"] = time.time()
         return time.monotonic()
 
-    def success(self, name: str, started: float, *, items: int = 0) -> None:
+    def success(
+        self, name: str, started: float, *, items: int = 0,
+        qualified: int | None = None,
+    ) -> None:
         state = self._state[name]
         duration = max(0.0, time.monotonic() - started)
         state["active"] = max(0, state["active"] - 1)
         state["successes"] += 1
-        state["items_processed"] += max(0, int(items))
+        processed = max(0, int(items))
+        state["items_processed"] += processed
+        if qualified is not None:
+            state["items_checked"] += processed
+            state["items_qualified"] += min(processed, max(0, int(qualified)))
         state["last_finished_at"] = time.time()
         state["last_success_at"] = state["last_finished_at"]
         state["last_duration_seconds"] = round(duration, 3)
@@ -182,7 +191,9 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
         getattr(frame, "direction", "NEUTRAL") in {"BUY", "SELL"}
         for frame in frames
     )
-    registry.success("trend_validator", started, items=directional)
+    registry.success(
+        "trend_validator", started, items=len(frames), qualified=directional
+    )
 
     started = registry.start("ict_validator")
     ict_valid = 0
@@ -196,7 +207,9 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
                 ict_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-    registry.success("ict_validator", started, items=ict_valid)
+    registry.success(
+        "ict_validator", started, items=len(frames), qualified=ict_valid
+    )
 
     started = registry.start("risk_validator")
     risk_valid = 0
@@ -225,4 +238,6 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
                 risk_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-    registry.success("risk_validator", started, items=risk_valid)
+    registry.success(
+        "risk_validator", started, items=len(frames), qualified=risk_valid
+    )
