@@ -217,3 +217,47 @@ def test_ict_validator_does_not_use_exact_float_equality():
     )
     metrics = {item["name"]: item for item in registry.snapshot()}
     assert metrics["ict_validator"]["items_qualified"] == 1
+
+
+
+def test_validators_reject_non_finite_numeric_evidence():
+    from types import SimpleNamespace
+
+    from holm.engine_runtime import record_analysis_validators
+
+    registry = EngineRegistry()
+    invalid_ict = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": float("nan"),
+            "fvg_high": 101.0,
+            "entry_low": 100.0,
+            "entry_high": 101.0,
+            "stop_loss": 99.0,
+            "take_profit": 104.0,
+            "risk_reward": 3.0,
+        },
+    )
+    invalid_risk = SimpleNamespace(
+        direction="BUY",
+        plan={
+            "fvg_low": 100.0,
+            "fvg_high": 101.0,
+            "entry_low": 100.0,
+            "entry_high": 101.0,
+            "stop_loss": 99.0,
+            "take_profit": float("inf"),
+            "risk_reward": 3.0,
+        },
+    )
+    record_analysis_validators(
+        registry,
+        [SimpleNamespace(timeframe_analyses={"15m": invalid_ict, "1h": invalid_risk})],
+    )
+    metrics = {item["name"]: item for item in registry.snapshot()}
+    assert metrics["ict_validator"]["rejection_reasons"] == {
+        "non_finite_fvg_or_entry_values": 1
+    }
+    assert metrics["risk_validator"]["rejection_reasons"] == {
+        "non_finite_risk_values": 1
+    }
