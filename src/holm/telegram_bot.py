@@ -765,9 +765,6 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 f"  {stage_label}: {item['items_with_plan']} | "
                 f"اجتازت المرحلة: {item['items_qualified']}"
             )
-        if False:
-            pass
-        )
         if item["rejection_reasons"]:
             reason_ar = {
                 "non_directional": "اتجاه_غير_واضح",
