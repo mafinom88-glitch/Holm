@@ -754,7 +754,6 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "non_finite_risk_values": "قيم_مخاطر_غير_محدودة",
                 "invalid_stop_target_geometry": "هندسة_SL_TP_غير_صالحة",
                 "non_positive_risk_or_reward": "مخاطرة_أو_عائد_غير_صالح",
-                "risk_reward_below_1_5": "RR_أقل_من_1.5",
             }
             reasons = "، ".join(
                 f"{reason_ar.get(key, key)}:{value}"
