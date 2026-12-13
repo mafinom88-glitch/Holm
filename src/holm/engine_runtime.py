@@ -76,6 +76,7 @@ class EngineRegistry:
     def success(
         self, name: str, started: float, *, items: int = 0,
         qualified: int | None = None,
+        checked: int | None = None,
         directional: int | None = None,
         score_qualified: int | None = None,
         with_plan: int | None = None,
@@ -87,8 +88,11 @@ class EngineRegistry:
         processed = max(0, int(items))
         state["items_processed"] += processed
         if qualified is not None:
-            state["items_checked"] += processed
-            state["items_qualified"] += min(processed, max(0, int(qualified)))
+            checked_count = processed if checked is None else min(
+                processed, max(0, int(checked))
+            )
+            state["items_checked"] += checked_count
+            state["items_qualified"] += min(checked_count, max(0, int(qualified)))
         for field, value in (
             ("items_directional", directional),
             ("items_score_qualified", score_qualified),
@@ -238,7 +242,6 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
                 or getattr(frame, "plan_rejection_reason", None)
                 or "plan_reason_unavailable"
             )
-            registry.reject("ict_validator", reason)
             continue
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
@@ -263,7 +266,9 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             continue
         ict_valid += 1
     registry.success(
-        "ict_validator", started, items=len(frames), qualified=ict_valid,
+        "ict_validator", started, items=len(frames),
+        checked=sum(bool(getattr(frame, "plan", None)) for frame in frames),
+        qualified=ict_valid,
         with_plan=sum(bool(getattr(frame, "plan", None)) for frame in frames),
     )
 
@@ -282,7 +287,6 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
                 or getattr(frame, "plan_rejection_reason", None)
                 or "plan_reason_unavailable"
             )
-            registry.reject("risk_validator", reason)
             continue
         try:
             entry_low = float(plan["entry_low"])
@@ -323,6 +327,8 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             continue
         risk_valid += 1
     registry.success(
-        "risk_validator", started, items=len(frames), qualified=risk_valid,
+        "risk_validator", started, items=len(frames),
+        checked=sum(bool(getattr(frame, "plan", None)) for frame in frames),
+        qualified=risk_valid,
         with_plan=sum(bool(getattr(frame, "plan", None)) for frame in frames),
     )
