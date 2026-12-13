@@ -16,6 +16,8 @@ def test_registry_exposes_all_sixteen_engines_and_records_metrics():
     assert item["runs"] == 1
     assert item["successes"] == 1
     assert item["items_processed"] == 3
+    assert item["items_checked"] == 0
+    assert item["items_qualified"] == 0
     assert item["last_duration_seconds"] >= 0
 
 
@@ -119,8 +121,14 @@ def test_validation_engines_count_evidence_without_changing_read_only_pipeline()
 
     metrics = {item["name"]: item for item in registry.snapshot()}
     assert metrics["trend_validator"]["items_processed"] == 2
+    assert metrics["trend_validator"]["items_checked"] == 2
+    assert metrics["trend_validator"]["items_qualified"] == 2
     assert metrics["ict_validator"]["items_processed"] == 2
-    assert metrics["risk_validator"]["items_processed"] == 1
+    assert metrics["ict_validator"]["items_checked"] == 2
+    assert metrics["ict_validator"]["items_qualified"] == 2
+    assert metrics["risk_validator"]["items_processed"] == 2
+    assert metrics["risk_validator"]["items_checked"] == 2
+    assert metrics["risk_validator"]["items_qualified"] == 1
 
 
 
@@ -146,3 +154,16 @@ async def test_repeated_failed_scan_starts_do_not_reset_last_success_age(monkeyp
 
     assert result == "failed"
     assert calls == 1
+
+
+def test_registry_separates_checked_items_from_qualified_items():
+    registry = EngineRegistry()
+    started = registry.start("risk_validator")
+    registry.success("risk_validator", started, items=8, qualified=3)
+
+    item = next(
+        row for row in registry.snapshot() if row["name"] == "risk_validator"
+    )
+    assert item["items_processed"] == 8
+    assert item["items_checked"] == 8
+    assert item["items_qualified"] == 3
