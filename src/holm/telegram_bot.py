@@ -760,7 +760,11 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 f"بلغت عتبة 75: {item['items_score_qualified']}"
             )
         elif item["name"] in {"ict_validator", "risk_validator"}:
-            stage_label = "خطط دخول بفجوة FVG" if item["name"] == "ict_validator" else "خطط دخلت فحص المخاطر"
+            stage_label = (
+                "خطط دخول بفجوة FVG"
+                if item["name"] == "ict_validator"
+                else "خطط دخلت فحص المخاطر"
+            )
             lines.append(
                 f"  {stage_label}: {item['items_with_plan']} | "
                 f"فُحصت فعلياً: {item['items_checked']} | "
