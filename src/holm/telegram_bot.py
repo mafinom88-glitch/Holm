@@ -754,6 +754,20 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"أخطاء {item['failures']} | عولج {item['items_processed']} | "
             f"فُحص {item['items_checked']} | اجتاز {item['items_qualified']}"
         )
+        if item["name"] == "trend_validator":
+            lines.append(
+                f"  اتجاهات مؤكدة: {item['items_directional']} | "
+                f"بلغت عتبة 75: {item['items_score_qualified']}"
+            )
+        elif item["name"] in {"ict_validator", "risk_validator"}:
+            stage_label = "خطط دخول بفجوة FVG" if item["name"] == "ict_validator" else "خطط دخلت فحص المخاطر"
+            lines.append(
+                f"  {stage_label}: {item['items_with_plan']} | "
+                f"اجتازت المرحلة: {item['items_qualified']}"
+            )
+        if False:
+            pass
+        )
         if item["rejection_reasons"]:
             reason_ar = {
                 "non_directional": "اتجاه_غير_واضح",
