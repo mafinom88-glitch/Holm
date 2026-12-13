@@ -763,6 +763,7 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             stage_label = "خطط دخول بفجوة FVG" if item["name"] == "ict_validator" else "خطط دخلت فحص المخاطر"
             lines.append(
                 f"  {stage_label}: {item['items_with_plan']} | "
+                f"فُحصت فعلياً: {item['items_checked']} | "
                 f"اجتازت المرحلة: {item['items_qualified']}"
             )
         if item["rejection_reasons"]:
