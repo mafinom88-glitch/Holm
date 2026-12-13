@@ -50,6 +50,9 @@ class EngineRegistry:
                 "items_processed": 0,
                 "items_checked": 0,
                 "items_qualified": 0,
+                "items_directional": 0,
+                "items_score_qualified": 0,
+                "items_with_plan": 0,
                 "rejection_reasons": {},
                 "last_started_at": None,
                 "last_finished_at": None,
@@ -73,6 +76,10 @@ class EngineRegistry:
     def success(
         self, name: str, started: float, *, items: int = 0,
         qualified: int | None = None,
+        checked: int | None = None,
+        directional: int | None = None,
+        score_qualified: int | None = None,
+        with_plan: int | None = None,
     ) -> None:
         state = self._state[name]
         duration = max(0.0, time.monotonic() - started)
@@ -81,8 +88,18 @@ class EngineRegistry:
         processed = max(0, int(items))
         state["items_processed"] += processed
         if qualified is not None:
-            state["items_checked"] += processed
-            state["items_qualified"] += min(processed, max(0, int(qualified)))
+            checked_count = processed if checked is None else min(
+                processed, max(0, int(checked))
+            )
+            state["items_checked"] += checked_count
+            state["items_qualified"] += min(checked_count, max(0, int(qualified)))
+        for field, value in (
+            ("items_directional", directional),
+            ("items_score_qualified", score_qualified),
+            ("items_with_plan", with_plan),
+        ):
+            if value is not None:
+                state[field] += min(processed, max(0, int(value)))
         state["last_finished_at"] = time.time()
         state["last_success_at"] = state["last_finished_at"]
         state["last_duration_seconds"] = round(duration, 3)
@@ -200,8 +217,14 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
         getattr(frame, "direction", "NEUTRAL") in {"BUY", "SELL"}
         for frame in frames
     )
+    score_qualified = sum(
+        getattr(frame, "direction", "NEUTRAL") in {"BUY", "SELL"}
+        and int(getattr(frame, "score", 0) or 0) >= 75
+        for frame in frames
+    )
     registry.success(
-        "trend_validator", started, items=len(frames), qualified=directional
+        "trend_validator", started, items=len(frames), qualified=directional,
+        directional=directional, score_qualified=score_qualified,
     )
 
     started = registry.start("ict_validator")
@@ -209,17 +232,6 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            reason = (
-                getattr(frame, "direction_reason", None)
-                if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL"
-                else None
-            )
-            reason = (
-                reason
-                or getattr(frame, "plan_rejection_reason", None)
-                or "plan_reason_unavailable"
-            )
-            registry.reject("ict_validator", reason)
             continue
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
@@ -244,7 +256,10 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             continue
         ict_valid += 1
     registry.success(
-        "ict_validator", started, items=len(frames), qualified=ict_valid
+        "ict_validator", started, items=len(frames),
+        checked=sum(bool(getattr(frame, "plan", None)) for frame in frames),
+        qualified=ict_valid,
+        with_plan=sum(bool(getattr(frame, "plan", None)) for frame in frames),
     )
 
     started = registry.start("risk_validator")
@@ -252,17 +267,6 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            direction_reason = (
-                getattr(frame, "direction_reason", None)
-                if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL"
-                else None
-            )
-            reason = (
-                direction_reason
-                or getattr(frame, "plan_rejection_reason", None)
-                or "plan_reason_unavailable"
-            )
-            registry.reject("risk_validator", reason)
             continue
         try:
             entry_low = float(plan["entry_low"])
@@ -303,5 +307,8 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
             continue
         risk_valid += 1
     registry.success(
-        "risk_validator", started, items=len(frames), qualified=risk_valid
+        "risk_validator", started, items=len(frames),
+        checked=sum(bool(getattr(frame, "plan", None)) for frame in frames),
+        qualified=risk_valid,
+        with_plan=sum(bool(getattr(frame, "plan", None)) for frame in frames),
     )
