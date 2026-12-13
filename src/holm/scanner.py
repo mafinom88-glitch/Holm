@@ -91,6 +91,8 @@ def _combine_timeframes(
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
             plan_rejection_reason=plan_rejection_reason,
+            direction_reason=result.direction_reason,
+            score_components=dict(result.score_components),
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
