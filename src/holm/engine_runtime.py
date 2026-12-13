@@ -49,6 +49,7 @@ class EngineRegistry:
                 "items_processed": 0,
                 "items_checked": 0,
                 "items_qualified": 0,
+                "rejection_reasons": {},
                 "last_started_at": None,
                 "last_finished_at": None,
                 "last_success_at": None,
@@ -90,6 +91,13 @@ class EngineRegistry:
         )
         state["last_error"] = None
         state["status"] = "running" if state["active"] else "healthy"
+
+    def reject(self, name: str, reason: str, *, count: int = 1) -> None:
+        """Accumulate non-vetoing diagnostic reasons for validator rejections."""
+        if count <= 0:
+            return
+        reasons = self._state[name]["rejection_reasons"]
+        reasons[reason] = reasons.get(reason, 0) + int(count)
 
     def failure(self, name: str, started: float, error: BaseException) -> None:
         state = self._state[name]
@@ -179,7 +187,7 @@ class SelfHealingEngine:
 
 
 def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> None:
-    """Run non-vetoing evidence audits; final entry/risk gates remain authoritative."""
+    """Audit validator evidence and expose why frames do not qualify; never veto signals."""
     frames = [
         frame
         for result in results
@@ -199,14 +207,28 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     ict_valid = 0
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
+        if not plan:
+            registry.reject("ict_validator", "no_trade_plan")
+            continue
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
             entry_low = float(plan["entry_low"])
             entry_high = float(plan["entry_high"])
-            if 0 < low < high and low == entry_low and high == entry_high:
-                ict_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
+            registry.reject("ict_validator", "missing_fvg_or_entry_fields")
             continue
+        if not (0 < low < high and 0 < entry_low < entry_high):
+            registry.reject("ict_validator", "invalid_fvg_or_entry_geometry")
+            continue
+        # Entry zones are currently built directly from the selected FVG.
+        # Keep a mismatch visible, but do not require exact float equality.
+        if not (
+            abs(low - entry_low) <= max(abs(low), 1.0) * 1e-9
+            and abs(high - entry_high) <= max(abs(high), 1.0) * 1e-9
+        ):
+            registry.reject("ict_validator", "entry_zone_differs_from_fvg")
+            continue
+        ict_valid += 1
     registry.success(
         "ict_validator", started, items=len(frames), qualified=ict_valid
     )
@@ -215,29 +237,41 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     risk_valid = 0
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
+        if not plan:
+            registry.reject("risk_validator", "no_trade_plan")
+            continue
         try:
             entry_low = float(plan["entry_low"])
             entry_high = float(plan["entry_high"])
             stop = float(plan["stop_loss"])
             target = float(plan["take_profit"])
             declared_rr = float(plan["risk_reward"])
-            direction = getattr(frame, "direction", "")
-            if direction == "BUY":
-                geometry = 0 < stop < entry_low <= entry_high < target
-                risk = entry_high - stop
-                reward = target - entry_high
-            elif direction == "SELL":
-                geometry = 0 < target < entry_low <= entry_high < stop
-                risk = stop - entry_low
-                reward = entry_low - target
-            else:
-                geometry = False
-                risk = reward = 0.0
-            actual_rr = reward / risk if risk > 0 else 0.0
-            if geometry and declared_rr >= 1.5 and actual_rr >= 1.5:
-                risk_valid += 1
         except (KeyError, TypeError, ValueError, OverflowError):
+            registry.reject("risk_validator", "missing_risk_fields")
             continue
+        direction = getattr(frame, "direction", "")
+        if direction == "BUY":
+            geometry = 0 < stop < entry_low <= entry_high < target
+            risk = entry_high - stop
+            reward = target - entry_high
+        elif direction == "SELL":
+            geometry = 0 < target < entry_low <= entry_high < stop
+            risk = stop - entry_low
+            reward = entry_low - target
+        else:
+            geometry = False
+            risk = reward = 0.0
+        if not geometry:
+            registry.reject("risk_validator", "invalid_stop_target_geometry")
+            continue
+        if risk <= 0 or reward <= 0:
+            registry.reject("risk_validator", "non_positive_risk_or_reward")
+            continue
+        actual_rr = reward / risk
+        if declared_rr < 1.5 or actual_rr < 1.5:
+            registry.reject("risk_validator", "risk_reward_below_1_5")
+            continue
+        risk_valid += 1
     registry.success(
         "risk_validator", started, items=len(frames), qualified=risk_valid
     )
