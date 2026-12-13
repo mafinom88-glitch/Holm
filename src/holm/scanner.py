@@ -73,8 +73,6 @@ def _combine_timeframes(
                 )
             else:
                 status = "ALERT_CANDIDATE"
-        else:
-            status = "NO_SIGNAL"
         evidence = list(result.evidence)
         if plan and "fvg_low" in plan and "fvg_high" in plan:
             # Report the exact FVG used to construct this timeframe's entry zone,
