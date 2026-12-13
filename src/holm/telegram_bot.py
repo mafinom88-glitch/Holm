@@ -735,6 +735,16 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         if item["rejection_reasons"]:
             reason_ar = {
+                "non_directional": "اتجاه_غير_واضح",
+                "below_signal_threshold": "أقل_من_عتبة_75",
+                "invalid_direction": "اتجاه_غير_صالح",
+                "insufficient_candles": "شموع_غير_كافية",
+                "non_positive_atr": "ATR_غير_صالح",
+                "no_unfilled_directional_fvg": "لا_FVG_غير_مملوء_متوافق",
+                "no_fvg_within_2atr": "FVG_بعيد_عن_السعر",
+                "invalid_stop_geometry": "وقف_خسارة_غير_صالح",
+                "risk_reward_below_1_5": "RR_أقل_من_1.5",
+                "plan_reason_unavailable": "سبب_الخطة_غير_متاح",
                 "no_trade_plan": "لا_خطة",
                 "missing_fvg_or_entry_fields": "بيانات_FVG_ناقصة",
                 "invalid_fvg_or_entry_geometry": "هندسة_FVG_غير_صالحة",
@@ -744,7 +754,6 @@ async def engines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "non_finite_risk_values": "قيم_مخاطر_غير_محدودة",
                 "invalid_stop_target_geometry": "هندسة_SL_TP_غير_صالحة",
                 "non_positive_risk_or_reward": "مخاطرة_أو_عائد_غير_صالح",
-                "risk_reward_below_1_5": "RR_أقل_من_1.5",
             }
             reasons = "، ".join(
                 f"{reason_ar.get(key, key)}:{value}"

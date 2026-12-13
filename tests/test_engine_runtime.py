@@ -175,7 +175,9 @@ def test_validator_reports_missing_plan_and_risk_rejection_reasons():
     from holm.engine_runtime import record_analysis_validators
 
     registry = EngineRegistry()
-    no_plan = SimpleNamespace(direction="NEUTRAL", plan=None)
+    no_plan = SimpleNamespace(
+        direction="NEUTRAL", plan=None, plan_rejection_reason="non_directional"
+    )
     bad_risk = SimpleNamespace(
         direction="BUY",
         plan={
@@ -190,9 +192,9 @@ def test_validator_reports_missing_plan_and_risk_rejection_reasons():
         [SimpleNamespace(timeframe_analyses={"15m": no_plan, "1h": bad_risk})],
     )
     metrics = {item["name"]: item for item in registry.snapshot()}
-    assert metrics["ict_validator"]["rejection_reasons"] == {"no_trade_plan": 1}
+    assert metrics["ict_validator"]["rejection_reasons"] == {"non_directional": 1}
     assert metrics["risk_validator"]["rejection_reasons"] == {
-        "no_trade_plan": 1,
+        "non_directional": 1,
         "invalid_stop_target_geometry": 1,
     }
 

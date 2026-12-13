@@ -22,7 +22,7 @@ def _candles():
 def test_opposing_timeframes_keep_independent_opportunities(monkeypatch):
     import holm.scanner as scanner
 
-    def fake_plan(direction, candles, timeframe):
+    def fake_plan(direction, candles, timeframe, **kwargs):
         return {
             'direction': direction,
             'entry_low': 100,
@@ -63,7 +63,7 @@ def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
     import holm.scanner as scanner
 
     monkeypatch.setattr(
-        scanner, 'build_trade_plan', lambda direction, candles, timeframe: {
+        scanner, 'build_trade_plan', lambda direction, candles, timeframe, **kwargs: {
             'direction': direction, 'basis': timeframe
         }
     )
@@ -79,15 +79,16 @@ def test_missing_timeframe_does_not_veto_other_valid_frames(monkeypatch):
     assert result.status == 'ALERT_CANDIDATE'
 
 
-def test_no_plan_means_no_alert_even_when_score_is_high(monkeypatch):
-    import holm.scanner as scanner
-
-    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args: None)
+def test_no_plan_means_no_alert_even_when_score_is_high():
     analyses = {key: _analysis() for key in ('15m', '1h', '4h', '1d')}
     result = _combine_timeframes(
         'BTCUSDT', 'Futures', analyses, {key: _candles() for key in analyses}, 75
     )
     assert result.status == 'NO_SIGNAL'
+    assert all(
+        frame.plan_rejection_reason == 'no_unfilled_directional_fvg'
+        for frame in result.timeframe_analyses.values()
+    )
 
 
 @pytest.mark.asyncio
@@ -137,7 +138,7 @@ def test_alert_evidence_names_the_same_fvg_as_the_entry_plan(monkeypatch):
         'invalidation': '15m close above 0.06056',
         'basis': '15m FVG',
     }
-    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args: plan)
+    monkeypatch.setattr(scanner, 'build_trade_plan', lambda *args, **kwargs: plan)
     analyses = {key: _analysis('SELL') for key in ('15m', '1h', '4h', '1d')}
     analyses['15m'].evidence = [
         'Candidate bearish FVG 0.06085-0.06101; zone not tested'

@@ -209,7 +209,10 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            registry.reject("ict_validator", "no_trade_plan")
+            registry.reject(
+                "ict_validator",
+                getattr(frame, "plan_rejection_reason", None) or "plan_reason_unavailable",
+            )
             continue
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
@@ -242,7 +245,10 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            registry.reject("risk_validator", "no_trade_plan")
+            registry.reject(
+                "risk_validator",
+                getattr(frame, "plan_rejection_reason", None) or "plan_reason_unavailable",
+            )
             continue
         try:
             entry_low = float(plan["entry_low"])

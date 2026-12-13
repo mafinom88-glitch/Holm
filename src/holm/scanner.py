@@ -50,10 +50,21 @@ def _combine_timeframes(
             continue
 
         plan = None
+        plan_rejection_reason = None
         status = result.status
         cautions = list(result.cautions)
-        if result.direction in {"BUY", "SELL"} and result.score >= min_score:
-            plan = build_trade_plan(result.direction, candles, timeframe)
+        if result.direction not in {"BUY", "SELL"}:
+            plan_rejection_reason = "non_directional"
+            status = "NO_SIGNAL"
+        elif result.score < min_score:
+            plan_rejection_reason = "below_signal_threshold"
+            status = "NO_SIGNAL"
+        else:
+            plan_diagnostics: dict[str, str] = {}
+            plan = build_trade_plan(
+                result.direction, candles, timeframe, diagnostics=plan_diagnostics
+            )
+            plan_rejection_reason = plan_diagnostics.get("reason")
             if plan is None:
                 status = "NO_SIGNAL"
                 cautions.append(
@@ -62,8 +73,6 @@ def _combine_timeframes(
                 )
             else:
                 status = "ALERT_CANDIDATE"
-        else:
-            status = "NO_SIGNAL"
         evidence = list(result.evidence)
         if plan and "fvg_low" in plan and "fvg_high" in plan:
             # Report the exact FVG used to construct this timeframe's entry zone,
@@ -81,6 +90,7 @@ def _combine_timeframes(
             f"{symbol} {timeframe}", result.direction, result.score, result.quality,
             evidence, cautions, status, candles.copy(), plan,
             live_price=live_price,
+            plan_rejection_reason=plan_rejection_reason,
         )
 
     primary = per_timeframe.get("1h") or next(iter(per_timeframe.values()))
