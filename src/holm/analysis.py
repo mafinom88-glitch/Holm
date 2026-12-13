@@ -176,7 +176,15 @@ def analyze_candles(
         else:
             direction_reason = "direction_neutral_unclassified"
     evidence, cautions, score = [], [], 0
-    score_components = {"mean_alignment": 0, "range_break": 0, "volume_expansion": 0, "swing_structure": 0, "liquidity_sweep": 0, "directional_fvg_displacement": 0, "order_block": 0}
+    score_components = {
+        "mean_alignment": 0,
+        "range_break": 0,
+        "volume_expansion": 0,
+        "swing_structure": 0,
+        "liquidity_sweep": 0,
+        "directional_fvg_displacement": 0,
+        "order_block": 0,
+    }
     if direction != "NEUTRAL":
         score += 20
         score_components["mean_alignment"] = 20
@@ -244,4 +252,15 @@ def analyze_candles(
     if status == "NO_SIGNAL":
         cautions.append("Quality threshold not met; no trade signal")
     cautions.append("Probabilistic analysis, not a guarantee or execution instruction")
-    return Analysis(symbol, direction, score, quality, evidence, cautions, status, candles.copy(), direction_reason=direction_reason, score_components=score_components)
+    return Analysis(
+        symbol,
+        direction,
+        score,
+        quality,
+        evidence,
+        cautions,
+        status,
+        candles.copy(),
+        direction_reason=direction_reason,
+        score_components=score_components,
+    )
