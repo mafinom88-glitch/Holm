@@ -209,10 +209,17 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            registry.reject(
-                "ict_validator",
-                getattr(frame, "plan_rejection_reason", None) or "plan_reason_unavailable",
+            reason = (
+                getattr(frame, "direction_reason", None)
+                if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL"
+                else None
             )
+            reason = (
+                reason
+                or getattr(frame, "plan_rejection_reason", None)
+                or "plan_reason_unavailable"
+            )
+            registry.reject("ict_validator", reason)
             continue
         try:
             low, high = float(plan["fvg_low"]), float(plan["fvg_high"])
@@ -245,10 +252,17 @@ def record_analysis_validators(registry: EngineRegistry, results: list[Any]) -> 
     for frame in frames:
         plan = getattr(frame, "plan", None) or {}
         if not plan:
-            registry.reject(
-                "risk_validator",
-                getattr(frame, "plan_rejection_reason", None) or "plan_reason_unavailable",
+            direction_reason = (
+                getattr(frame, "direction_reason", None)
+                if getattr(frame, "direction", "NEUTRAL") == "NEUTRAL"
+                else None
             )
+            reason = (
+                direction_reason
+                or getattr(frame, "plan_rejection_reason", None)
+                or "plan_reason_unavailable"
+            )
+            registry.reject("risk_validator", reason)
             continue
         try:
             entry_low = float(plan["entry_low"])
