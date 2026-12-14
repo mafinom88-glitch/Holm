@@ -77,30 +77,33 @@ jobs:
             exit 0
           fi
           git show "$MANIFEST_REF:manifests/window-start.json" > /tmp/holm-window-start.json
-          python - <<'PY'
-          import json
-          import os
-          from datetime import UTC, datetime, timedelta
-          from pathlib import Path
-          manifest = json.loads(Path("/tmp/holm-window-start.json").read_text())
-          started = datetime.fromisoformat(manifest["observed_at_utc"])
-          if started.tzinfo is None:
-              raise SystemExit("window-start timestamp must be timezone-aware")
-          age = datetime.now(UTC) - started.astimezone(UTC)
-          if age < timedelta(0):
-              raise SystemExit("window-start timestamp is in the future")
-          active = age < timedelta(days=14)
-          expired = not active
-          source_sha = manifest.get("source_sha", "")
-          if not source_sha:
-              raise SystemExit("window manifest is missing source_sha")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"initialized={'true' if active else 'false'}\n")
-              output.write(f"expired={'true' if expired else 'false'}\n")
-              output.write("completed=false\n")
-              output.write(f"source_sha={source_sha}\n")
-          print(f"Forward validation window age: {age}; active={active}; expired={expired}; source_sha={source_sha}")
-          PY
+          WINDOW_STARTED="$(python -c 'import json; print(json.load(open("/tmp/holm-window-start.json"))["observed_at_utc"])')"
+          SOURCE_SHA="$(python -c 'import json; print(json.load(open("/tmp/holm-window-start.json"))["source_sha"])')"
+          if [[ -z "$SOURCE_SHA" ]]; then
+            echo "window manifest is missing source_sha"
+            exit 1
+          fi
+          STARTED_EPOCH="$(date -u -d "$WINDOW_STARTED" +%s)"
+          NOW_EPOCH="$(date -u +%s)"
+          AGE_SECONDS=$((NOW_EPOCH - STARTED_EPOCH))
+          if (( AGE_SECONDS < 0 )); then
+            echo "window-start timestamp is in the future"
+            exit 1
+          fi
+          if (( AGE_SECONDS < 14 * 24 * 60 * 60 )); then
+            INITIALIZED=true
+            EXPIRED=false
+          else
+            INITIALIZED=false
+            EXPIRED=true
+          fi
+          {
+            printf 'initialized=%s\n' "$INITIALIZED"
+            printf 'expired=%s\n' "$EXPIRED"
+            printf 'completed=false\n'
+            printf 'source_sha=%s\n' "$SOURCE_SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "Forward validation window age: $AGE_SECONDS seconds; initialized=$INITIALIZED; expired=$EXPIRED; source_sha=$SOURCE_SHA"
 
   forward-validation:
     needs: inspect-window
