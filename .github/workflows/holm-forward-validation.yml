@@ -95,10 +95,10 @@ jobs:
           if not source_sha:
               raise SystemExit("window manifest is missing source_sha")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"initialized={'true' if active else 'false'}\\n")
-              output.write(f"expired={'true' if expired else 'false'}\\n")
-              output.write("completed=false\\n")
-              output.write(f"source_sha={source_sha}\\n")
+              output.write(f"initialized={'true' if active else 'false'}\n")
+              output.write(f"expired={'true' if expired else 'false'}\n")
+              output.write("completed=false\n")
+              output.write(f"source_sha={source_sha}\n")
           print(f"Forward validation window age: {age}; active={active}; expired={expired}; source_sha={source_sha}")
           PY
 
